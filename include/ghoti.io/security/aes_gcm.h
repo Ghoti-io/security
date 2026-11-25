@@ -28,9 +28,15 @@
  * positive length is hashed into the initial counter. An empty nonce is
  * rejected.
  *
- * Both operations are one shot. Decrypt checks the tag before it returns,
- * and a mismatch wipes the plaintext it produced. There is no call that
- * hands back plaintext and a tag to check later.
+ * Both operations are one shot. Opening computes the tag over the ciphertext
+ * and compares it before it produces any plaintext, and a mismatch wipes the
+ * plaintext buffer. There is no call that hands back plaintext and a tag to
+ * check later.
+ *
+ * A key that protects more than one message belongs in a ::GSEC_Aes_Gcm:
+ * ::gsec_aes_gcm_init expands it once, and ::gsec_aes_gcm_seal and
+ * ::gsec_aes_gcm_open take the rest. ::gsec_aes_gcm_encrypt and
+ * ::gsec_aes_gcm_decrypt do all of it for one message.
  *
  * GHASH multiplies in GF(2^128) with the field polynomial the standard
  * names. A key byte, a block byte, and a hash-subkey bit are not a branch
@@ -49,6 +55,91 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** Words of the prepared hash subkey in a ::GSEC_Aes_Gcm. */
+#define GSEC_AES_GCM_H_WORDS 6u
+
+/**
+ * @brief Caller-owned key for many messages.
+ *
+ * Allocate it on the stack or in caller-owned memory. Do not read the fields.
+ * It is key material until ::gsec_aes_gcm_wipe. Sealing and opening do not
+ * change it, so threads may share one.
+ */
+typedef struct GSEC_Aes_Gcm {
+  GSEC_Aes aes;                     ///< Expanded key.
+  uint64_t h[GSEC_AES_GCM_H_WORDS]; ///< Prepared hash subkey. Secret.
+  uint32_t magic;                   ///< Set by init, cleared by wipe.
+} GSEC_Aes_Gcm;
+
+/**
+ * @brief Expand a key for many messages.
+ *
+ * Wipes @p ctx first. A key that is not accepted leaves it wiped.
+ *
+ * @param ctx Context. NULL is ::GSEC_ERR_INVALID.
+ * @param key Key bytes.
+ * @param key_len 16, 24, or 32.
+ * @return ::GSEC_OK, or ::GSEC_ERR_INVALID.
+ */
+GSEC_API GSEC_Result gsec_aes_gcm_init(GSEC_Aes_Gcm * ctx, const void * key,
+    size_t key_len);
+
+/**
+ * @brief Encrypt one message under a prepared key, and write the tag.
+ *
+ * Nonce reuse under one key destroys authentication. The arguments after
+ * @p ctx are ::gsec_aes_gcm_encrypt's.
+ *
+ * @param ctx A context ::gsec_aes_gcm_init returned ::GSEC_OK for, and that
+ *   wipe has not cleared. Any other object is ::GSEC_ERR_INVALID.
+ * @param iv Nonce.
+ * @param iv_len Nonce length in bytes.
+ * @param aad Additional data.
+ * @param aad_len Additional-data length.
+ * @param pt Plaintext.
+ * @param pt_len Plaintext length.
+ * @param ct Ciphertext. May be @p pt.
+ * @param tag Tag output.
+ * @param tag_len 12 through 16.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
+ */
+GSEC_API GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx,
+    const void * iv, size_t iv_len, const void * aad, size_t aad_len,
+    const void * pt, size_t pt_len, void * ct, void * tag, size_t tag_len);
+
+/**
+ * @brief Check the tag of one message under a prepared key, then decrypt it.
+ *
+ * The arguments after @p ctx are ::gsec_aes_gcm_decrypt's, and so is what
+ * happens on ::GSEC_ERR_MISMATCH.
+ *
+ * @param ctx A live context, as ::gsec_aes_gcm_seal takes.
+ * @param iv Nonce.
+ * @param iv_len Nonce length in bytes.
+ * @param aad Additional data.
+ * @param aad_len Additional-data length.
+ * @param ct Ciphertext.
+ * @param ct_len Ciphertext length.
+ * @param pt Plaintext output. May be @p ct.
+ * @param tag Tag to check.
+ * @param tag_len 12 through 16.
+ * @return ::GSEC_OK, ::GSEC_ERR_MISMATCH, ::GSEC_ERR_INVALID, or
+ *   ::GSEC_ERR_LIMIT.
+ */
+GSEC_API GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx,
+    const void * iv, size_t iv_len, const void * aad, size_t aad_len,
+    const void * ct, size_t ct_len, void * pt, const void * tag,
+    size_t tag_len);
+
+/**
+ * @brief Destroy a prepared key.
+ *
+ * @param ctx Context. NULL is ::GSEC_ERR_INVALID. Any other pointer is wiped,
+ *   including a context that was never live.
+ * @return ::GSEC_OK, or ::GSEC_ERR_INVALID.
+ */
+GSEC_API GSEC_Result gsec_aes_gcm_wipe(GSEC_Aes_Gcm * ctx);
 
 /**
  * @brief Encrypt and write the tag.
@@ -82,8 +173,9 @@ GSEC_API GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
  * @brief Decrypt and check the tag.
  *
  * Nonce reuse under one key destroys authentication. On
- * ::GSEC_ERR_MISMATCH the plaintext buffer is wiped. The ciphertext is
- * left as the caller passed it when it is a different buffer.
+ * ::GSEC_ERR_MISMATCH no plaintext was produced and the plaintext buffer is
+ * wiped. The ciphertext is left as the caller passed it when it is a
+ * different buffer.
  *
  * @param key Key bytes.
  * @param key_len 16, 24, or 32.
@@ -95,7 +187,7 @@ GSEC_API GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
  * @param ct_len Ciphertext length. Above 2^36 − 32 bytes is ::GSEC_ERR_LIMIT.
  * @param pt Plaintext output, @p ct_len bytes. May be @p ct. A partial
  *   overlap is ::GSEC_ERR_INVALID. NULL when @p ct_len is 0.
- * @param tag Tag to check. Copied before any plaintext is written, so it
+ * @param tag Tag to check. Compared before any plaintext is written, so it
  *   may overlap @p pt.
  * @param tag_len 12 through 16, and the length that was
  *   produced. A shorter tag is a different authenticator.

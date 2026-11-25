@@ -38,6 +38,7 @@
 #include "../core/overlap.h"
 
 #include <stdint.h>
+#include <string.h>
 
 static uint32_t load32(const unsigned char p[4]) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
@@ -342,16 +343,37 @@ static void store_le64(unsigned char out[8], uint64_t n) {
   }
 }
 
-static GSEC_Result crypt(const unsigned char * key, const unsigned char * nonce,
-    const unsigned char * aad, size_t aad_len, const unsigned char * in,
-    unsigned char * out, size_t n, unsigned char tag[16], int decrypt) {
-  struct poly mac;
-  unsigned char otk_block[64];
+/* The stream from block 1. Block 0 is the Poly1305 key. */
+static void chacha20_xor(const unsigned char key[32],
+    const unsigned char nonce[12], const unsigned char * in,
+    unsigned char * out, size_t n) {
   unsigned char stream[64];
-  unsigned char lengths[16];
   uint32_t counter = 1u;
   size_t off;
-  GSEC_Result result = GSEC_OK;
+
+  for (off = 0; off < n; ) {
+    size_t take = n - off;
+    size_t i;
+
+    if (take > 64u) {
+      take = 64u;
+    }
+    chacha20_block(stream, key, nonce, counter);
+    counter++;
+    for (i = 0; i < take; i++) {
+      out[off + i] = (unsigned char)(in[off + i] ^ stream[i]);
+    }
+    off += take;
+  }
+  gsec_wipe(stream, sizeof stream);
+}
+
+static void make_tag(const unsigned char key[32],
+    const unsigned char nonce[12], const unsigned char * aad, size_t aad_len,
+    const unsigned char * ct, size_t ct_len, unsigned char tag[16]) {
+  struct poly mac;
+  unsigned char otk_block[64];
+  unsigned char lengths[16];
 
   chacha20_block(otk_block, key, nonce, 0);
   poly_init(&mac, otk_block);
@@ -360,46 +382,29 @@ static GSEC_Result crypt(const unsigned char * key, const unsigned char * nonce,
     poly_update(&mac, aad, aad_len);
   }
   poly_pad(&mac);
-  for (off = 0; off < n; ) {
-    size_t take = n - off;
-    size_t i;
-
-    if (take > 64u) {
-      take = 64u;
-    }
-    if (counter == 0u) {
-      if (off != 0) {
-        gsec_wipe(out, off);
-      }
-      result = GSEC_ERR_LIMIT;
-      break;
-    }
-    chacha20_block(stream, key, nonce, counter);
-    counter++;
-    /* Authenticate the ciphertext before an in-place decrypt overwrites it. */
-    if (decrypt) {
-      poly_update(&mac, in + off, take);
-    }
-    for (i = 0; i < take; i++) {
-      out[off + i] = (unsigned char)(in[off + i] ^ stream[i]);
-    }
-    if (!decrypt) {
-      poly_update(&mac, out + off, take);
-    }
-    gsec_wipe(stream, sizeof stream);
-    off += take;
+  if (ct_len != 0) {
+    poly_update(&mac, ct, ct_len);
   }
-  if (result == GSEC_OK) {
-    poly_pad(&mac);
-    store_le64(lengths, (uint64_t)aad_len);
-    store_le64(lengths + 8, (uint64_t)n);
-    poly_update(&mac, lengths, sizeof lengths);
-    poly_finish(&mac, tag);
-  }
+  poly_pad(&mac);
+  store_le64(lengths, (uint64_t)aad_len);
+  store_le64(lengths + 8, (uint64_t)ct_len);
+  poly_update(&mac, lengths, sizeof lengths);
+  poly_finish(&mac, tag);
   gsec_wipe(&mac, sizeof mac);
-  gsec_wipe(lengths, sizeof lengths);
-  gsec_wipe(stream, sizeof stream);
-  return result;
+}
+
+/* The bounds pt_len_ok enforces are the block counter's: it starts at 1 and
+ * does not wrap. The caller's key and nonce are copied, because they are read
+ * again for each block and an output that overlaps them would change them. */
+struct params {
+  unsigned char key[GSEC_CHACHA20_KEY_LEN];
+  unsigned char nonce[GSEC_CHACHA20_NONCE_LEN];
+};
+
+static void load_params(struct params * p, const void * key,
+    const void * nonce) {
+  memcpy(p->key, key, sizeof p->key);
+  memcpy(p->nonce, nonce, sizeof p->nonce);
 }
 
 GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
@@ -409,8 +414,7 @@ GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
   unsigned char * dst;
   unsigned char * tag_out;
   unsigned char full[16];
-  unsigned i;
-  GSEC_Result result;
+  struct params p;
 
   if (key == NULL || nonce == NULL || (aad == NULL && aad_len != 0) ||
       tag == NULL) {
@@ -430,15 +434,14 @@ GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
       gsec_ranges_overlap(tag_out, GSEC_POLY1305_TAG_LEN, dst, pt_len)) {
     return GSEC_ERR_INVALID;
   }
-  result = crypt((const unsigned char *)key, (const unsigned char *)nonce,
-      (const unsigned char *)aad, aad_len, src, dst, pt_len, full, 0);
-  if (result == GSEC_OK) {
-    for (i = 0; i < GSEC_POLY1305_TAG_LEN; i++) {
-      tag_out[i] = full[i];
-    }
-  }
+  load_params(&p, key, nonce);
+  chacha20_xor(p.key, p.nonce, src, dst, pt_len);
+  make_tag(p.key, p.nonce, (const unsigned char *)aad, aad_len, dst, pt_len,
+      full);
+  memcpy(tag_out, full, GSEC_POLY1305_TAG_LEN);
+  gsec_wipe(&p, sizeof p);
   gsec_wipe(full, sizeof full);
-  return result;
+  return GSEC_OK;
 }
 
 GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
@@ -446,9 +449,8 @@ GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
     const void * tag) {
   const unsigned char * src;
   unsigned char * dst;
-  unsigned char given[16];
   unsigned char full[16];
-  unsigned i;
+  struct params p;
   GSEC_Result result;
 
   if (key == NULL || nonce == NULL || (aad == NULL && aad_len != 0) ||
@@ -466,18 +468,17 @@ GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
   if (gsec_partial_overlap(src, dst, ct_len)) {
     return GSEC_ERR_INVALID;
   }
-  for (i = 0; i < 16u; i++) {
-    given[i] = ((const unsigned char *)tag)[i];
-  }
-  result = crypt((const unsigned char *)key, (const unsigned char *)nonce,
-      (const unsigned char *)aad, aad_len, src, dst, ct_len, full, 1);
+  load_params(&p, key, nonce);
+  make_tag(p.key, p.nonce, (const unsigned char *)aad, aad_len, src, ct_len,
+      full);
+  /* Nothing is decrypted until the tag has matched. */
+  result = gsec_equal(tag, full, GSEC_POLY1305_TAG_LEN);
   if (result == GSEC_OK) {
-    result = gsec_equal(given, full, GSEC_POLY1305_TAG_LEN);
-    if (result != GSEC_OK && ct_len != 0) {
-      gsec_wipe(dst, ct_len);
-    }
+    chacha20_xor(p.key, p.nonce, src, dst, ct_len);
+  } else if (ct_len != 0) {
+    gsec_wipe(dst, ct_len);
   }
-  gsec_wipe(given, sizeof given);
+  gsec_wipe(&p, sizeof p);
   gsec_wipe(full, sizeof full);
   return result;
 }

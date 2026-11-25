@@ -31,9 +31,10 @@
  * define how that nonce becomes these 12 bytes. This function does not
  * guess.
  *
- * Both operations are one shot. Decrypt checks the tag before it returns,
- * and a mismatch wipes the plaintext it produced. There is no call that
- * hands back plaintext and a tag to check later.
+ * Both operations are one shot. Decrypt computes the tag over the ciphertext
+ * and compares it before it produces any plaintext, and a mismatch wipes the
+ * plaintext buffer. There is no call that hands back plaintext and a tag to
+ * check later.
  */
 
 #ifndef GHOTI_IO_GSEC_CHACHA20_POLY1305_H
@@ -96,7 +97,7 @@ GSEC_API GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key,
  *   ::GSEC_ERR_LIMIT.
  * @param pt Plaintext output, @p ct_len bytes. May be @p ct. A partial
  *   overlap is ::GSEC_ERR_INVALID. NULL when @p ct_len is 0.
- * @param tag Exactly ::GSEC_POLY1305_TAG_LEN bytes. Copied before any
+ * @param tag Exactly ::GSEC_POLY1305_TAG_LEN bytes. Compared before any
  *   plaintext is written, so it may overlap @p pt.
  * @return ::GSEC_OK, ::GSEC_ERR_MISMATCH, ::GSEC_ERR_INVALID, or
  *   ::GSEC_ERR_LIMIT.

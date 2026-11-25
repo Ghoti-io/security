@@ -43,6 +43,7 @@
 /* Public types. GCU_* names are cutil's; cutil has already renamed them. */
 #define GSEC_Aes GHOTIIO_SECURITY(GSEC_Aes)
 #define GSEC_Aes_Ctr GHOTIIO_SECURITY(GSEC_Aes_Ctr)
+#define GSEC_Aes_Gcm GHOTIIO_SECURITY(GSEC_Aes_Gcm)
 #define GSEC_Allocator GHOTIIO_SECURITY(GSEC_Allocator)
 #define GSEC_Hmac GHOTIIO_SECURITY(GSEC_Hmac)
 #define GSEC_Limits GHOTIIO_SECURITY(GSEC_Limits)
@@ -74,6 +75,10 @@
 #define gsec_aes_cbc_encrypt GHOTIIO_SECURITY(gsec_aes_cbc_encrypt)
 #define gsec_aes_gcm_decrypt GHOTIIO_SECURITY(gsec_aes_gcm_decrypt)
 #define gsec_aes_gcm_encrypt GHOTIIO_SECURITY(gsec_aes_gcm_encrypt)
+#define gsec_aes_gcm_init GHOTIIO_SECURITY(gsec_aes_gcm_init)
+#define gsec_aes_gcm_open GHOTIIO_SECURITY(gsec_aes_gcm_open)
+#define gsec_aes_gcm_seal GHOTIIO_SECURITY(gsec_aes_gcm_seal)
+#define gsec_aes_gcm_wipe GHOTIIO_SECURITY(gsec_aes_gcm_wipe)
 #define gsec_chacha20_poly1305_decrypt GHOTIIO_SECURITY(gsec_chacha20_poly1305_decrypt)
 #define gsec_chacha20_poly1305_encrypt GHOTIIO_SECURITY(gsec_chacha20_poly1305_encrypt)
 #define gsec_des_cbc_decrypt GHOTIIO_SECURITY(gsec_des_cbc_decrypt)

@@ -23,8 +23,8 @@
  *
  * AES, as FIPS 197 specifies it, at 128, 192, and 256 bits.
  *
- * The substitution is the field inverse and the affine map. A key byte
- * and a block byte are not a branch condition and not a table index.
+ * The substitution is a fixed sequence of AND and XOR on bit planes. A key
+ * byte and a block byte are not a branch condition and not a table index.
  * The round number is public, because it follows the key length.
  *
  * ::gsec_aes_encrypt_init expands the key for both directions.
@@ -71,7 +71,7 @@ extern "C" {
  * fields. The schedule is key material until ::gsec_aes_encrypt_wipe.
  */
 typedef struct GSEC_Aes {
-  unsigned char round_key[GSEC_AES_SCHEDULE_LEN]; ///< Round keys. Secret.
+  uint64_t round_key[GSEC_AES_SCHEDULE_LEN / 8u]; ///< Round keys. Secret.
   unsigned nrounds;            ///< 10, 12, or 14. Public. Follows the key length.
   uint32_t magic;              ///< Set by init, cleared by wipe.
 } GSEC_Aes;

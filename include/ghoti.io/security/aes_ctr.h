@@ -65,7 +65,7 @@ extern "C" {
 typedef struct GSEC_Aes_Ctr {
   GSEC_Aes aes;                              ///< Expanded key.
   unsigned char counter[GSEC_AES_BLOCK_LEN]; ///< Next counter block. Public.
-  unsigned char stream[GSEC_AES_BLOCK_LEN];  ///< Unused keystream. Secret.
+  unsigned char stream[4u * GSEC_AES_BLOCK_LEN]; ///< Unused keystream. Secret.
   size_t offset;                             ///< Bytes already used in ::GSEC_Aes_Ctr::stream.
   uint32_t direction;                        ///< ::GSEC_AES_CTR_BE or ::GSEC_AES_CTR_LE.
   uint32_t magic;                            ///< Set by init, cleared by wipe.

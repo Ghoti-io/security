@@ -33,6 +33,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/overlap.h"
+#include "aes_batch.h"
 
 #define GSEC_AES_CTR_MAGIC 0x41435452u
 
@@ -63,14 +64,17 @@ static void increment(unsigned char counter[GSEC_AES_BLOCK_LEN], uint32_t direct
 }
 
 static GSEC_Result refill(GSEC_Aes_Ctr * ctx) {
-  GSEC_Result result;
+  size_t i;
 
-  result = gsec_aes_encrypt_block(&ctx->aes, ctx->counter, ctx->stream);
-  if (result != GSEC_OK) {
+  if (!aes_live(&ctx->aes)) {
     gsec_wipe(ctx, sizeof *ctx);
-    return result;
+    return GSEC_ERR_INVALID;
   }
-  increment(ctx->counter, ctx->direction);
+  for (i = 0; i < sizeof ctx->stream; i += GSEC_AES_BLOCK_LEN) {
+    copy_bytes(ctx->stream + i, ctx->counter, GSEC_AES_BLOCK_LEN);
+    increment(ctx->counter, ctx->direction);
+  }
+  aes_encrypt_batch(&ctx->aes, ctx->stream, ctx->stream);
   ctx->offset = 0;
   return GSEC_OK;
 }
@@ -94,7 +98,7 @@ GSEC_Result gsec_aes_ctr_init(GSEC_Aes_Ctr * ctx, const void * key,
   }
   copy_bytes(ctx->counter, (const unsigned char *)counter, GSEC_AES_BLOCK_LEN);
   ctx->direction = direction;
-  ctx->offset = GSEC_AES_BLOCK_LEN;
+  ctx->offset = sizeof ctx->stream;
   ctx->magic = GSEC_AES_CTR_MAGIC;
   return GSEC_OK;
 }
@@ -124,13 +128,13 @@ GSEC_Result gsec_aes_ctr_update(GSEC_Aes_Ctr * ctx, const void * in, void * out,
     size_t i;
     GSEC_Result result;
 
-    if (ctx->offset == GSEC_AES_BLOCK_LEN) {
+    if (ctx->offset == sizeof ctx->stream) {
       result = refill(ctx);
       if (result != GSEC_OK) {
         return result;
       }
     }
-    room = GSEC_AES_BLOCK_LEN - ctx->offset;
+    room = sizeof ctx->stream - ctx->offset;
     take = n < room ? n : room;
     for (i = 0; i < take; i++) {
       dst[i] = (unsigned char)(src[i] ^ ctx->stream[ctx->offset + i]);

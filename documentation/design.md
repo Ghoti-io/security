@@ -123,9 +123,10 @@ crash rather than a silent corruption.
 | `gsec_pbkdf2` | PBKDF2. Zero iterations are `GSEC_ERR_INVALID`. A different function from `gsec_hkdf`. |
 | `gsec_aes_encrypt`, `gsec_aes_decrypt` | One AES block at 128, 192, or 256 bits. The schedule from encrypt init serves both directions. A key byte is not a table index. |
 | `gsec_aes_ctr` | That block cipher in CTR. `GSEC_AES_CTR_BE` is the NIST counter. `GSEC_AES_CTR_LE` is the WinZip counter. |
-| `gsec_aes_gcm_encrypt`, `gsec_aes_gcm_decrypt` | AES-GCM, one shot. Decrypt wipes the plaintext when the tag does not match. Nonce reuse under one key destroys authentication. |
+| `gsec_aes_gcm_init`, `gsec_aes_gcm_seal`, `gsec_aes_gcm_open`, `gsec_aes_gcm_wipe` | AES-GCM under a prepared key, for more than one message. Opening computes the tag over the ciphertext and compares it before it decrypts; a mismatch wipes the plaintext buffer. Nonce reuse under one key destroys authentication. |
+| `gsec_aes_gcm_encrypt`, `gsec_aes_gcm_decrypt` | The same, with the key expanded and wiped for one message. |
 | `gsec_aes_cbc_encrypt`, `gsec_aes_cbc_decrypt` | AES-CBC. No padding, so the length is a multiple of the block, and the initialization vector is the caller's. The mode does not authenticate, and a repeated vector under one key leaks prefix equality. |
-| `gsec_chacha20_poly1305_encrypt`, `gsec_chacha20_poly1305_decrypt` | AEAD_CHACHA20_POLY1305. The key is 32 bytes, the nonce 12, the tag 16. Decrypt wipes the plaintext when the tag does not match. |
+| `gsec_chacha20_poly1305_encrypt`, `gsec_chacha20_poly1305_decrypt` | AEAD_CHACHA20_POLY1305. The key is 32 bytes, the nonce 12, the tag 16. Decrypt compares the tag before it decrypts, and a mismatch wipes the plaintext buffer. |
 | `gsec_des_encrypt`, `gsec_des_decrypt`, and the EDE2, EDE3, and CBC forms | DES, two-key Triple DES, and three-key Triple DES, with no padding. All are broken, and none is constant-time. They are here because an old archive, PKCS#12, and PBES1 name them. |
 | `gsec_rc2_encrypt`, `gsec_rc2_decrypt`, `gsec_rc2_cbc_encrypt`, `gsec_rc2_cbc_decrypt` | RC2, RFC 2268, with the effective key length in bits as its own parameter. Broken, and not constant-time: the key expansion indexes a substitution table with key bytes. It is here because PKCS#12 and PBES1 name it. |
 | `gsec_rc4` | RC4. One call either way, since the operation is its own inverse. `out` may be `in`, and a partial overlap is `GSEC_ERR_INVALID`. Broken, and not constant-time. |
@@ -148,6 +149,25 @@ crash rather than a silent corruption.
 | `gsec_version_string`, `gsec_version_number` | The version the Makefile generated. Packed as `(major << 16) \| (minor << 8) \| patch`. |
 
 The public umbrella is `security.h`.
+
+### How AES is built
+
+Four blocks are sixty-four bytes, held as eight 64-bit words of bit planes, so
+the S-box is a straight line of AND and XOR and neither a key byte nor a block
+byte selects a branch or a table entry. `tools/gen-aes-sbox.py` derives that
+straight line from FIPS 197's definition by writing GF(2^8) as a tower of
+quadratic extensions, checks it on all 256 bytes, and `check-sbox` requires the
+committed circuit to be what it writes. The first version raised every byte to
+the 254th power one bit at a time, which was also free of tables and ran
+AES-GCM at 1 MB/s. GHASH multiplies with the integer multiplier, keeping
+carries out by spreading each operand over every fourth bit.
+
+`tests/unit/test_aead_modes.cpp` holds a second AES and a second GHASH, written
+one byte and one bit at a time, and compares every mode with them at every
+length across the four-block boundary.
+
+AES-NI, PCLMULQDQ and the ARMv8 cryptographic extensions are not used. They
+would be faster again, behind a run-time dispatch that tests every arm.
 
 ## 3. Entropy and wipe stay here
 
