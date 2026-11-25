@@ -251,16 +251,83 @@ TEST(RsaSign, KnownAnswersAreThePrivateExponent) {
   std::vector<Case> cases;
   ASSERT_TRUE(parse_file(load_file(), &cases, &error)) << error;
   ASSERT_EQ(cases.size(), 8u);
+  unsigned refused = 0;
   for (const Case & item : cases) {
     SCOPED_TRACE(item.name);
     std::vector<unsigned char> sig(item.sig.size());
     std::vector<unsigned char> again(item.sig.size());
+    EXPECT_EQ(verify(item, item.sig.data(), item.sig.size()), GSEC_OK);
+    if (item.hash == GSEC_RSA_MD5 || item.hash == GSEC_RSA_SHA1) {
+      /* Verified above, and not signed: nothing new carries these two. */
+      std::memset(sig.data(), 0xa5, sig.size());
+      EXPECT_EQ(sign(item, sig.data(), sig.size()), GSEC_ERR_UNSUPPORTED);
+      EXPECT_EQ(sig, again);
+      refused++;
+      continue;
+    }
     ASSERT_EQ(sign(item, sig.data(), sig.size()), GSEC_OK);
     EXPECT_EQ(sig, item.sig);
     EXPECT_EQ(verify(item, sig.data(), sig.size()), GSEC_OK);
     ASSERT_EQ(sign(item, again.data(), again.size()), GSEC_OK);
     EXPECT_EQ(again, sig);
   }
+  EXPECT_EQ(refused, 2u);
+}
+
+TEST(RsaSign, PssRefusesACollidingMessageHash) {
+  std::string error;
+  std::vector<Case> cases;
+  ASSERT_TRUE(parse_file(load_file(), &cases, &error)) << error;
+  const Case & item = cases[2];
+  std::vector<unsigned char> sig(item.sig.size(), 0xa5u);
+  const std::vector<unsigned char> zero(item.sig.size());
+  for (uint32_t hash : {GSEC_RSA_MD5, GSEC_RSA_SHA1}) {
+    std::memset(sig.data(), 0xa5, sig.size());
+    EXPECT_EQ(gsec_rsa_private_pss_sign(hash, GSEC_RSA_SHA256, item.n.data(),
+        item.n.size(), item.e.data(), item.e.size(), item.d.data(),
+        item.d.size(), "abc", 3, sig.data(), sig.size(), nullptr, 0),
+        GSEC_ERR_UNSUPPORTED);
+    EXPECT_EQ(sig, zero);
+  }
+  /* MGF1 with SHA-1 is not the message hash, and is not refused. */
+  EXPECT_EQ(gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA1,
+      item.n.data(), item.n.size(), item.e.data(), item.e.size(),
+      item.d.data(), item.d.size(), "abc", 3, sig.data(), sig.size(), nullptr,
+      0), GSEC_OK);
+}
+
+TEST(RsaSign, PssRandomSaltVerifiesAndDiffers) {
+  /* The 1024-bit case, because a 512-bit modulus has no room for a salt as
+   * long as the digest. */
+  std::string error;
+  std::vector<Case> cases;
+  ASSERT_TRUE(parse_file(load_file(), &cases, &error)) << error;
+  const Case * wide = nullptr;
+  for (const Case & item : cases) {
+    if (item.n.size() >= 128u) {
+      wide = &item;
+    }
+  }
+  ASSERT_NE(wide, nullptr);
+  const Case & narrow = cases[2];
+  std::vector<unsigned char> none(narrow.n.size(), 0xa5u);
+  EXPECT_EQ(gsec_rsa_private_pss_sign_random(GSEC_RSA_SHA256, GSEC_RSA_SHA256,
+      narrow.n.data(), narrow.n.size(), narrow.e.data(), narrow.e.size(),
+      narrow.d.data(), narrow.d.size(), "abc", 3, none.data(), none.size()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(none, std::vector<unsigned char>(none.size()));
+  std::vector<unsigned char> first(wide->n.size());
+  std::vector<unsigned char> second(wide->n.size());
+  for (std::vector<unsigned char> * sig : {&first, &second}) {
+    ASSERT_EQ(gsec_rsa_private_pss_sign_random(GSEC_RSA_SHA256,
+        GSEC_RSA_SHA256, wide->n.data(), wide->n.size(), wide->e.data(),
+        wide->e.size(), wide->d.data(), wide->d.size(), "abc", 3, sig->data(),
+        sig->size()), GSEC_OK);
+    EXPECT_EQ(gsec_rsa_pss_verify(GSEC_RSA_SHA256, GSEC_RSA_SHA256,
+        wide->n.data(), wide->n.size(), wide->e.data(), wide->e.size(), "abc",
+        3, sig->data(), sig->size(), 32), GSEC_OK);
+  }
+  EXPECT_NE(first, second);
 }
 
 TEST(RsaSign, LeadingZerosAndAnAliasedBuffer) {

@@ -143,11 +143,11 @@ GSEC_API GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
 /**
  * @brief Sign with RSASSA-PKCS1-v1_5.
  *
- * A new RSA signature is ::gsec_rsa_private_pss_sign, with SHA-256 or
- * stronger. MD5 and SHA-1 are for an old signature.
+ * A new RSA signature is ::gsec_rsa_private_pss_sign_random.
  *
- * @param hash The message hash. The same ids as
- *   ::gsec_rsa_pkcs1_v15_verify, including MD5 and SHA-1.
+ * @param hash The message hash, SHA-256, SHA-384, or SHA-512. MD5 and SHA-1
+ *   are ::GSEC_ERR_UNSUPPORTED: they verify, so an old signature can be
+ *   identified, and nothing new is signed with a hash that collides.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
  * @param e Public exponent, big-endian. It must be odd, at least 3, and at
@@ -163,10 +163,12 @@ GSEC_API GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
  *   @p sig is written, so the two may alias.
  * @param msg_len Message length in bytes.
  * @param sig Signature buffer. Its length is the modulus length after a
- *   leading zero is removed. On failure that buffer is wiped.
+ *   leading zero is removed. A failure after that length has been checked
+ *   wipes the buffer. A failure before it - a bad argument, or the wrong
+ *   length - leaves it alone, because its size is then not known.
  * @param sig_len Length of @p sig. Any other length is ::GSEC_ERR_INVALID.
- * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, ::GSEC_ERR_IO,
- *   or ::GSEC_ERR_INTERNAL. ::GSEC_ERR_IO means the kernel generator
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT,
+ *   ::GSEC_ERR_UNSUPPORTED, ::GSEC_ERR_IO, or ::GSEC_ERR_INTERNAL. ::GSEC_ERR_IO means the kernel generator
  *   failed. ::GSEC_ERR_INTERNAL means eight blinding values were unusable.
  */
 GSEC_API GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash,
@@ -179,11 +181,12 @@ GSEC_API GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash,
  *
  * @p salt is the caller's nonce. An empty salt is @p salt_len 0, and
  * @p salt may be NULL in that case. TLS uses @p mgf_hash equal to
- * @p hash and a salt as long as the digest.
+ * @p hash and a salt as long as the digest. A caller with no reason to
+ * choose the salt wants ::gsec_rsa_private_pss_sign_random.
  *
- * @param hash The message hash. The same ids as
- *   ::gsec_rsa_pkcs1_v15_verify.
- * @param mgf_hash The MGF1 hash. The same set.
+ * @param hash The message hash. The same rule as
+ *   ::gsec_rsa_private_pkcs1_v15_sign.
+ * @param mgf_hash The MGF1 hash. Any id ::gsec_rsa_pss_verify takes.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
  * @param e Public exponent, big-endian. Odd and at least 3.
@@ -193,18 +196,45 @@ GSEC_API GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash,
  * @param d_len Length of @p d.
  * @param msg Message. NULL only when @p msg_len is 0.
  * @param msg_len Message length in bytes.
- * @param sig Signature buffer, wiped on failure.
+ * @param sig Signature buffer, wiped on failure by the same rule.
  * @param sig_len Length of @p sig, the stripped modulus length.
  * @param salt Salt bytes. NULL only when @p salt_len is 0.
  * @param salt_len Salt length in bytes.
- * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, ::GSEC_ERR_IO,
- *   or ::GSEC_ERR_INTERNAL.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT,
+ *   ::GSEC_ERR_UNSUPPORTED, ::GSEC_ERR_IO, or ::GSEC_ERR_INTERNAL.
  */
 GSEC_API GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash,
     uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
     size_t e_len, const void * d, size_t d_len, const void * msg,
     size_t msg_len, void * sig, size_t sig_len, const void * salt,
     size_t salt_len);
+
+/**
+ * @brief Sign with RSASSA-PSS and a salt from the kernel generator.
+ *
+ * The salt is as long as the digest of @p hash, which is the length TLS
+ * requires, so ::gsec_rsa_pss_verify takes that length. Every other argument
+ * is ::gsec_rsa_private_pss_sign's.
+ *
+ * @param hash The message hash.
+ * @param mgf_hash The MGF1 hash.
+ * @param n Modulus, big-endian. A leading 0x00 is ignored.
+ * @param n_len Length of @p n.
+ * @param e Public exponent, big-endian.
+ * @param e_len Length of @p e.
+ * @param d Private exponent, big-endian.
+ * @param d_len Length of @p d.
+ * @param msg Message. NULL only when @p msg_len is 0.
+ * @param msg_len Message length in bytes.
+ * @param sig Signature buffer, wiped on failure by the same rule.
+ * @param sig_len Length of @p sig, the stripped modulus length.
+ * @return What ::gsec_rsa_private_pss_sign returns. ::GSEC_ERR_IO also means
+ *   the salt could not be drawn.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_pss_sign_random(uint32_t hash,
+    uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
+    size_t e_len, const void * d, size_t d_len, const void * msg,
+    size_t msg_len, void * sig, size_t sig_len);
 
 /**
  * @brief Encrypt with RSAES-PKCS1-v1_5.

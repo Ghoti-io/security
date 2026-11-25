@@ -34,6 +34,9 @@
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/secret.h>
+#include <ghoti.io/security/sha256.h>
+#include <ghoti.io/security/sha384.h>
+#include <ghoti.io/security/sha512.h>
 
 #include "bn.h"
 #include "rsa_pad.h"
@@ -317,6 +320,14 @@ static GSEC_Result pss_em(uint32_t hash, uint32_t mgf_hash, const void * msg,
   return GSEC_OK;
 }
 
+/* A collision in the message hash is a forgery of the signature, and the
+ * signer is the one who can decline. Verification still takes these two, so
+ * an old signature can be identified before it is rejected. MGF1 does not
+ * depend on collision resistance, so its hash is not checked here. */
+static int collides(uint32_t hash) {
+  return hash == GSEC_RSA_MD5 || hash == GSEC_RSA_SHA1;
+}
+
 static const unsigned char * stripped(const void * n, size_t n_len, size_t k) {
   return (const unsigned char *)n + (n_len - k);
 }
@@ -342,6 +353,11 @@ GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
   if (sig == NULL || sig_len != k) {
     gsec_wipe(&mod, sizeof mod);
     return GSEC_ERR_INVALID;
+  }
+  if (collides(hash)) {
+    gsec_wipe(&mod, sizeof mod);
+    gsec_wipe(sig, sig_len);
+    return GSEC_ERR_UNSUPPORTED;
   }
   result = rsa_load_private(&priv, &mod, d, d_len);
   if (result != GSEC_OK) {
@@ -387,6 +403,11 @@ GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
     gsec_wipe(&mod, sizeof mod);
     return GSEC_ERR_INVALID;
   }
+  if (collides(hash)) {
+    gsec_wipe(&mod, sizeof mod);
+    gsec_wipe(sig, sig_len);
+    return GSEC_ERR_UNSUPPORTED;
+  }
   result = rsa_load_private(&priv, &mod, d, d_len);
   if (result != GSEC_OK) {
     gsec_wipe(&mod, sizeof mod);
@@ -406,5 +427,30 @@ GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
   gsec_wipe(&mod, sizeof mod);
   gsec_wipe(&priv, sizeof priv);
   gsec_wipe(em, sizeof em);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_pss_sign_random(uint32_t hash, uint32_t mgf_hash,
+    const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
+    size_t d_len, const void * msg, size_t msg_len, void * sig,
+    size_t sig_len) {
+  unsigned char salt[GSEC_SHA512_DIGEST_LEN];
+  size_t salt_len;
+  GSEC_Result result;
+
+  if (hash == GSEC_RSA_SHA512) {
+    salt_len = GSEC_SHA512_DIGEST_LEN;
+  } else if (hash == GSEC_RSA_SHA384) {
+    salt_len = GSEC_SHA384_DIGEST_LEN;
+  } else {
+    /* An id that is not a hash is refused by the call below. */
+    salt_len = GSEC_SHA256_DIGEST_LEN;
+  }
+  result = gsec_random_bytes(salt, salt_len, NULL);
+  if (result == GSEC_OK) {
+    result = gsec_rsa_private_pss_sign(hash, mgf_hash, n, n_len, e, e_len, d,
+        d_len, msg, msg_len, sig, sig_len, salt, salt_len);
+  }
+  gsec_wipe(salt, sizeof salt);
   return result;
 }
