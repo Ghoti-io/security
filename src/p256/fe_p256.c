@@ -38,6 +38,8 @@
 
 #include <ghoti.io/security/secret.h>
 
+#include "../core/mask.h"
+
 #include <string.h>
 
 /* p = 2^256 − 2^224 + 2^192 + 2^96 − 1, little-endian limbs. */
@@ -75,7 +77,7 @@ static int64_t shr32(int64_t v) {
   uint64_t sign = u >> 63;
 
   return (int64_t)((u >> 32) |
-      (((uint64_t)0 - sign) & UINT64_C(0xffffffff00000000)));
+      (gsec_mask64(sign) & UINT64_C(0xffffffff00000000)));
 }
 
 static void csub_p9(uint32_t r[9]) {
@@ -99,7 +101,7 @@ static void csub_p9(uint32_t r[9]) {
     tmp[8] = (uint32_t)t;
     borrow = (uint64_t)(t > r[8]);
   }
-  mask = (uint32_t)0 - (uint32_t)(borrow ^ 1u);
+  mask = gsec_mask32((uint32_t)(borrow ^ 1u));
   for (i = 0; i < 9; i++) {
     r[i] ^= mask & (r[i] ^ tmp[i]);
   }
@@ -259,14 +261,14 @@ void fe_p256_sub(fe_p256 * o, const fe_p256 * a, const fe_p256 * b) {
     sum[i] = (uint32_t)s;
     carry = s >> 32;
   }
-  mask = (uint32_t)0 - (uint32_t)borrow;
+  mask = gsec_mask32((uint32_t)borrow);
   for (i = 0; i < 8; i++) {
     o->v[i] = r[i] ^ (mask & (r[i] ^ sum[i]));
   }
 }
 
 void fe_p256_cmov(fe_p256 * o, const fe_p256 * a, int bit) {
-  uint32_t mask = (uint32_t)0 - (uint32_t)bit;
+  uint32_t mask = gsec_mask32((uint32_t)bit);
   int i;
 
   for (i = 0; i < 8; i++) {

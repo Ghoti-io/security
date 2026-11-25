@@ -36,6 +36,8 @@
 
 #include <ghoti.io/security/secret.h>
 
+#include "../core/mask.h"
+
 #include <string.h>
 
 static const uint32_t N[12] = {
@@ -98,7 +100,7 @@ static void csub_m(uint32_t r[13], const uint32_t m[12]) {
     tmp[12] = (uint32_t)t;
     borrow = (uint64_t)(t > r[12]);
   }
-  mask = (uint32_t)0 - (uint32_t)(borrow ^ 1u);
+  mask = gsec_mask32((uint32_t)(borrow ^ 1u));
   for (i = 0; i < 13; i++) {
     r[i] ^= mask & (r[i] ^ tmp[i]);
   }
@@ -205,7 +207,7 @@ void sc_p384_reduce_bytes(sc_p384 * o, const unsigned char s[48]) {
     tmp.v[i] = (uint32_t)d;
     borrow = br1 | br2;
   }
-  mask = (uint32_t)0 - (uint32_t)(borrow ^ 1u);
+  mask = gsec_mask32((uint32_t)(borrow ^ 1u));
   for (i = 0; i < 12; i++) {
     o->v[i] ^= mask & (o->v[i] ^ tmp.v[i]);
   }
@@ -254,7 +256,7 @@ void sc_p384_sub(sc_p384 * o, const sc_p384 * a, const sc_p384 * b) {
     sum[i] = (uint32_t)s;
     carry = s >> 32;
   }
-  mask = (uint32_t)0 - (uint32_t)borrow;
+  mask = gsec_mask32((uint32_t)borrow);
   for (i = 0; i < 12; i++) {
     o->v[i] = r[i] ^ (mask & (r[i] ^ sum[i]));
   }
@@ -267,7 +269,7 @@ void sc_p384_mul(sc_p384 * o, const sc_p384 * a, const sc_p384 * b) {
 }
 
 void sc_p384_cmov(sc_p384 * o, const sc_p384 * a, uint32_t bit) {
-  uint32_t mask = (uint32_t)0 - bit;
+  uint32_t mask = gsec_mask32(bit);
   int i;
 
   for (i = 0; i < 12; i++) {

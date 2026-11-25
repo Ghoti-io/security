@@ -570,5 +570,107 @@ int main(void) {
     gsec_wipe(got, sizeof got);
     gsec_wipe(priv, sizeof priv);
   }
+  /* Every public key is a function of its private key, and each derivation is
+   * a scalar multiplication a caller runs on its own. */
+  {
+    unsigned char scalar[GSEC_P384_LEN];
+    unsigned char out[GSEC_P384_PUBLIC_LEN];
+
+    memset(scalar, 0x3c, sizeof scalar);
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdsa_p256_public(scalar, out) != GSEC_OK ||
+        gsec_ecdh_p256_public(scalar, out) != GSEC_OK ||
+        gsec_ecdsa_p384_public(scalar, out) != GSEC_OK ||
+        gsec_ecdh_p384_public(scalar, out) != GSEC_OK ||
+        gsec_x25519_public(scalar, out) != GSEC_OK ||
+        gsec_ed25519_public(scalar, out) != GSEC_OK) {
+      return 40;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  {
+    unsigned char scalar[GSEC_ECDSA_P384_LEN];
+    unsigned char digest[GSEC_SHA512_DIGEST_LEN];
+    unsigned char sig[GSEC_ECDSA_P384_SIG_LEN];
+    static const unsigned char message[1] = {0x72};
+
+    /* The other hashes: a nonce made of two blocks, and a cut digest. The
+     * digest is not poisoned, because the signature publishes it. */
+    memset(scalar, 0x3c, sizeof scalar);
+    memset(digest, 0x77, sizeof digest);
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdsa_p256_sign_digest(scalar, GSEC_HMAC_SHA512, digest, 64, sig)
+            != GSEC_OK ||
+        gsec_ecdsa_p384_sign_digest(scalar, GSEC_HMAC_SHA256, digest, 32, sig)
+            != GSEC_OK ||
+        gsec_ed25519_ctx_sign(scalar, message, sizeof message, message,
+            sizeof message, sig) != GSEC_OK ||
+        gsec_ed25519_ph_sign(scalar, message, sizeof message, NULL, 0, sig)
+            != GSEC_OK) {
+      return 41;
+    }
+    gsec_wipe(sig, sizeof sig);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  {
+    GSEC_Hmac ctx;
+    unsigned char key[200];
+    unsigned char mac[GSEC_SHA512_DIGEST_LEN];
+    unsigned char okm[100];
+    static const uint32_t hashes[] = {
+      GSEC_HMAC_SHA1, GSEC_HMAC_SHA256, GSEC_HMAC_SHA384, GSEC_HMAC_SHA512
+    };
+
+    /* A key longer than the block, in pieces, under every hash. */
+    for (i = 0; i < sizeof hashes / sizeof hashes[0]; i++) {
+      memset(key, 0x3c, sizeof key);
+      gsec_poison(key, sizeof key);
+      if (gsec_hmac_init(&ctx, hashes[i], key, sizeof key) != GSEC_OK ||
+          gsec_hmac_update(&ctx, key, 7) != GSEC_OK ||
+          gsec_hmac_update(&ctx, key, sizeof key) != GSEC_OK ||
+          gsec_hmac_final(&ctx, mac) != GSEC_OK ||
+          gsec_hkdf_expand(hashes[i], key, sizeof key, key, 3, okm,
+              sizeof okm) != GSEC_OK ||
+          gsec_pbkdf2(hashes[i], key, sizeof key, NULL, 0, 2, okm,
+              sizeof okm, NULL) != GSEC_OK) {
+        return 42;
+      }
+      gsec_wipe(mac, sizeof mac);
+      gsec_wipe(okm, sizeof okm);
+    }
+    gsec_wipe(key, sizeof key);
+  }
+  {
+    GSEC_Aes_Gcm ctx;
+    unsigned char key[GSEC_AES256_KEY_LEN];
+    unsigned char data[100];
+    unsigned char tag[16];
+    static const unsigned char iv[16] = {1};
+
+    /* A prepared key, a nonce that is hashed, and more than a batch. */
+    memset(key, 0x3c, sizeof key);
+    memset(data, 0x5a, sizeof data);
+    gsec_poison(key, sizeof key);
+    gsec_poison(data, sizeof data);
+    if (gsec_aes_gcm_init(&ctx, key, sizeof key) != GSEC_OK ||
+        gsec_aes_gcm_seal(&ctx, iv, sizeof iv, data, 20, data, sizeof data,
+            data, tag, sizeof tag) != GSEC_OK) {
+      return 43;
+    }
+    /* What a peer would send, which is public. */
+    gsec_unpoison(tag, sizeof tag);
+    gsec_unpoison(data, sizeof data);
+    if (gsec_aes_gcm_open(&ctx, iv, sizeof iv, data, 20, data, sizeof data,
+            data, tag, sizeof tag) == GSEC_ERR_INVALID) {
+      return 44;
+    }
+    if (gsec_aes_decrypt(key, sizeof key, data, data) != GSEC_OK) {
+      return 45;
+    }
+    gsec_wipe(data, sizeof data);
+    gsec_wipe(key, sizeof key);
+    gsec_aes_gcm_wipe(&ctx);
+  }
   return 0;
 }

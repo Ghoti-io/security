@@ -41,6 +41,8 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha256.h>
 
+#include "../core/mask.h"
+
 #include "bn.h"
 #include "rsa_pad.h"
 
@@ -165,9 +167,9 @@ static void take_msg(unsigned char * plain, size_t k, const unsigned char * em,
 
     for (j = 0; j < src_len; j++) {
       uint32_t match = eq_u32((uint32_t)j, src);
-      acc = (unsigned char)(acc | (unsigned char)(secret[j] & (0u - match)));
+      acc = (unsigned char)(acc | (unsigned char)(secret[j] & gsec_mask32(match)));
     }
-    plain[i] = (unsigned char)(acc & (unsigned char)(0u - use));
+    plain[i] = (unsigned char)(acc & (unsigned char)gsec_mask32(use));
   }
 }
 
@@ -355,7 +357,7 @@ static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
     for (i = 0; i < CANDIDATES; i++) {
       uint32_t c = (((uint32_t)lengths[2u * i] << 8) | lengths[2u * i + 1u]) &
           mask;
-      uint32_t use = 0u - below_u32(c, limit);
+      uint32_t use = gsec_mask32(below_u32(c, limit));
 
       pick = (pick & ~use) | (c & use);
     }
@@ -389,7 +391,7 @@ static GSEC_Result open_pkcs1(unsigned char em[GSEC_RSA_MODULUS_MAX],
     uint32_t is_zero = eq_u32(secret[i], 0x00);
     uint32_t take = (found ^ 1u) & is_zero;
 
-    sep |= (uint32_t)i & (0u - take);
+    sep |= (uint32_t)i & gsec_mask32(take);
     found |= is_zero;
   }
   ok &= found;
@@ -448,7 +450,7 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
     gsec_wipe(msg, msg_cap < k ? msg_cap : k);
     return result;
   }
-  mask = 0u - ok;
+  mask = gsec_mask32(ok);
   start = (start & mask) | (((uint32_t)k - mlen) & ~mask);
   mlen = (uint32_t)k - start;
   for (i = 0; i < k; i++) {
@@ -499,7 +501,7 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
     /* The length is the caller's, so the message is at one place and the only
      * secret is whether to take it. */
     ok &= eq_u32(start, (uint32_t)(k - msg_len));
-    mask = 0u - ok;
+    mask = gsec_mask32(ok);
     for (i = 0; i < msg_len; i++) {
       unsigned char have = secret[k - msg_len + i];
 
@@ -727,7 +729,7 @@ GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
     uint32_t looking = found ^ 1u;
     uint32_t take = looking & is_one;
 
-    sep |= (uint32_t)i & (0u - take);
+    sep |= (uint32_t)i & gsec_mask32(take);
     found |= take;
     bad |= looking & (is_zero ^ 1u) & (is_one ^ 1u);
   }

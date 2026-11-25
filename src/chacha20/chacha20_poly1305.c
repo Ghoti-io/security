@@ -35,6 +35,7 @@
 #include <ghoti.io/security/chacha20_poly1305.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/mask.h"
 #include "../core/overlap.h"
 
 #include <stdint.h>
@@ -292,7 +293,7 @@ static void poly_finish(struct poly * p, unsigned char tag[16]) {
   g3 &= 0x3ffffffu;
   g4 = h4 + c - (1u << 26);
 
-  mask = (g4 >> 31) - 1u;
+  mask = gsec_mask32((g4 >> 31) ^ 1u);
   g0 &= mask;
   g1 &= mask;
   g2 &= mask;

@@ -244,7 +244,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
-	check-depfiles check-analyzer check-foundation check-ct check-fuzz-ub check-sbox check-mirror
+	check-depfiles check-analyzer check-foundation check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -362,8 +362,8 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing
-.PHONY: check-secret check-foundation check-ct check-fuzz-ub check-harden check-depfiles
-.PHONY: check-analyzer analyze check-sbox check-mirror
+.PHONY: check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean
@@ -623,6 +623,21 @@ ifeq ($(OS_NAME), Linux)
 	@printf 'check-ct: a secret branch is reported, and gsec_equal is not\n'
 else
 	@printf 'check-ct: skipped (Linux only)\n'
+endif
+
+# The same gate over clang's code. A compiler is free to turn a mask into a
+# branch, and the two choose differently, so one being quiet says nothing about
+# the other. It builds in a tree of its own.
+check-ct-clang: ## check-ct over the code clang generates
+ifeq ($(OS_NAME), Linux)
+	@if ! command -v clang >/dev/null 2>&1; then \
+		printf 'check-ct-clang: no clang, its code is not checked\n' >&2; \
+		exit 0; \
+	fi; \
+	$(MAKE) --no-print-directory -s check-ct CC=clang \
+		BUILD_DIR=$(BUILD_DIR)/clang-ct
+else
+	@printf 'check-ct-clang: skipped (Linux only)\n'
 endif
 
 ####################################################################

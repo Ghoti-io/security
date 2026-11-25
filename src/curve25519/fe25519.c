@@ -31,6 +31,8 @@
 
 #include <ghoti.io/security/secret.h>
 
+#include "../core/mask.h"
+
 /* Arithmetic right shift by 16. The sign bit is secret, so the fill is a
  * mask rather than a branch. The mask is the high sixteen bits of the
  * result. */
@@ -38,7 +40,7 @@ static int64_t shr16(int64_t v) {
   uint64_t u = (uint64_t)v;
   uint64_t sign = u >> 63;
 
-  return (int64_t)((u >> 16) | (((uint64_t)0 - sign) & UINT64_C(0xffff000000000000)));
+  return (int64_t)((u >> 16) | (gsec_mask64(sign) & UINT64_C(0xffff000000000000)));
 }
 
 static void carry(fe25519 o) {
@@ -102,7 +104,7 @@ void fe25519_sq(fe25519 o, const fe25519 a) {
 }
 
 void fe25519_cswap(fe25519 p, fe25519 q, int bit) {
-  uint64_t mask = (uint64_t)0 - (uint64_t)bit;
+  uint64_t mask = gsec_mask64((uint64_t)bit);
   int i;
 
   for (i = 0; i < 16; i++) {
@@ -114,7 +116,7 @@ void fe25519_cswap(fe25519 p, fe25519 q, int bit) {
 }
 
 void fe25519_cmov(fe25519 o, const fe25519 a, int bit) {
-  uint64_t mask = (uint64_t)0 - (uint64_t)bit;
+  uint64_t mask = gsec_mask64((uint64_t)bit);
   int i;
 
   for (i = 0; i < 16; i++) {

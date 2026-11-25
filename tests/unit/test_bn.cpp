@@ -17,6 +17,8 @@
 #include <string.h>
 #include <vector>
 
+#include "../../src/core/mask.h"
+
 namespace native {
 #include "../../src/rsa/bn.c"
 }

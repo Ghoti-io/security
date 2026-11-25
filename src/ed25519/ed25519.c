@@ -35,6 +35,8 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha512.h>
 
+#include "../core/mask.h"
+
 #include "../curve25519/fe25519.h"
 
 #include <string.h>
@@ -377,7 +379,7 @@ static void sc_csub_l(sc * r) {
     tmp[i] = d;
     borrow = br1 | br2;
   }
-  mask = (uint64_t)0 - (borrow ^ UINT64_C(1));
+  mask = gsec_mask64(borrow ^ UINT64_C(1));
   for (i = 0; i < 4; i++) {
     r->v[i] ^= mask & (r->v[i] ^ tmp[i]);
   }

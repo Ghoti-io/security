@@ -32,11 +32,19 @@ PATTERNS = [
     ("urandom", re.compile(r"/dev/urandom")),
     ("RAND_bytes", re.compile(r"\bRAND_bytes\b")),
     ("printf", re.compile(r"\b(?:f|s|sn)?printf\b")),
+    # A mask made in the open, which a compiler may turn back into a choice.
+    # src/core/mask.h is where one is made, behind a barrier.
+    ("naked mask", re.compile(
+        r"\(uint(?:8|16|32|64)_t\)0 - |& \(0u - |\bmask\w* = [^;]*\b0u - ")),
 ]
+
+# The file a pattern is the subject of rather than a defect in.
+EXEMPT = {("naked mask", "src/core/mask.h")}
 
 PLANT = "memcmp(a, b, n); bcmp(a, b, n); timingsafe_bcmp(a, b, n);\n" \
         "gcu_random_mt32_next(s); fopen(\"/dev/urandom\", \"r\");\n" \
-        "RAND_bytes(p, n); printf(\"%s\", key); fprintf(stderr, \"x\");\n"
+        "RAND_bytes(p, n); printf(\"%s\", key); fprintf(stderr, \"x\");\n" \
+        "mask = 0u - bit;\n"
 
 
 def hits(text):
@@ -57,7 +65,8 @@ def main():
     problems = []
     for path in sorted(SRC.rglob("*.c")) + sorted(SRC.rglob("*.h")):
         text = path.read_text(encoding="utf-8")
-        found = hits(text)
+        found = [name for name in hits(text)
+                 if (name, str(path.relative_to(ROOT))) not in EXEMPT]
         if found:
             problems.append("%s: %s" % (path.relative_to(ROOT),
                 ", ".join(found)))
@@ -67,7 +76,8 @@ def main():
         for problem in problems:
             print("  " + problem, file=sys.stderr)
         return 1
-    print("check-secret: no memcmp, userspace generator, or printf under src/")
+    print("check-secret: no memcmp, userspace generator, printf, or naked mask "
+          "under src/")
     return 0
 
 

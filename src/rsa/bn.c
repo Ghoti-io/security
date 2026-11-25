@@ -33,6 +33,8 @@
 
 #include <ghoti.io/security/secret.h>
 
+#include "../core/mask.h"
+
 #include <string.h>
 
 #define WINDOW_BITS 4
@@ -91,7 +93,11 @@ uint32_t bn_fold(bn_limb a) {
 
 /* All ones when bit is 1. */
 static bn_limb mask_of(uint32_t bit) {
-  return (bn_limb)0 - (bn_limb)(bit & 1u);
+#if BN_LIMB_BITS == 64
+  return gsec_mask64(bit & 1u);
+#else
+  return gsec_mask32(bit & 1u);
+#endif
 }
 
 static void cmov(bn_limb * o, const bn_limb * a, int n, uint32_t bit) {
