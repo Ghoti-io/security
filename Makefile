@@ -244,7 +244,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
-	check-depfiles check-analyzer check-foundation check-ct check-fuzz-ub check-sbox
+	check-depfiles check-analyzer check-foundation check-ct check-fuzz-ub check-sbox check-mirror
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -363,7 +363,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing
 .PHONY: check-secret check-foundation check-ct check-fuzz-ub check-harden check-depfiles
-.PHONY: check-analyzer analyze check-sbox
+.PHONY: check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean
@@ -503,6 +503,9 @@ check-fuzz-ub: ## Fail unless the fuzz flags make undefined behaviour a failing 
 
 check-secret: ## Fail if src/ calls memcmp, a userspace generator, or printf
 	@python3 tools/check-secret.py
+
+check-mirror: ## Fail if a P-384 file is not its P-256 file renamed
+	@python3 tools/check-mirror.py
 
 check-sbox: ## Fail if the AES circuits are not what their generator writes
 	@python3 tools/gen-aes-sbox.py --check

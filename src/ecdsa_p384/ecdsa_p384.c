@@ -23,15 +23,19 @@
  *
  * ECDSA P-384. The nonce is RFC 6979, so signing does not read the
  * entropy source. The scalar arithmetic is src/p384/sc_p384.c.
+ *
+ * The P-256 file is this one with the names changed, and check-mirror fails
+ * when it is not.
  */
 
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/ecdsa_p384.h>
-#include <ghoti.io/security/hmac.h>
+#include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha384.h>
 
+#include "../ecdsa/rfc6979.h"
 #include "../p384/p384_point.h"
 #include "../p384/sc_p384.h"
 
@@ -41,6 +45,12 @@
 #include <valgrind/memcheck.h>
 #endif
 
+#define LEN GSEC_ECDSA_P384_LEN
+#define DIGEST_LEN_MIN 20u
+#define DIGEST_LEN_MAX 64u
+
+static const unsigned char ZERO[LEN];
+
 static int publish(uint32_t bit) {
 #if defined(GSEC_CT_TEST)
   VALGRIND_MAKE_MEM_DEFINED(&bit, sizeof bit);
@@ -48,31 +58,14 @@ static int publish(uint32_t bit) {
   return bit != 0;
 }
 
-static int scalar_ok(const unsigned char in[GSEC_ECDSA_P384_LEN], sc_p384 * d) {
-  unsigned char bytes[GSEC_ECDSA_P384_LEN];
-  unsigned char zero[GSEC_ECDSA_P384_LEN];
-  int i;
-  int ok;
-
+/* In the range 1 to n - 1. The answer is public. */
+static int scalar_ok(const unsigned char in[LEN], sc_p384 * d) {
   sc_p384_set_bytes(d, in);
-  sc_p384_to_bytes(bytes, d);
-  for (i = 0; i < (int)sizeof zero; i++) {
-    zero[i] = 0;
-  }
-  ok = publish(sc_p384_lt_n(d)) &&
-      gsec_equal(bytes, zero, sizeof zero) != GSEC_OK;
-  gsec_wipe(bytes, sizeof bytes);
-  gsec_wipe(zero, sizeof zero);
-  return ok;
-}
-
-static GSEC_Result hmac_sha384(const unsigned char key[GSEC_SHA384_DIGEST_LEN],
-    const void * data, size_t n, unsigned char out[GSEC_SHA384_DIGEST_LEN]) {
-  return gsec_hmac(GSEC_HMAC_SHA384, key, GSEC_SHA384_DIGEST_LEN, data, n, out);
+  return publish(sc_p384_lt_n(d)) && gsec_equal(in, ZERO, LEN) != GSEC_OK;
 }
 
 GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
-  unsigned char scalar_copy[GSEC_ECDSA_P384_LEN];
+  unsigned char scalar_copy[LEN];
   unsigned char raw[GSEC_ECDSA_P384_PUBLIC_LEN];
   sc_p384 d;
   fe_p384 x;
@@ -82,20 +75,15 @@ GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
     return GSEC_ERR_INVALID;
   }
   memcpy(scalar_copy, scalar, sizeof scalar_copy);
-  if (!scalar_ok(scalar_copy, &d)) {
-    gsec_wipe(scalar_copy, sizeof scalar_copy);
-    gsec_wipe(&d, sizeof d);
-    gsec_wipe(out, GSEC_ECDSA_P384_PUBLIC_LEN);
-    return GSEC_ERR_INVALID;
-  }
-  if (!p384_scalarmult_base(&x, &y, scalar_copy)) {
+  if (!scalar_ok(scalar_copy, &d) ||
+      !p384_scalarmult_base(&x, &y, scalar_copy)) {
     gsec_wipe(scalar_copy, sizeof scalar_copy);
     gsec_wipe(&d, sizeof d);
     gsec_wipe(out, GSEC_ECDSA_P384_PUBLIC_LEN);
     return GSEC_ERR_INVALID;
   }
   fe_p384_to_bytes(raw, &x);
-  fe_p384_to_bytes(raw + GSEC_ECDSA_P384_LEN, &y);
+  fe_p384_to_bytes(raw + LEN, &y);
   memcpy(out, raw, sizeof raw);
   gsec_wipe(scalar_copy, sizeof scalar_copy);
   gsec_wipe(&d, sizeof d);
@@ -105,79 +93,69 @@ GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_ecdsa_p384_sign(const void * scalar, const void * msg,
-    size_t msg_len, void * sig) {
-  unsigned char scalar_copy[GSEC_ECDSA_P384_LEN];
-  unsigned char h1[GSEC_SHA384_DIGEST_LEN];
-  unsigned char bits[GSEC_SHA384_DIGEST_LEN];
-  unsigned char V[GSEC_SHA384_DIGEST_LEN];
-  unsigned char K[GSEC_SHA384_DIGEST_LEN];
-  unsigned char block[GSEC_SHA384_DIGEST_LEN + 1u + GSEC_ECDSA_P384_LEN +
-      GSEC_SHA384_DIGEST_LEN];
-  unsigned char zero[GSEC_ECDSA_P384_LEN];
+GSEC_Result gsec_ecdsa_p384_keygen(void * scalar, void * out) {
+  unsigned char draw[LEN];
   sc_p384 d;
-  sc_p384 e;
-  int i;
+  GSEC_Result result = GSEC_ERR_INTERNAL;
   int attempt;
-  GSEC_Result result;
 
-  if (scalar == NULL || sig == NULL || (msg == NULL && msg_len != 0)) {
+  if (scalar == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
-  result = gsec_sha384(msg, msg_len, h1);
-  if (result != GSEC_OK) {
-    gsec_wipe(h1, sizeof h1);
-    gsec_wipe(sig, GSEC_ECDSA_P384_SIG_LEN);
-    return result;
+  /* A draw is out of range once in 2^32 tries at the most, and which draws
+   * were is independent of the one that is kept. */
+  for (attempt = 0; attempt < 8; attempt++) {
+    result = gsec_random_bytes(draw, sizeof draw, NULL);
+    if (result != GSEC_OK) {
+      break;
+    }
+    if (scalar_ok(draw, &d)) {
+      result = gsec_ecdsa_p384_public(draw, out);
+      break;
+    }
+    result = GSEC_ERR_INTERNAL;
+  }
+  if (result == GSEC_OK) {
+    memcpy(scalar, draw, sizeof draw);
+  } else {
+    gsec_wipe(scalar, LEN);
+    gsec_wipe(out, GSEC_ECDSA_P384_PUBLIC_LEN);
+  }
+  gsec_wipe(draw, sizeof draw);
+  gsec_wipe(&d, sizeof d);
+  return result;
+}
+
+GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
+    const void * digest, size_t digest_len, void * sig) {
+  unsigned char scalar_copy[LEN];
+  unsigned char bits[LEN];
+  Rfc6979 nonce;
+  sc_p384 d;
+  sc_p384 e;
+  int attempt;
+  int done = 0;
+  GSEC_Result result;
+
+  if (scalar == NULL || digest == NULL || sig == NULL || digest_len == 0 ||
+      digest_len != rfc6979_digest_len(hash)) {
+    return GSEC_ERR_INVALID;
   }
   memcpy(scalar_copy, scalar, sizeof scalar_copy);
   if (!scalar_ok(scalar_copy, &d)) {
     gsec_wipe(scalar_copy, sizeof scalar_copy);
     gsec_wipe(&d, sizeof d);
-    gsec_wipe(h1, sizeof h1);
     gsec_wipe(sig, GSEC_ECDSA_P384_SIG_LEN);
     return GSEC_ERR_INVALID;
   }
-  sc_p384_reduce_bytes(&e, h1);
+  rfc6979_bits2int(bits, LEN, (const unsigned char *)digest, digest_len);
+  sc_p384_reduce_bytes(&e, bits);
   sc_p384_to_bytes(bits, &e);
-  for (i = 0; i < (int)sizeof V; i++) {
-    V[i] = 0x01;
-    K[i] = 0x00;
-    zero[i] = 0;
-  }
-  memcpy(block, V, sizeof V);
-  block[sizeof V] = 0x00;
-  memcpy(block + sizeof V + 1u, scalar_copy, sizeof scalar_copy);
-  memcpy(block + sizeof V + 1u + sizeof scalar_copy, bits, sizeof bits);
-  result = hmac_sha384(K, block, sizeof block, K);
-  if (result == GSEC_OK) {
-    result = hmac_sha384(K, V, sizeof V, V);
-  }
-  if (result == GSEC_OK) {
-    memcpy(block, V, sizeof V);
-    block[sizeof V] = 0x01;
-    result = hmac_sha384(K, block, sizeof block, K);
-  }
-  if (result == GSEC_OK) {
-    result = hmac_sha384(K, V, sizeof V, V);
-  }
-  if (result != GSEC_OK) {
-    gsec_wipe(scalar_copy, sizeof scalar_copy);
-    gsec_wipe(&d, sizeof d);
-    gsec_wipe(&e, sizeof e);
-    gsec_wipe(h1, sizeof h1);
-    gsec_wipe(bits, sizeof bits);
-    gsec_wipe(V, sizeof V);
-    gsec_wipe(K, sizeof K);
-    gsec_wipe(block, sizeof block);
-    gsec_wipe(sig, GSEC_ECDSA_P384_SIG_LEN);
-    return result;
-  }
-  for (attempt = 0; attempt < 8; attempt++) {
-    unsigned char T[GSEC_SHA384_DIGEST_LEN];
-    unsigned char rb[GSEC_ECDSA_P384_LEN];
-    unsigned char sb[GSEC_ECDSA_P384_LEN];
-    unsigned char xb[GSEC_ECDSA_P384_LEN];
+  result = rfc6979_init(&nonce, hash, LEN, scalar_copy, bits);
+  for (attempt = 0; attempt < 8 && result == GSEC_OK && !done; attempt++) {
+    unsigned char kb[LEN];
+    unsigned char rb[LEN];
+    unsigned char sb[LEN];
     sc_p384 k;
     sc_p384 r;
     sc_p384 s;
@@ -189,110 +167,94 @@ GSEC_Result gsec_ecdsa_p384_sign(const void * scalar, const void * msg,
     p384_point R;
     fe_p384 x;
     fe_p384 y;
-    int k_ok;
-    int r_ok;
-    int s_ok;
 
-    result = hmac_sha384(K, V, sizeof V, V);
+    result = rfc6979_next(&nonce, kb);
     if (result != GSEC_OK) {
+      gsec_wipe(kb, sizeof kb);
       break;
     }
-    memcpy(T, V, sizeof T);
-    sc_p384_set_bytes(&k, T);
-    sc_p384_to_bytes(rb, &k);
-    k_ok = publish(sc_p384_lt_n(&k)) &&
-        gsec_equal(rb, zero, sizeof zero) != GSEC_OK;
-    r_ok = 0;
-    s_ok = 0;
-    if (k_ok) {
+    if (scalar_ok(kb, &k)) {
       p384_point_base(&base);
-      p384_scalarmult_proj(&R, T, &base);
+      p384_scalarmult_proj(&R, kb, &base);
       if (p384_point_affine(&x, &y, &R)) {
-        fe_p384_to_bytes(xb, &x);
-        sc_p384_reduce_bytes(&r, xb);
+        fe_p384_to_bytes(rb, &x);
+        sc_p384_reduce_bytes(&r, rb);
         sc_p384_to_bytes(rb, &r);
-        r_ok = gsec_equal(rb, zero, sizeof zero) != GSEC_OK;
-      }
-    }
-    if (k_ok && r_ok) {
-      sc_p384_mul(&rd, &r, &d);
-      sc_p384_add(&sum, &e, &rd);
-      sc_p384_inv(&kinv, &k);
-      sc_p384_mul(&s, &kinv, &sum);
-      sc_p384_to_bytes(sb, &s);
-      s_ok = gsec_equal(sb, zero, sizeof zero) != GSEC_OK;
-      if (s_ok) {
+        sc_p384_mul(&rd, &r, &d);
+        sc_p384_add(&sum, &e, &rd);
+        sc_p384_inv(&kinv, &k);
+        sc_p384_mul(&s, &kinv, &sum);
         memset(&neg, 0, sizeof neg);
         sc_p384_sub(&neg, &neg, &s);
         sc_p384_cmov(&s, &neg, sc_p384_gt_half(&s));
         sc_p384_to_bytes(sb, &s);
-        memcpy(sig, rb, sizeof rb);
-        memcpy((unsigned char *)sig + sizeof rb, sb, sizeof sb);
+        if (gsec_equal(rb, ZERO, LEN) != GSEC_OK &&
+            gsec_equal(sb, ZERO, LEN) != GSEC_OK) {
+          memcpy(sig, rb, LEN);
+          memcpy((unsigned char *)sig + LEN, sb, LEN);
+          done = 1;
+        }
       }
-    }
-    gsec_wipe(T, sizeof T);
-    gsec_wipe(xb, sizeof xb);
-    gsec_wipe(&k, sizeof k);
-    gsec_wipe(&r, sizeof r);
-    gsec_wipe(&s, sizeof s);
-    gsec_wipe(&rd, sizeof rd);
-    gsec_wipe(&sum, sizeof sum);
-    gsec_wipe(&kinv, sizeof kinv);
-    gsec_wipe(&neg, sizeof neg);
-    gsec_wipe(&base, sizeof base);
-    gsec_wipe(&R, sizeof R);
-    gsec_wipe(&x, sizeof x);
-    gsec_wipe(&y, sizeof y);
-    if (result == GSEC_OK && k_ok && r_ok && s_ok) {
       gsec_wipe(rb, sizeof rb);
       gsec_wipe(sb, sizeof sb);
-      gsec_wipe(scalar_copy, sizeof scalar_copy);
-      gsec_wipe(&d, sizeof d);
-      gsec_wipe(&e, sizeof e);
-      gsec_wipe(h1, sizeof h1);
-      gsec_wipe(bits, sizeof bits);
-      gsec_wipe(V, sizeof V);
-      gsec_wipe(K, sizeof K);
-      gsec_wipe(block, sizeof block);
-      gsec_wipe(zero, sizeof zero);
-      return GSEC_OK;
+      gsec_wipe(&r, sizeof r);
+      gsec_wipe(&s, sizeof s);
+      gsec_wipe(&rd, sizeof rd);
+      gsec_wipe(&sum, sizeof sum);
+      gsec_wipe(&kinv, sizeof kinv);
+      gsec_wipe(&neg, sizeof neg);
+      gsec_wipe(&base, sizeof base);
+      gsec_wipe(&R, sizeof R);
+      gsec_wipe(&x, sizeof x);
+      gsec_wipe(&y, sizeof y);
     }
-    gsec_wipe(rb, sizeof rb);
-    gsec_wipe(sb, sizeof sb);
-    memcpy(block, V, sizeof V);
-    block[sizeof V] = 0x00;
-    result = hmac_sha384(K, block, sizeof V + 1u, K);
-    if (result == GSEC_OK) {
-      result = hmac_sha384(K, V, sizeof V, V);
+    gsec_wipe(kb, sizeof kb);
+    gsec_wipe(&k, sizeof k);
+    if (!done) {
+      result = rfc6979_reject(&nonce);
     }
-    if (result != GSEC_OK) {
-      break;
-    }
+  }
+  if (result == GSEC_OK && !done) {
+    result = GSEC_ERR_INTERNAL;
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(sig, GSEC_ECDSA_P384_SIG_LEN);
   }
   gsec_wipe(scalar_copy, sizeof scalar_copy);
+  gsec_wipe(bits, sizeof bits);
+  gsec_wipe(&nonce, sizeof nonce);
   gsec_wipe(&d, sizeof d);
   gsec_wipe(&e, sizeof e);
-  gsec_wipe(h1, sizeof h1);
-  gsec_wipe(bits, sizeof bits);
-  gsec_wipe(V, sizeof V);
-  gsec_wipe(K, sizeof K);
-  gsec_wipe(block, sizeof block);
-  gsec_wipe(zero, sizeof zero);
-  gsec_wipe(sig, GSEC_ECDSA_P384_SIG_LEN);
-  if (result != GSEC_OK) {
-    return result;
-  }
-  return GSEC_ERR_INTERNAL;
+  return result;
 }
 
-GSEC_Result gsec_ecdsa_p384_verify(const void * pub, const void * msg,
-    size_t msg_len, const void * sig) {
-  unsigned char h1[GSEC_SHA384_DIGEST_LEN];
-  unsigned char u1b[GSEC_ECDSA_P384_LEN];
-  unsigned char u2b[GSEC_ECDSA_P384_LEN];
-  unsigned char xb[GSEC_ECDSA_P384_LEN];
-  unsigned char rb[GSEC_ECDSA_P384_LEN];
-  unsigned char zero[GSEC_ECDSA_P384_LEN];
+GSEC_Result gsec_ecdsa_p384_sign(const void * scalar, const void * msg,
+    size_t msg_len, void * sig) {
+  unsigned char digest[GSEC_SHA384_DIGEST_LEN];
+  GSEC_Result result;
+
+  if (scalar == NULL || sig == NULL || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  result = gsec_sha384(msg, msg_len, digest);
+  if (result == GSEC_OK) {
+    result = gsec_ecdsa_p384_sign_digest(scalar, GSEC_HMAC_SHA384, digest,
+        sizeof digest, sig);
+  } else {
+    gsec_wipe(sig, GSEC_ECDSA_P384_SIG_LEN);
+  }
+  gsec_wipe(digest, sizeof digest);
+  return result;
+}
+
+/* Everything here is public. */
+GSEC_Result gsec_ecdsa_p384_verify_digest(const void * pub,
+    const void * digest, size_t digest_len, const void * sig) {
+  const unsigned char * rs = (const unsigned char *)sig;
+  unsigned char bits[LEN];
+  unsigned char u1b[LEN];
+  unsigned char u2b[LEN];
+  unsigned char xb[LEN];
   sc_p384 e;
   sc_p384 r;
   sc_p384 s;
@@ -307,39 +269,17 @@ GSEC_Result gsec_ecdsa_p384_verify(const void * pub, const void * msg,
   p384_point sum;
   fe_p384 x;
   fe_p384 y;
-  int i;
-  int match;
-  GSEC_Result result;
 
-  if (pub == NULL || sig == NULL || (msg == NULL && msg_len != 0)) {
+  if (pub == NULL || digest == NULL || sig == NULL ||
+      digest_len < DIGEST_LEN_MIN || digest_len > DIGEST_LEN_MAX) {
     return GSEC_ERR_INVALID;
   }
-  result = gsec_sha384(msg, msg_len, h1);
-  if (result != GSEC_OK) {
-    gsec_wipe(h1, sizeof h1);
-    return result;
-  }
-  for (i = 0; i < (int)sizeof zero; i++) {
-    zero[i] = 0;
-  }
-  sc_p384_set_bytes(&r, sig);
-  sc_p384_set_bytes(&s, (const unsigned char *)sig + GSEC_ECDSA_P384_LEN);
-  sc_p384_to_bytes(rb, &r);
-  sc_p384_to_bytes(xb, &s);
-  if (!sc_p384_lt_n(&r) || !sc_p384_lt_n(&s) ||
-      gsec_equal(rb, zero, sizeof zero) == GSEC_OK ||
-      gsec_equal(xb, zero, sizeof zero) == GSEC_OK ||
+  if (!scalar_ok(rs, &r) || !scalar_ok(rs + LEN, &s) ||
       !p384_point_decode(&Q, pub)) {
-    gsec_wipe(h1, sizeof h1);
-    gsec_wipe(&r, sizeof r);
-    gsec_wipe(&s, sizeof s);
-    gsec_wipe(&Q, sizeof Q);
-    gsec_wipe(rb, sizeof rb);
-    gsec_wipe(xb, sizeof xb);
-    gsec_wipe(zero, sizeof zero);
     return GSEC_ERR_MISMATCH;
   }
-  sc_p384_reduce_bytes(&e, h1);
+  rfc6979_bits2int(bits, LEN, (const unsigned char *)digest, digest_len);
+  sc_p384_reduce_bytes(&e, bits);
   sc_p384_inv(&w, &s);
   sc_p384_mul(&u1, &e, &w);
   sc_p384_mul(&u2, &r, &w);
@@ -350,48 +290,25 @@ GSEC_Result gsec_ecdsa_p384_verify(const void * pub, const void * msg,
   p384_scalarmult_proj(&p2, u2b, &Q);
   p384_point_add(&sum, &p1, &p2);
   if (!p384_point_affine(&x, &y, &sum)) {
-    gsec_wipe(h1, sizeof h1);
-    gsec_wipe(&e, sizeof e);
-    gsec_wipe(&r, sizeof r);
-    gsec_wipe(&s, sizeof s);
-    gsec_wipe(&w, sizeof w);
-    gsec_wipe(&u1, sizeof u1);
-    gsec_wipe(&u2, sizeof u2);
-    gsec_wipe(&base, sizeof base);
-    gsec_wipe(&Q, sizeof Q);
-    gsec_wipe(&p1, sizeof p1);
-    gsec_wipe(&p2, sizeof p2);
-    gsec_wipe(&sum, sizeof sum);
-    gsec_wipe(u1b, sizeof u1b);
-    gsec_wipe(u2b, sizeof u2b);
-    gsec_wipe(rb, sizeof rb);
-    gsec_wipe(xb, sizeof xb);
-    gsec_wipe(zero, sizeof zero);
     return GSEC_ERR_MISMATCH;
   }
   fe_p384_to_bytes(xb, &x);
   sc_p384_reduce_bytes(&rx, xb);
   sc_p384_to_bytes(xb, &rx);
-  match = gsec_equal(xb, rb, sizeof xb) == GSEC_OK;
-  gsec_wipe(h1, sizeof h1);
-  gsec_wipe(&e, sizeof e);
-  gsec_wipe(&r, sizeof r);
-  gsec_wipe(&s, sizeof s);
-  gsec_wipe(&w, sizeof w);
-  gsec_wipe(&u1, sizeof u1);
-  gsec_wipe(&u2, sizeof u2);
-  gsec_wipe(&rx, sizeof rx);
-  gsec_wipe(&base, sizeof base);
-  gsec_wipe(&Q, sizeof Q);
-  gsec_wipe(&p1, sizeof p1);
-  gsec_wipe(&p2, sizeof p2);
-  gsec_wipe(&sum, sizeof sum);
-  gsec_wipe(&x, sizeof x);
-  gsec_wipe(&y, sizeof y);
-  gsec_wipe(u1b, sizeof u1b);
-  gsec_wipe(u2b, sizeof u2b);
-  gsec_wipe(xb, sizeof xb);
-  gsec_wipe(rb, sizeof rb);
-  gsec_wipe(zero, sizeof zero);
-  return match ? GSEC_OK : GSEC_ERR_MISMATCH;
+  return gsec_equal(xb, rs, LEN) == GSEC_OK ? GSEC_OK : GSEC_ERR_MISMATCH;
+}
+
+GSEC_Result gsec_ecdsa_p384_verify(const void * pub, const void * msg,
+    size_t msg_len, const void * sig) {
+  unsigned char digest[GSEC_SHA384_DIGEST_LEN];
+  GSEC_Result result;
+
+  if (pub == NULL || sig == NULL || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  result = gsec_sha384(msg, msg_len, digest);
+  if (result == GSEC_OK) {
+    result = gsec_ecdsa_p384_verify_digest(pub, digest, sizeof digest, sig);
+  }
+  return result;
 }

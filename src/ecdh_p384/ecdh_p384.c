@@ -23,40 +23,52 @@
  *
  * P-384 ECDH. The point arithmetic is src/p384. Inputs are copied so the
  * output may alias either of them.
+ *
+ * The P-256 file is this one with the names changed, and check-mirror fails
+ * when it is not.
  */
 
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/ecdh_p384.h>
+#include <ghoti.io/security/ecdsa_p384.h>
 #include <ghoti.io/security/secret.h>
 
 #include "../p384/p384_point.h"
+#include "../p384/sc_p384.h"
 
 #include <string.h>
 
-GSEC_Result gsec_ecdh_p384_public(const void * scalar, void * out) {
-  unsigned char scalar_copy[GSEC_P384_LEN];
-  fe_p384 x;
-  fe_p384 y;
-  unsigned char raw[GSEC_P384_PUBLIC_LEN];
+#if defined(GSEC_CT_TEST)
+#include <valgrind/memcheck.h>
+#endif
 
-  if (scalar == NULL || out == NULL) {
-    return GSEC_ERR_INVALID;
-  }
-  memcpy(scalar_copy, scalar, GSEC_P384_LEN);
-  if (!p384_scalarmult_base(&x, &y, scalar_copy)) {
-    gsec_wipe(scalar_copy, sizeof scalar_copy);
-    gsec_wipe(out, GSEC_P384_PUBLIC_LEN);
-    return GSEC_ERR_INVALID;
-  }
-  fe_p384_to_bytes(raw, &x);
-  fe_p384_to_bytes(raw + GSEC_P384_LEN, &y);
-  memcpy(out, raw, GSEC_P384_PUBLIC_LEN);
-  gsec_wipe(scalar_copy, sizeof scalar_copy);
-  gsec_wipe(&x, sizeof x);
-  gsec_wipe(&y, sizeof y);
-  gsec_wipe(raw, sizeof raw);
-  return GSEC_OK;
+static int publish(uint32_t bit) {
+#if defined(GSEC_CT_TEST)
+  VALGRIND_MAKE_MEM_DEFINED(&bit, sizeof bit);
+#endif
+  return bit != 0;
+}
+
+/* In the range 1 to n - 1. The answer is public. */
+static int scalar_ok(const unsigned char in[GSEC_P384_LEN]) {
+  static const unsigned char zero[GSEC_P384_LEN];
+  sc_p384 d;
+  int ok;
+
+  sc_p384_set_bytes(&d, in);
+  ok = publish(sc_p384_lt_n(&d)) &&
+      gsec_equal(in, zero, sizeof zero) != GSEC_OK;
+  gsec_wipe(&d, sizeof d);
+  return ok;
+}
+
+GSEC_Result gsec_ecdh_p384_public(const void * scalar, void * out) {
+  return gsec_ecdsa_p384_public(scalar, out);
+}
+
+GSEC_Result gsec_ecdh_p384_keygen(void * scalar, void * out) {
+  return gsec_ecdsa_p384_keygen(scalar, out);
 }
 
 GSEC_Result gsec_ecdh_p384(const void * scalar, const void * peer, void * out) {
@@ -66,35 +78,29 @@ GSEC_Result gsec_ecdh_p384(const void * scalar, const void * peer, void * out) {
   fe_p384 x;
   fe_p384 y;
   unsigned char raw[GSEC_P384_LEN];
+  GSEC_Result result = GSEC_ERR_INVALID;
 
   if (scalar == NULL || peer == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
   memcpy(scalar_copy, scalar, GSEC_P384_LEN);
   memcpy(peer_copy, peer, GSEC_P384_PUBLIC_LEN);
-  if (!p384_point_decode(&point, peer_copy)) {
-    gsec_wipe(scalar_copy, sizeof scalar_copy);
-    gsec_wipe(peer_copy, sizeof peer_copy);
+  memset(&point, 0, sizeof point);
+  memset(&x, 0, sizeof x);
+  memset(&y, 0, sizeof y);
+  if (scalar_ok(scalar_copy) && p384_point_decode(&point, peer_copy) &&
+      p384_scalarmult(&x, &y, scalar_copy, &point)) {
+    fe_p384_to_bytes(raw, &x);
+    memcpy(out, raw, GSEC_P384_LEN);
+    gsec_wipe(raw, sizeof raw);
+    result = GSEC_OK;
+  } else {
     gsec_wipe(out, GSEC_P384_LEN);
-    gsec_wipe(&point, sizeof point);
-    return GSEC_ERR_INVALID;
   }
-  if (!p384_scalarmult(&x, &y, scalar_copy, &point)) {
-    gsec_wipe(scalar_copy, sizeof scalar_copy);
-    gsec_wipe(peer_copy, sizeof peer_copy);
-    gsec_wipe(out, GSEC_P384_LEN);
-    gsec_wipe(&point, sizeof point);
-    gsec_wipe(&x, sizeof x);
-    gsec_wipe(&y, sizeof y);
-    return GSEC_ERR_INVALID;
-  }
-  fe_p384_to_bytes(raw, &x);
-  memcpy(out, raw, GSEC_P384_LEN);
   gsec_wipe(scalar_copy, sizeof scalar_copy);
   gsec_wipe(peer_copy, sizeof peer_copy);
   gsec_wipe(&point, sizeof point);
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
-  gsec_wipe(raw, sizeof raw);
-  return GSEC_OK;
+  return result;
 }

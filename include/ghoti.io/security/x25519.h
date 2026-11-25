@@ -56,6 +56,18 @@ extern "C" {
 GSEC_API GSEC_Result gsec_x25519_public(const void * scalar, void * out);
 
 /**
+ * @brief Draw a scalar from the kernel and write it and its public key.
+ *
+ * @param scalar Receives the scalar, exactly ::GSEC_X25519_LEN bytes. Must not
+ *   overlap @p out.
+ * @param out Receives the public key, exactly ::GSEC_X25519_LEN bytes. Both
+ *   are wiped on failure.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, or
+ *   ::GSEC_ERR_IO when the kernel generator failed.
+ */
+GSEC_API GSEC_Result gsec_x25519_keygen(void * scalar, void * out);
+
+/**
  * @brief Multiply the scalar by the peer u-coordinate.
  *
  * @param scalar Exactly ::GSEC_X25519_LEN bytes. Clamped as RFC 7748

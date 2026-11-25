@@ -59,6 +59,18 @@ extern "C" {
 GSEC_API GSEC_Result gsec_ed25519_public(const void * seed, void * out);
 
 /**
+ * @brief Draw a seed from the kernel and write it and its public key.
+ *
+ * @param seed Receives the seed, exactly ::GSEC_ED25519_LEN bytes. Must not
+ *   overlap @p out.
+ * @param out Receives the public key, exactly ::GSEC_ED25519_LEN bytes. Both
+ *   are wiped on failure.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, or
+ *   ::GSEC_ERR_IO when the kernel generator failed.
+ */
+GSEC_API GSEC_Result gsec_ed25519_keygen(void * seed, void * out);
+
+/**
  * @brief Sign a message.
  *
  * @param seed Exactly ::GSEC_ED25519_LEN bytes.

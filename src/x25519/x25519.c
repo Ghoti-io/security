@@ -27,6 +27,7 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/x25519.h>
 
@@ -147,4 +148,26 @@ GSEC_Result gsec_x25519_public(const void * scalar, void * out) {
   static const unsigned char base[GSEC_X25519_LEN] = {9};
 
   return gsec_x25519(scalar, base, out);
+}
+
+GSEC_Result gsec_x25519_keygen(void * scalar, void * out) {
+  unsigned char draw[GSEC_X25519_LEN];
+  GSEC_Result result;
+
+  if (scalar == NULL || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  /* Every draw is a key: the scalar is clamped where it is used. */
+  result = gsec_random_bytes(draw, sizeof draw, NULL);
+  if (result == GSEC_OK) {
+    result = gsec_x25519_public(draw, out);
+  }
+  if (result == GSEC_OK) {
+    memcpy(scalar, draw, sizeof draw);
+  } else {
+    gsec_wipe(scalar, GSEC_X25519_LEN);
+    gsec_wipe(out, GSEC_X25519_LEN);
+  }
+  gsec_wipe(draw, sizeof draw);
+  return result;
 }

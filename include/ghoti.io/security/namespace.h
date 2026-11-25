@@ -99,6 +99,20 @@
 #define gsec_ecdsa_p384_public GHOTIIO_SECURITY(gsec_ecdsa_p384_public)
 #define gsec_ecdsa_p384_sign GHOTIIO_SECURITY(gsec_ecdsa_p384_sign)
 #define gsec_ecdsa_p384_verify GHOTIIO_SECURITY(gsec_ecdsa_p384_verify)
+#define gsec_ecdh_p256_keygen GHOTIIO_SECURITY(gsec_ecdh_p256_keygen)
+#define gsec_ecdh_p384_keygen GHOTIIO_SECURITY(gsec_ecdh_p384_keygen)
+#define gsec_ecdsa_p256_keygen GHOTIIO_SECURITY(gsec_ecdsa_p256_keygen)
+#define gsec_ecdsa_p256_sign_digest                                            \
+  GHOTIIO_SECURITY(gsec_ecdsa_p256_sign_digest)
+#define gsec_ecdsa_p256_verify_digest                                          \
+  GHOTIIO_SECURITY(gsec_ecdsa_p256_verify_digest)
+#define gsec_ecdsa_p384_keygen GHOTIIO_SECURITY(gsec_ecdsa_p384_keygen)
+#define gsec_ecdsa_p384_sign_digest                                            \
+  GHOTIIO_SECURITY(gsec_ecdsa_p384_sign_digest)
+#define gsec_ecdsa_p384_verify_digest                                          \
+  GHOTIIO_SECURITY(gsec_ecdsa_p384_verify_digest)
+#define gsec_ed25519_keygen GHOTIIO_SECURITY(gsec_ed25519_keygen)
+#define gsec_x25519_keygen GHOTIIO_SECURITY(gsec_x25519_keygen)
 #define gsec_ecdh_p256 GHOTIIO_SECURITY(gsec_ecdh_p256)
 #define gsec_ecdh_p256_public GHOTIIO_SECURITY(gsec_ecdh_p256_public)
 #define gsec_ecdh_p384 GHOTIIO_SECURITY(gsec_ecdh_p384)

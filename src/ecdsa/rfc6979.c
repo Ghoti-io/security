@@ -1,0 +1,126 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * RFC 6979. The hash id, the lengths, and the number of candidates tried are
+ * public. The state is not.
+ */
+
+#include "rfc6979.h"
+
+#include <ghoti.io/security/secret.h>
+
+#include <string.h>
+
+size_t rfc6979_digest_len(uint32_t hash) {
+  if (hash == GSEC_HMAC_SHA256) {
+    return GSEC_SHA256_DIGEST_LEN;
+  }
+  if (hash == GSEC_HMAC_SHA384) {
+    return GSEC_SHA384_DIGEST_LEN;
+  }
+  if (hash == GSEC_HMAC_SHA512) {
+    return GSEC_SHA512_DIGEST_LEN;
+  }
+  return 0;
+}
+
+void rfc6979_bits2int(unsigned char * out, size_t order_len,
+    const unsigned char * digest, size_t digest_len) {
+  if (digest_len >= order_len) {
+    memcpy(out, digest, order_len);
+    return;
+  }
+  memset(out, 0, order_len - digest_len);
+  memcpy(out + (order_len - digest_len), digest, digest_len);
+}
+
+/* K = HMAC(K, V || tag || extra), V = HMAC(K, V). */
+static GSEC_Result stir(Rfc6979 * g, unsigned char tag,
+    const unsigned char * a, const unsigned char * b) {
+  GSEC_Hmac ctx;
+  GSEC_Result result;
+
+  result = gsec_hmac_init(&ctx, g->hash, g->k, g->hash_len);
+  if (result == GSEC_OK) {
+    result = gsec_hmac_update(&ctx, g->v, g->hash_len);
+  }
+  if (result == GSEC_OK) {
+    result = gsec_hmac_update(&ctx, &tag, 1);
+  }
+  if (result == GSEC_OK && a != NULL) {
+    result = gsec_hmac_update(&ctx, a, g->order_len);
+  }
+  if (result == GSEC_OK && b != NULL) {
+    result = gsec_hmac_update(&ctx, b, g->order_len);
+  }
+  if (result == GSEC_OK) {
+    result = gsec_hmac_final(&ctx, g->k);
+  }
+  gsec_wipe(&ctx, sizeof ctx);
+  if (result == GSEC_OK) {
+    result = gsec_hmac(g->hash, g->k, g->hash_len, g->v, g->hash_len, g->v);
+  }
+  return result;
+}
+
+GSEC_Result rfc6979_init(Rfc6979 * g, uint32_t hash, size_t order_len,
+    const unsigned char * key, const unsigned char * reduced) {
+  GSEC_Result result;
+
+  memset(g, 0, sizeof *g);
+  g->hash = hash;
+  g->hash_len = rfc6979_digest_len(hash);
+  g->order_len = order_len;
+  if (g->hash_len == 0 || order_len > RFC6979_ORDER_MAX) {
+    return GSEC_ERR_INVALID;
+  }
+  memset(g->v, 0x01, g->hash_len);
+  result = stir(g, 0x00, key, reduced);
+  if (result == GSEC_OK) {
+    result = stir(g, 0x01, key, reduced);
+  }
+  return result;
+}
+
+GSEC_Result rfc6979_next(Rfc6979 * g, unsigned char * out) {
+  size_t off;
+
+  for (off = 0; off < g->order_len; off += g->hash_len) {
+    size_t take = g->order_len - off;
+    GSEC_Result result = gsec_hmac(g->hash, g->k, g->hash_len, g->v,
+        g->hash_len, g->v);
+
+    if (result != GSEC_OK) {
+      return result;
+    }
+    if (take > g->hash_len) {
+      take = g->hash_len;
+    }
+    memcpy(out + off, g->v, take);
+  }
+  return GSEC_OK;
+}
+
+GSEC_Result rfc6979_reject(Rfc6979 * g) {
+  return stir(g, 0x00, NULL, NULL);
+}

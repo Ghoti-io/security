@@ -49,22 +49,39 @@ extern "C" {
 /**
  * @brief Multiply the scalar by the base point and write the public key.
  *
- * @param scalar Exactly ::GSEC_P256_LEN bytes, big-endian.
+ * @param scalar Exactly ::GSEC_P256_LEN bytes, big-endian, in the range 1 to
+ *   n - 1, where n is the group order.
  * @param out Exactly ::GSEC_P256_PUBLIC_LEN bytes. May alias @p scalar.
- *   Wiped when the product is the point at infinity.
- * @return ::GSEC_OK, or ::GSEC_ERR_INVALID for a null argument or the point
- *   at infinity.
+ *   Wiped when the scalar is not in range.
+ * @return ::GSEC_OK, or ::GSEC_ERR_INVALID for a null argument or a scalar
+ *   that is not in range.
  */
 GSEC_API GSEC_Result gsec_ecdh_p256_public(const void * scalar, void * out);
 
 /**
+ * @brief Draw a scalar from the kernel and write it and its public key.
+ *
+ * Random bytes are not in range by themselves: about one draw in 2^32 is not,
+ * and it has to be drawn again.
+ *
+ * @param scalar Receives the scalar, exactly ::GSEC_P256_LEN bytes. Must not
+ *   overlap @p out.
+ * @param out Receives the public key, exactly ::GSEC_P256_PUBLIC_LEN bytes.
+ *   Both are wiped on failure.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, ::GSEC_ERR_IO
+ *   when the kernel generator failed, or ::GSEC_ERR_INTERNAL.
+ */
+GSEC_API GSEC_Result gsec_ecdh_p256_keygen(void * scalar, void * out);
+
+/**
  * @brief Multiply the scalar by the peer point and write the shared x.
  *
- * @param scalar Exactly ::GSEC_P256_LEN bytes, big-endian.
+ * @param scalar Exactly ::GSEC_P256_LEN bytes, big-endian, in the range 1 to
+ *   n - 1.
  * @param peer Exactly ::GSEC_P256_PUBLIC_LEN bytes, x then y.
  * @param out Exactly ::GSEC_P256_LEN bytes. May alias @p scalar or @p peer.
- *   Wiped when the peer is not a curve point or the product is the point
- *   at infinity.
+ *   Wiped when the scalar is not in range, the peer is not a curve point, or
+ *   the product is the point at infinity.
  * @return ::GSEC_OK, or ::GSEC_ERR_INVALID.
  */
 GSEC_API GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer,

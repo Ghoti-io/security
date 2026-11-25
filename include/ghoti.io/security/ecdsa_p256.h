@@ -37,9 +37,11 @@
 #define GHOTI_IO_GSEC_ECDSA_P256_H
 
 #include <ghoti.io/security/core.h>
+#include <ghoti.io/security/hmac.h>
 #include <ghoti.io/security/macros.h>
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +66,18 @@ extern "C" {
  * @return ::GSEC_OK, or ::GSEC_ERR_INVALID.
  */
 GSEC_API GSEC_Result gsec_ecdsa_p256_public(const void * scalar, void * out);
+
+/**
+ * @brief Draw a private key from the kernel and write both halves.
+ *
+ * @param scalar Receives the private key, exactly ::GSEC_ECDSA_P256_LEN
+ *   bytes. Must not overlap @p out.
+ * @param out Receives the public key, exactly ::GSEC_ECDSA_P256_PUBLIC_LEN
+ *   bytes. Both are wiped on failure.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, ::GSEC_ERR_IO
+ *   when the kernel generator failed, or ::GSEC_ERR_INTERNAL.
+ */
+GSEC_API GSEC_Result gsec_ecdsa_p256_keygen(void * scalar, void * out);
 
 /**
  * @brief Sign a message.
@@ -99,6 +113,46 @@ GSEC_API GSEC_Result gsec_ecdsa_p256_sign(const void * scalar, const void * msg,
  */
 GSEC_API GSEC_Result gsec_ecdsa_p256_verify(const void * pub, const void * msg,
     size_t msg_len, const void * sig);
+
+/**
+ * @brief Sign a digest.
+ *
+ * A key signs under one hash in most protocols, and it need not be the hash
+ * ::gsec_ecdsa_p256_sign uses: a certificate may be signed with this curve and
+ * any of the three. The digest is cut to the length of the group order, or
+ * read as a shorter integer, as FIPS 186 says. The nonce generator is HMAC
+ * with the same hash.
+ *
+ * @param scalar Exactly ::GSEC_ECDSA_P256_LEN bytes, in the range 1 to
+ *   n - 1.
+ * @param hash ::GSEC_HMAC_SHA256, ::GSEC_HMAC_SHA384, or ::GSEC_HMAC_SHA512.
+ *   Any other value is ::GSEC_ERR_INVALID.
+ * @param digest The digest of the message under @p hash.
+ * @param digest_len Its length, which must be that hash's.
+ * @param sig Exactly ::GSEC_ECDSA_P256_SIG_LEN bytes. May alias @p scalar
+ *   or @p digest. Wiped when the key is not in range.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_INTERNAL.
+ */
+GSEC_API GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar,
+    uint32_t hash, const void * digest, size_t digest_len, void * sig);
+
+/**
+ * @brief Verify a signature of a digest.
+ *
+ * The rules are ::gsec_ecdsa_p256_verify's. The digest is cut to the length of
+ * the group order, or read as a shorter integer. Which hash made it is the
+ * caller's to know, and to refuse: a 20-byte digest is accepted so an old
+ * SHA-1 signature can be identified before it is rejected.
+ *
+ * @param pub Exactly ::GSEC_ECDSA_P256_PUBLIC_LEN bytes, x then y.
+ * @param digest The digest of the message.
+ * @param digest_len Its length, 20 through 64. Any other is
+ *   ::GSEC_ERR_INVALID.
+ * @param sig Exactly ::GSEC_ECDSA_P256_SIG_LEN bytes, r then s.
+ * @return ::GSEC_OK, ::GSEC_ERR_MISMATCH, or ::GSEC_ERR_INVALID.
+ */
+GSEC_API GSEC_Result gsec_ecdsa_p256_verify_digest(const void * pub,
+    const void * digest, size_t digest_len, const void * sig);
 
 #ifdef __cplusplus
 }

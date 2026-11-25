@@ -31,6 +31,7 @@
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/ed25519.h>
+#include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha512.h>
 
@@ -588,6 +589,27 @@ GSEC_Result gsec_ed25519_public(const void * seed, void * out) {
   memcpy(out, raw, GSEC_ED25519_LEN);
   gsec_wipe(raw, sizeof raw);
   return GSEC_OK;
+}
+
+GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
+  unsigned char draw[GSEC_ED25519_LEN];
+  GSEC_Result result;
+
+  if (seed == NULL || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  result = gsec_random_bytes(draw, sizeof draw, NULL);
+  if (result == GSEC_OK) {
+    result = gsec_ed25519_public(draw, out);
+  }
+  if (result == GSEC_OK) {
+    memcpy(seed, draw, sizeof draw);
+  } else {
+    gsec_wipe(seed, GSEC_ED25519_LEN);
+    gsec_wipe(out, GSEC_ED25519_LEN);
+  }
+  gsec_wipe(draw, sizeof draw);
+  return result;
 }
 
 static GSEC_Result sign_variant(const void * seed, const void * data, size_t n,
