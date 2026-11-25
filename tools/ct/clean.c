@@ -363,6 +363,33 @@ int main(void) {
         return 33;
       }
       gsec_wipe(got, sizeof got);
+      /* The bytes the fixed form keeps are the caller's secret as well. */
+      memset(got, 0x11, sizeof got);
+      gsec_poison(got, sizeof got);
+      if (gsec_rsa_pkcs1_v15_decrypt_fixed(n, sizeof n, e, sizeof e, d,
+          sizeof d, sig, sizeof sig, got, sizeof message) != GSEC_OK) {
+        return 34;
+      }
+      gsec_wipe(got, sizeof got);
+    }
+    {
+      /* The same two with a bad padding, where the substitute is the answer
+       * and the branch on it is the one that must not exist. */
+      unsigned char got[sizeof sig];
+      size_t got_len = 0;
+
+      sig[20] ^= 1u;
+      if (gsec_rsa_pkcs1_v15_decrypt(n, sizeof n, e, sizeof e, d, sizeof d,
+          sig, sizeof sig, got, sizeof got, &got_len) != GSEC_OK) {
+        return 35;
+      }
+      memset(got, 0x11, sizeof got);
+      gsec_poison(got, sizeof got);
+      if (gsec_rsa_pkcs1_v15_decrypt_fixed(n, sizeof n, e, sizeof e, d,
+          sizeof d, sig, sizeof sig, got, sizeof message) != GSEC_OK) {
+        return 36;
+      }
+      gsec_wipe(got, sizeof got);
     }
     gsec_wipe(sig, sizeof sig);
     gsec_wipe(d, sizeof d);

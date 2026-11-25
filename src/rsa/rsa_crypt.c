@@ -24,13 +24,22 @@
  * RSA encryption. The private exponent goes through rsa_blinded, the same
  * exponentiation signing uses. PKCS#1 v1.5 and OAEP both scan the encoded
  * message with arithmetic and branch only on the answer the caller sees.
+ *
+ * For PKCS#1 v1.5 that answer must not say whether the padding was good,
+ * because a peer that learns that can decrypt a message by asking about many
+ * of its relatives. A bad padding therefore has a message too: one derived
+ * from the private exponent and the ciphertext, as the IRTF's
+ * draft-irtf-cfrg-rsa-guidance describes, so the same ciphertext always gives
+ * the same bytes and nothing but the key tells them from a real message.
  */
 
 #include <ghoti.io/security/macros.h>
 
+#include <ghoti.io/security/hmac.h>
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/secret.h>
+#include <ghoti.io/security/sha256.h>
 
 #include "bn.h"
 #include "rsa_pad.h"
@@ -259,39 +268,122 @@ GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
   return result;
 }
 
-GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
-    const void * e, size_t e_len, const void * d, size_t d_len,
-    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
-    size_t * msg_len) {
-  bn mod;
-  bn priv;
-  const unsigned char * exp = NULL;
-  unsigned char em[GSEC_RSA_MODULUS_MAX];
-  unsigned char plain[GSEC_RSA_MODULUS_MAX];
-  const volatile unsigned char * secret;
-  size_t exp_len = 0;
-  size_t k = 0;
+/* HMAC(key, counter || label || bits) for as many blocks as it takes. */
+static GSEC_Result expand(unsigned char * out, size_t n,
+    const unsigned char key[GSEC_SHA256_DIGEST_LEN], const char * label,
+    size_t label_len) {
+  unsigned char block[GSEC_SHA256_DIGEST_LEN];
+  unsigned char be[2];
+  GSEC_Hmac keyed;
+  GSEC_Hmac ctx;
+  size_t bits = n * 8u;
+  size_t off;
+  unsigned counter = 0;
+  GSEC_Result result;
+
+  result = gsec_hmac_init(&keyed, GSEC_HMAC_SHA256, key,
+      GSEC_SHA256_DIGEST_LEN);
+  for (off = 0; off < n && result == GSEC_OK; counter++) {
+    size_t take = n - off;
+
+    if (take > sizeof block) {
+      take = sizeof block;
+    }
+    ctx = keyed;
+    be[0] = (unsigned char)(counter >> 8);
+    be[1] = (unsigned char)counter;
+    result = gsec_hmac_update(&ctx, be, sizeof be);
+    if (result == GSEC_OK) {
+      result = gsec_hmac_update(&ctx, label, label_len);
+    }
+    be[0] = (unsigned char)(bits >> 8);
+    be[1] = (unsigned char)bits;
+    if (result == GSEC_OK) {
+      result = gsec_hmac_update(&ctx, be, sizeof be);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_hmac_final(&ctx, block);
+    }
+    if (result == GSEC_OK) {
+      memcpy(out + off, block, take);
+    }
+    off += take;
+  }
+  gsec_wipe(&keyed, sizeof keyed);
+  gsec_wipe(&ctx, sizeof ctx);
+  gsec_wipe(block, sizeof block);
+  return result;
+}
+
+#define CANDIDATES 128u
+
+/* The message a bad padding stands for: k bytes, of which the last *len are
+ * it. */
+static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
+    const bn * priv, const unsigned char * cipher) {
+  unsigned char d[GSEC_RSA_MODULUS_MAX];
+  unsigned char hash[GSEC_SHA256_DIGEST_LEN];
+  unsigned char kdk[GSEC_SHA256_DIGEST_LEN];
+  unsigned char lengths[CANDIDATES * 2u];
+  /* A message needs room for the two leading bytes, eight of padding, and
+   * the separator. */
+  uint32_t limit = (uint32_t)k - 10u;
+  uint32_t mask = limit;
+  uint32_t pick = 0;
   size_t i;
+  GSEC_Result result;
+
+  bn_to_be(d, k, priv);
+  result = gsec_sha256(d, k, hash);
+  gsec_wipe(d, sizeof d);
+  if (result == GSEC_OK) {
+    result = gsec_hmac(GSEC_HMAC_SHA256, hash, sizeof hash, cipher, k, kdk);
+  }
+  if (result == GSEC_OK) {
+    result = expand(lengths, sizeof lengths, kdk, "length", 6);
+  }
+  if (result == GSEC_OK) {
+    result = expand(out, k, kdk, "message", 7);
+  }
+  if (result == GSEC_OK) {
+    /* The last candidate in range, after the bits no length has are cleared.
+     * At least half are in range, so all 128 miss once in 2^128. */
+    mask |= mask >> 1;
+    mask |= mask >> 2;
+    mask |= mask >> 4;
+    mask |= mask >> 8;
+    for (i = 0; i < CANDIDATES; i++) {
+      uint32_t c = (((uint32_t)lengths[2u * i] << 8) | lengths[2u * i + 1u]) &
+          mask;
+      uint32_t use = 0u - below_u32(c, limit);
+
+      pick = (pick & ~use) | (c & use);
+    }
+    *len = pick;
+  }
+  gsec_wipe(hash, sizeof hash);
+  gsec_wipe(kdk, sizeof kdk);
+  gsec_wipe(lengths, sizeof lengths);
+  return result;
+}
+
+/* The encoded message, whether its padding is good, and where the message
+ * starts if it is. */
+static GSEC_Result open_pkcs1(unsigned char em[GSEC_RSA_MODULUS_MAX],
+    uint32_t * ok_out, uint32_t * start_out, size_t k, const bn * mod,
+    const bn * priv, const unsigned char * exp, size_t exp_len,
+    const void * cipher) {
+  const volatile unsigned char * secret = em;
   uint32_t found = 0;
   uint32_t sep = 0;
   uint32_t ok;
-  uint32_t mlen;
+  size_t i;
   GSEC_Result result;
 
-  result = open_private(&mod, &priv, &exp, &exp_len, &k, n, n_len, e, e_len, d,
-      d_len, cipher, cipher_len, msg, msg_len);
+  result = rsa_blinded(em, k, mod, exp, exp_len, priv, cipher);
   if (result != GSEC_OK) {
     return result;
   }
-  result = rsa_blinded(em, k, &mod, exp, exp_len, &priv, cipher);
-  gsec_wipe(&mod, sizeof mod);
-  gsec_wipe(&priv, sizeof priv);
-  if (result != GSEC_OK) {
-    gsec_wipe(em, sizeof em);
-    gsec_wipe(msg, msg_cap < k ? msg_cap : k);
-    return result;
-  }
-  secret = em;
   ok = eq_u32(secret[0], 0x00) & eq_u32(secret[1], 0x02);
   for (i = 2; i < k; i++) {
     uint32_t is_zero = eq_u32(secret[i], 0x00);
@@ -302,10 +394,120 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
   }
   ok &= found;
   ok &= (9u - sep) >> 31;
-  mlen = (uint32_t)k - sep - 1u;
-  take_msg(plain, k, em, k, sep + 1u, mlen);
+  *ok_out = ok;
+  *start_out = sep + 1u;
+  return GSEC_OK;
+}
+
+/* A modulus with no room for a message has nothing to decrypt. */
+static int pkcs1_room(size_t k) {
+  return k >= 11u;
+}
+
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
+  bn mod;
+  bn priv;
+  const unsigned char * exp = NULL;
+  unsigned char em[GSEC_RSA_MODULUS_MAX];
+  unsigned char other[GSEC_RSA_MODULUS_MAX];
+  unsigned char plain[GSEC_RSA_MODULUS_MAX];
+  unsigned char copy[GSEC_RSA_MODULUS_MAX];
+  size_t exp_len = 0;
+  size_t k = 0;
+  size_t i;
+  uint32_t ok = 0;
+  uint32_t start = 0;
+  uint32_t mlen = 0;
+  uint32_t mask;
+  GSEC_Result result;
+
+  result = open_private(&mod, &priv, &exp, &exp_len, &k, n, n_len, e, e_len, d,
+      d_len, cipher, cipher_len, msg, msg_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  if (!pkcs1_room(k)) {
+    result = GSEC_ERR_INVALID;
+  } else {
+    /* The substitute is made whether it is used or not, and before msg is
+     * written, because msg may be the ciphertext. */
+    memcpy(copy, cipher, k);
+    result = substitute(other, &mlen, k, &priv, copy);
+  }
+  if (result == GSEC_OK) {
+    result = open_pkcs1(em, &ok, &start, k, &mod, &priv, exp, exp_len, copy);
+  }
+  gsec_wipe(&mod, sizeof mod);
+  gsec_wipe(&priv, sizeof priv);
+  if (result != GSEC_OK) {
+    gsec_wipe(em, sizeof em);
+    gsec_wipe(other, sizeof other);
+    gsec_wipe(msg, msg_cap < k ? msg_cap : k);
+    return result;
+  }
+  mask = 0u - ok;
+  start = (start & mask) | (((uint32_t)k - mlen) & ~mask);
+  mlen = (uint32_t)k - start;
+  for (i = 0; i < k; i++) {
+    const volatile unsigned char * secret = em;
+
+    other[i] = (unsigned char)((secret[i] & mask) | (other[i] & ~mask));
+  }
+  take_msg(plain, k, other, k, start, mlen);
   gsec_wipe(em, sizeof em);
-  return finish_msg(msg, msg_cap, msg_len, plain, k, ok, mlen);
+  gsec_wipe(other, sizeof other);
+  return finish_msg(msg, msg_cap, msg_len, plain, k, 1u, mlen);
+}
+
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
+  bn mod;
+  bn priv;
+  const unsigned char * exp = NULL;
+  unsigned char em[GSEC_RSA_MODULUS_MAX];
+  const volatile unsigned char * secret = em;
+  unsigned char * out = (unsigned char *)msg;
+  size_t unused = 0;
+  size_t exp_len = 0;
+  size_t k = 0;
+  size_t i;
+  uint32_t ok = 0;
+  uint32_t start = 0;
+  uint32_t mask;
+  GSEC_Result result;
+
+  if (msg_len == 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = open_private(&mod, &priv, &exp, &exp_len, &k, n, n_len, e, e_len, d,
+      d_len, cipher, cipher_len, msg, &unused);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  if (!pkcs1_room(k) || msg_len > k - 11u) {
+    result = GSEC_ERR_INVALID;
+  } else {
+    result = open_pkcs1(em, &ok, &start, k, &mod, &priv, exp, exp_len, cipher);
+  }
+  gsec_wipe(&mod, sizeof mod);
+  gsec_wipe(&priv, sizeof priv);
+  if (result == GSEC_OK) {
+    /* The length is the caller's, so the message is at one place and the only
+     * secret is whether to take it. */
+    ok &= eq_u32(start, (uint32_t)(k - msg_len));
+    mask = 0u - ok;
+    for (i = 0; i < msg_len; i++) {
+      unsigned char have = secret[k - msg_len + i];
+
+      out[i] = (unsigned char)((have & mask) | (out[i] & ~mask));
+    }
+  }
+  gsec_wipe(em, sizeof em);
+  return result;
 }
 
 static GSEC_Result label_hash(uint32_t hash, const void * label,

@@ -42,8 +42,8 @@
  * modulus past 4096 bits is rejected.
  *
  * Encryption uses the same modulus rules. PKCS#1 v1.5 type 2 is what TLS
- * 1.2 RSA key transport decrypts, and the padding check does not branch on
- * the encoded message. Do not use it for a new design. A new RSA
+ * 1.2 RSA key transport decrypts. Neither the time it takes nor its result
+ * says whether the padding was good. Do not use it for a new design. A new RSA
  * encryption is OAEP. A new key agreement is X25519 or P-256. A new RSA
  * signature is PSS, with SHA-256 or stronger. MD5 and SHA-1 are for
  * checking an old signature and then rejecting the algorithm.
@@ -264,9 +264,19 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
 /**
  * @brief Decrypt with RSAES-PKCS1-v1_5.
  *
- * The padding scan walks the whole encoded message and only then branches,
- * on the public answer. A bad padding and a ciphertext that is not the
- * modulus length are both ::GSEC_ERR_MISMATCH. @p msg is wiped on failure.
+ * A bad padding is not an error. Whether the padding was good is exactly what
+ * a peer must not learn: one that can ask that question of many ciphertexts
+ * can decrypt a message it was never sent. So a ciphertext with a bad padding
+ * gives ::GSEC_OK and a message too, of a length and with bytes derived from
+ * the private exponent and the ciphertext. The same ciphertext always gives
+ * the same message, and only the holder of the key can tell it from a real
+ * one. A caller finds out the way it finds out that a real message is wrong:
+ * the thing it was used for does not verify.
+ *
+ * A caller that knows how long the message must be, as TLS does, wants
+ * ::gsec_rsa_pkcs1_v15_decrypt_fixed: here the length is an answer, and a
+ * caller that acts differently on an unexpected length has told the peer
+ * something.
  *
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
@@ -281,13 +291,44 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
  * @param msg_cap Capacity of @p msg. A message that does not fit is
  *   ::GSEC_ERR_LIMIT, and @p msg is wiped.
  * @param msg_len Receives the message length. Not written on failure.
- * @return ::GSEC_OK, ::GSEC_ERR_MISMATCH, ::GSEC_ERR_INVALID,
- *   ::GSEC_ERR_LIMIT, ::GSEC_ERR_IO, or ::GSEC_ERR_INTERNAL.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, ::GSEC_ERR_IO,
+ *   or ::GSEC_ERR_INTERNAL. ::GSEC_ERR_MISMATCH is a ciphertext that is not
+ *   the modulus length, which the peer can see for itself.
  */
 GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
     const void * e, size_t e_len, const void * d, size_t d_len,
     const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
     size_t * msg_len);
+
+/**
+ * @brief Decrypt a message of a known length with RSAES-PKCS1-v1_5, or keep
+ * the bytes already there.
+ *
+ * This is RSA key transport in TLS 1.2. The caller fills @p msg with random
+ * bytes first. When the padding is good and the message is exactly
+ * @p msg_len bytes, they are replaced; otherwise they stay. Both are
+ * ::GSEC_OK, and neither the time nor the result says which happened.
+ *
+ * @param n Modulus, big-endian. A leading 0x00 is ignored.
+ * @param n_len Length of @p n.
+ * @param e Public exponent, big-endian. Used to check the blinded result.
+ * @param e_len Length of @p e.
+ * @param d Private exponent, big-endian. Same rules as
+ *   ::gsec_rsa_private_pkcs1_v15_sign.
+ * @param d_len Length of @p d.
+ * @param cipher Ciphertext, big-endian.
+ * @param cipher_len Length of @p cipher.
+ * @param msg In: the bytes to keep. Out: them, or the message. Must not
+ *   overlap @p cipher. Not changed when the result is not ::GSEC_OK.
+ * @param msg_len The length the message must have, at least 1 and at most
+ *   eleven less than the stripped modulus.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, ::GSEC_ERR_IO, or
+ *   ::GSEC_ERR_INTERNAL. ::GSEC_ERR_MISMATCH is a ciphertext that is not the
+ *   modulus length.
+ */
+GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len);
 
 /**
  * @brief Encrypt with RSAES-OAEP.

@@ -63,13 +63,39 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   std::memset(msg, 0xa5, sizeof msg);
   result = gsec_rsa_pkcs1_v15_decrypt(kN, sizeof kN, kE, sizeof kE, kD,
       sizeof kD, ct, sizeof ct, msg, sizeof msg, &msg_len);
-  if (result == GSEC_ERR_MISMATCH && msg[0] != 0) {
+  /* A bad padding is not an error. The only errors left are what the peer can
+   * see: a ciphertext that is not below the modulus. */
+  if (result != GSEC_OK && result != GSEC_ERR_INVALID &&
+      result != GSEC_ERR_INTERNAL && result != GSEC_ERR_IO) {
     __builtin_trap();
   }
-  if (result != GSEC_OK && result != GSEC_ERR_MISMATCH &&
-      result != GSEC_ERR_INVALID && result != GSEC_ERR_INTERNAL &&
-      result != GSEC_ERR_IO) {
+  if (result == GSEC_OK && msg_len > sizeof msg - 11u) {
     __builtin_trap();
+  }
+  {
+    unsigned char again[64];
+    unsigned char fixed[16];
+    size_t again_len = 0;
+    bool same;
+
+    if (result == GSEC_OK && (gsec_rsa_pkcs1_v15_decrypt(kN, sizeof kN, kE,
+            sizeof kE, kD, sizeof kD, ct, sizeof ct, again, sizeof again,
+            &again_len) != GSEC_OK || again_len != msg_len ||
+            std::memcmp(again, msg, msg_len) != 0)) {
+      __builtin_trap();
+    }
+    std::memset(fixed, 0xa5, sizeof fixed);
+    result = gsec_rsa_pkcs1_v15_decrypt_fixed(kN, sizeof kN, kE, sizeof kE, kD,
+        sizeof kD, ct, sizeof ct, fixed, sizeof fixed);
+    same = true;
+    for (i = 0; i < sizeof fixed; i++) {
+      same = same && fixed[i] == 0xa5;
+    }
+    /* Kept whole, or replaced with the message. */
+    if (result == GSEC_OK && !same && (msg_len != sizeof fixed ||
+            std::memcmp(fixed, msg, sizeof fixed) != 0)) {
+      __builtin_trap();
+    }
   }
   return 0;
 }

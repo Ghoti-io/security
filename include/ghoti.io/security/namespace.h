@@ -140,6 +140,8 @@
 #define gsec_rsa_oaep_mgf_decrypt GHOTIIO_SECURITY(gsec_rsa_oaep_mgf_decrypt)
 #define gsec_rsa_oaep_mgf_encrypt GHOTIIO_SECURITY(gsec_rsa_oaep_mgf_encrypt)
 #define gsec_rsa_pkcs1_v15_decrypt GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_decrypt)
+#define gsec_rsa_pkcs1_v15_decrypt_fixed                                       \
+  GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_decrypt_fixed)
 #define gsec_rsa_pkcs1_v15_encrypt GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_encrypt)
 #define gsec_rsa_pkcs1_v15_verify GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_verify)
 #define gsec_rsa_private_pkcs1_v15_sign GHOTIIO_SECURITY(gsec_rsa_private_pkcs1_v15_sign)

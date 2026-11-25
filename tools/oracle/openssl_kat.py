@@ -1989,6 +1989,30 @@ def diff_rsaes():
                 sys.stderr.write("rsaes %s decrypted %s\n" % (label, got.stdout.strip()))
                 return 1
             print("rsaes %s %s" % (label, message.hex()))
+            if label != "pkcs1":
+                continue
+            # A bad padding has a message too, and OpenSSL derives it the same
+            # way, so the substitute is compared as well as the real one.
+            for at in (0, 1, 64, 200, 255):
+                bad = bytearray.fromhex(cipher)
+                bad[at] ^= 1
+                if bytes(bad).hex() >= modulus.lstrip("0"):
+                    continue
+                with open(ct_path, "wb") as handle:
+                    handle.write(bytes(bad))
+                dec = subprocess.run(oracle_env.command("openssl", [
+                    "openssl", "pkeyutl", "-decrypt", "-inkey", key,
+                    "-in", ct_path, "-pkeyopt", "rsa_padding_mode:pkcs1"],
+                    scratch=scratch), capture_output=True)
+                got = subprocess.run([binary, "decrypt-pkcs1", modulus, public,
+                    private, bytes(bad).hex()], capture_output=True, text=True)
+                if (dec.returncode != 0 or got.returncode != 0 or
+                        got.stdout.strip() != dec.stdout.hex()):
+                    sys.stderr.write("rsaes substitute at %d is %s, openssl "
+                        "says %s\n" % (at, got.stdout.strip(),
+                        dec.stdout.hex()))
+                    return 1
+                print("rsaes substitute %d %s" % (at, dec.stdout.hex()))
     finally:
         shutil.rmtree(scratch)
     return diff_rc4_done()
