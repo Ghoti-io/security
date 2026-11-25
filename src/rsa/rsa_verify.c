@@ -38,6 +38,7 @@
 
 static GSEC_Result recover(unsigned char * em, size_t k, const bn * mod,
     const unsigned char * exp, size_t exp_len, const void * sig, size_t sig_len) {
+  bn_mont ctx;
   bn s;
   bn m;
 
@@ -54,11 +55,11 @@ static GSEC_Result recover(unsigned char * em, size_t k, const bn * mod,
     gsec_wipe(&s, sizeof s);
     return GSEC_ERR_MISMATCH;
   }
-  if (!bn_modexp(&m, &s, exp, exp_len, mod)) {
+  if (!bn_mont_init(&ctx, mod)) {
     gsec_wipe(&s, sizeof s);
-    gsec_wipe(&m, sizeof m);
     return GSEC_ERR_INVALID;
   }
+  bn_modexp(&m, &s, exp, exp_len, &ctx);
   bn_to_be(em, k, &m);
   gsec_wipe(&s, sizeof s);
   gsec_wipe(&m, sizeof m);

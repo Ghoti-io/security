@@ -47,15 +47,6 @@
 #include <valgrind/memcheck.h>
 #endif
 
-static uint32_t fold32(uint32_t acc) {
-  acc |= acc >> 16;
-  acc |= acc >> 8;
-  acc |= acc >> 4;
-  acc |= acc >> 2;
-  acc |= acc >> 1;
-  return acc & 1u;
-}
-
 static int publish(uint32_t bit) {
 #if defined(GSEC_CT_TEST)
   VALGRIND_MAKE_MEM_DEFINED(&bit, sizeof bit);
@@ -63,24 +54,11 @@ static int publish(uint32_t bit) {
   return bit != 0;
 }
 
-static uint32_t bn_same(const bn * a, const bn * b) {
-  uint32_t diff = 0;
-  int i;
-  int n = a->n > b->n ? a->n : b->n;
-
-  for (i = 0; i < n; i++) {
-    uint32_t av = i < a->n ? a->v[i] : 0;
-    uint32_t bv = i < b->n ? b->v[i] : 0;
-
-    diff |= av ^ bv;
-  }
-  return fold32(diff) ^ 1u;
-}
-
 GSEC_Result rsa_load_private(bn * d, const bn * mod, const void * raw,
     size_t raw_len) {
   const unsigned char * p = raw;
   size_t n = raw_len;
+  bn_limb past;
   uint32_t hi = 0;
   size_t i;
 
@@ -97,17 +75,17 @@ GSEC_Result rsa_load_private(bn * d, const bn * mod, const void * raw,
     p += n - GSEC_RSA_MODULUS_MAX;
     n = GSEC_RSA_MODULUS_MAX;
   }
-  if (!publish(fold32(hi) ^ 1u)) {
+  if (!publish(bn_fold(hi) ^ 1u)) {
     return GSEC_ERR_INVALID;
   }
   if (!bn_from_be(d, p, n)) {
     return GSEC_ERR_LIMIT;
   }
-  hi = 0;
+  past = 0;
   for (i = (size_t)mod->n; i < (size_t)d->n; i++) {
-    hi |= d->v[i];
+    past |= d->v[i];
   }
-  if (!publish(fold32(hi) ^ 1u)) {
+  if (!publish(bn_fold(past) ^ 1u)) {
     gsec_wipe(d, sizeof *d);
     return GSEC_ERR_INVALID;
   }
@@ -122,6 +100,7 @@ GSEC_Result rsa_load_private(bn * d, const bn * mod, const void * raw,
 GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
     const unsigned char * e, size_t e_len, const bn * d,
     const unsigned char * em) {
+  bn_mont ctx;
   bn m;
   bn r;
   bn re;
@@ -131,9 +110,10 @@ GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
   bn s;
   bn check;
   unsigned char rbytes[GSEC_RSA_MODULUS_MAX];
+  unsigned char top[GSEC_RSA_MODULUS_MAX];
+  unsigned char cover;
   GSEC_Result result = GSEC_ERR_INTERNAL;
   int attempt;
-  int i;
 
   memset(&m, 0, sizeof m);
   memset(&r, 0, sizeof r);
@@ -144,40 +124,39 @@ GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
   memset(&s, 0, sizeof s);
   memset(&check, 0, sizeof check);
   memset(rbytes, 0, sizeof rbytes);
-  if (!bn_from_be(&m, em, k)) {
+  if (!bn_from_be(&m, em, k) || !bn_mont_init(&ctx, mod)) {
     result = GSEC_ERR_LIMIT;
     goto out;
   }
-  for (i = m.n; i < BN_LIMBS; i++) {
-    m.v[i] = 0;
-  }
-  m.n = mod->n;
   if (!publish(bn_below(&m, mod))) {
     result = GSEC_ERR_INVALID;
     goto out;
+  }
+  /* The bits below the modulus's top bit, so a draw is below the modulus. */
+  bn_to_be(top, k, mod);
+  cover = 0xffu;
+  while ((unsigned)cover + 1u > top[0]) {
+    cover = (unsigned char)(cover >> 1);
   }
   for (attempt = 0; attempt < 8; attempt++) {
     result = gsec_random_bytes(rbytes, k, NULL);
     if (result != GSEC_OK) {
       goto out;
     }
+    rbytes[0] = (unsigned char)(rbytes[0] & cover);
     if (!bn_from_be(&r, rbytes, k)) {
       result = GSEC_ERR_LIMIT;
       goto out;
     }
-    bn_reduce_ct(&r, mod);
     if (!publish(bn_nonzero(&r))) {
       continue;
     }
-    if (!bn_modexp(&re, &r, e, e_len, mod) ||
-        !bn_modmul(&base, &m, &re, mod) ||
-        !bn_modexp_ct(&raised, &base, d, mod) ||
-        !bn_modinv_ct(&inv, &r, mod) ||
-        !bn_modmul(&s, &raised, &inv, mod) ||
-        !bn_modexp(&check, &s, e, e_len, mod)) {
-      result = GSEC_ERR_INTERNAL;
-      goto out;
-    }
+    bn_modexp(&re, &r, e, e_len, &ctx);
+    bn_modmul(&base, &m, &re, &ctx);
+    bn_modexp_ct(&raised, &base, d, &ctx);
+    bn_modinv_ct(&inv, &r, &ctx);
+    bn_modmul(&s, &raised, &inv, &ctx);
+    bn_modexp(&check, &s, e, e_len, &ctx);
     bn_to_be(sig, k, &s);
     if (publish(bn_same(&check, &m))) {
       result = GSEC_OK;

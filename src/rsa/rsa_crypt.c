@@ -86,6 +86,7 @@ static GSEC_Result hash_len(uint32_t hash, size_t * hlen) {
 
 static GSEC_Result apply_public(unsigned char * out, size_t k, const bn * mod,
     const unsigned char * e, size_t e_len, const unsigned char * em) {
+  bn_mont ctx;
   bn m;
   bn c;
 
@@ -96,11 +97,11 @@ static GSEC_Result apply_public(unsigned char * out, size_t k, const bn * mod,
     gsec_wipe(&m, sizeof m);
     return GSEC_ERR_INVALID;
   }
-  if (!bn_modexp(&c, &m, e, e_len, mod)) {
+  if (!bn_mont_init(&ctx, mod)) {
     gsec_wipe(&m, sizeof m);
-    gsec_wipe(&c, sizeof c);
     return GSEC_ERR_INVALID;
   }
+  bn_modexp(&c, &m, e, e_len, &ctx);
   bn_to_be(out, k, &c);
   gsec_wipe(&m, sizeof m);
   gsec_wipe(&c, sizeof c);

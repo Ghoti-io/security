@@ -21,11 +21,12 @@
 /**
  * @file
  *
- * Montgomery multiplication modulo an odd modulus. One subtraction
- * finishes each product, selected with a mask. bn_modexp walks a public
- * exponent from the high bit and skips the leading zeros. bn_modexp_ct
- * walks every bit of the modulus width, squares, multiplies, and keeps
- * one of the two with a mask.
+ * Montgomery multiplication modulo an odd modulus, with one subtraction
+ * selected by a mask to finish each product. bn_modexp walks a public
+ * exponent from the high bit and skips the leading zeros. bn_modexp_ct walks
+ * the modulus width four bits at a time: four squarings and one
+ * multiplication for every window, whatever the bits are, and the multiplier
+ * is picked by reading the whole table through masks.
  */
 
 #include "bn.h"
@@ -34,8 +35,11 @@
 
 #include <string.h>
 
+#define WINDOW_BITS 4
+#define WINDOW_SIZE (1 << WINDOW_BITS)
+
 int bn_limbs_for(size_t nbytes) {
-  return (int)((nbytes + 3u) / 4u);
+  return (int)((nbytes + BN_LIMB_BYTES - 1u) / BN_LIMB_BYTES);
 }
 
 int bn_from_be(bn * o, const unsigned char * p, size_t n) {
@@ -52,7 +56,8 @@ int bn_from_be(bn * o, const unsigned char * p, size_t n) {
   for (i = 0; i < n; i++) {
     size_t from_end = n - 1u - i;
 
-    o->v[from_end / 4u] |= (uint32_t)p[i] << ((from_end % 4u) * 8u);
+    o->v[from_end / BN_LIMB_BYTES] |=
+        (bn_limb)p[i] << ((from_end % BN_LIMB_BYTES) * 8u);
   }
   return 1;
 }
@@ -63,7 +68,8 @@ void bn_to_be(unsigned char * out, size_t n, const bn * a) {
   for (i = 0; i < n; i++) {
     size_t from_end = n - 1u - i;
 
-    out[i] = (unsigned char)(a->v[from_end / 4u] >> ((from_end % 4u) * 8u));
+    out[i] = (unsigned char)(a->v[from_end / BN_LIMB_BYTES] >>
+        ((from_end % BN_LIMB_BYTES) * 8u));
   }
 }
 
@@ -78,475 +84,370 @@ int bn_cmp(const bn * a, const bn * b) {
   return 0;
 }
 
-static void bn_cmov(bn * o, const bn * a, uint32_t bit) {
-  uint32_t mask = 0u - (bit & 1u);
+uint32_t bn_fold(bn_limb a) {
+  /* The top bit of a | -a is set exactly when a is not zero. */
+  return (uint32_t)((a | (bn_limb)(0u - a)) >> (BN_LIMB_BITS - 1));
+}
+
+/* All ones when bit is 1. */
+static bn_limb mask_of(uint32_t bit) {
+  return (bn_limb)0 - (bn_limb)(bit & 1u);
+}
+
+static void cmov(bn_limb * o, const bn_limb * a, int n, uint32_t bit) {
+  bn_limb mask = mask_of(bit);
   int i;
 
-  for (i = 0; i < o->n; i++) {
-    o->v[i] ^= mask & (o->v[i] ^ a->v[i]);
+  for (i = 0; i < n; i++) {
+    o[i] ^= mask & (o[i] ^ a[i]);
   }
 }
 
-static uint32_t bn_sub(bn * r, const bn * a, const bn * b) {
-  uint64_t borrow = 0;
+static void cswap(bn_limb * a, bn_limb * b, int n, uint32_t bit) {
+  bn_limb mask = mask_of(bit);
   int i;
 
-  for (i = 0; i < a->n; i++) {
-    uint64_t t = (uint64_t)a->v[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > a->v[i]);
-    uint64_t d = t - b->v[i];
-    uint64_t br2 = (uint64_t)(d > t);
+  for (i = 0; i < n; i++) {
+    bn_limb t = mask & (a[i] ^ b[i]);
 
-    r->v[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    a[i] ^= t;
+    b[i] ^= t;
   }
-  for (; i < BN_LIMBS; i++) {
-    r->v[i] = 0;
+}
+
+/* r = a - b, and the borrow. */
+static uint32_t sub_n(bn_limb * r, const bn_limb * a, const bn_limb * b,
+    int n) {
+  bn_limb borrow = 0;
+  int i;
+
+  for (i = 0; i < n; i++) {
+    bn_wide t = (bn_wide)a[i] - b[i] - borrow;
+
+    r[i] = (bn_limb)t;
+    borrow = (bn_limb)(t >> BN_LIMB_BITS) & 1u;
   }
-  r->n = a->n;
   return (uint32_t)borrow;
 }
 
-static uint32_t bn_add(bn * r, const bn * a, const bn * b) {
-  uint64_t carry = 0;
+/* a -= b when bit is 1, and the borrow of that. */
+static uint32_t csub_n(bn_limb * a, const bn_limb * b, int n, uint32_t bit) {
+  bn_limb mask = mask_of(bit);
+  bn_limb borrow = 0;
   int i;
 
-  for (i = 0; i < a->n; i++) {
-    uint64_t z = (uint64_t)a->v[i] + (uint64_t)b->v[i] + carry;
+  for (i = 0; i < n; i++) {
+    bn_wide t = (bn_wide)a[i] - (b[i] & mask) - borrow;
 
-    r->v[i] = (uint32_t)z;
-    carry = z >> 32;
+    a[i] = (bn_limb)t;
+    borrow = (bn_limb)(t >> BN_LIMB_BITS) & 1u;
   }
-  for (; i < BN_LIMBS; i++) {
-    r->v[i] = 0;
+  return (uint32_t)borrow;
+}
+
+/* a += b when bit is 1, and the carry of that. */
+static uint32_t cadd_n(bn_limb * a, const bn_limb * b, int n, uint32_t bit) {
+  bn_limb mask = mask_of(bit);
+  bn_limb carry = 0;
+  int i;
+
+  for (i = 0; i < n; i++) {
+    bn_wide t = (bn_wide)a[i] + (b[i] & mask) + carry;
+
+    a[i] = (bn_limb)t;
+    carry = (bn_limb)(t >> BN_LIMB_BITS);
   }
-  r->n = a->n;
   return (uint32_t)carry;
 }
 
-static void bn_shr1(bn * a, uint32_t hibit) {
-  uint32_t carry = hibit & 1u;
+static void shr1(bn_limb * a, int n, uint32_t top) {
+  bn_limb carry = (bn_limb)(top & 1u);
   int i;
 
-  for (i = a->n - 1; i >= 0; i--) {
-    uint32_t next = a->v[i] & 1u;
+  for (i = n - 1; i >= 0; i--) {
+    bn_limb next = a[i] & 1u;
 
-    a->v[i] = (a->v[i] >> 1) | (carry << 31);
+    a[i] = (a[i] >> 1) | (carry << (BN_LIMB_BITS - 1));
     carry = next;
   }
 }
 
-/* (x + (x odd ? n : 0)) / 2. n is odd, so the sum is even. */
-static void bn_halve_mod(bn * out, const bn * x, const bn * n) {
-  bn even;
-  bn odd;
-  uint32_t lsb = x->v[0] & 1u;
-  uint32_t carry;
-
-  even = *x;
-  bn_shr1(&even, 0);
-  carry = bn_add(&odd, x, n);
-  bn_shr1(&odd, carry);
-  *out = even;
-  bn_cmov(out, &odd, lsb);
-}
-
-/* (a - b) mod n. a and b are the same width as n. */
-static void bn_sub_mod(bn * r, const bn * a, const bn * b, const bn * n) {
-  bn diff;
-  bn sum;
+/* r = a * b / R mod m. r may be a or b. Both are below m, so the product is
+ * below 2m before the last step. */
+static void mont_mul(bn * r, const bn * a, const bn * b, const bn_mont * ctx) {
+  bn_limb t[BN_LIMBS + 2];
+  bn_limb d[BN_LIMBS];
+  const bn_limb * mod = ctx->mod.v;
+  int len = ctx->mod.n;
   uint32_t borrow;
-
-  borrow = bn_sub(&diff, a, b);
-  (void)bn_add(&sum, &diff, n);
-  *r = diff;
-  bn_cmov(r, &sum, borrow);
-}
-
-static uint32_t mont_n0(uint32_t n0) {
-  uint32_t x = 1;
-  int i;
-
-  for (i = 0; i < 5; i++) {
-    x = (uint32_t)(x * (2u - n0 * x));
-  }
-  return (uint32_t)(0u - x);
-}
-
-static void mont_mul(bn * r, const bn * a, const bn * b, const bn * mod,
-    uint32_t n0i) {
-  uint32_t t[BN_LIMBS + 2];
-  int len = mod->n;
   int i;
   int j;
 
-  memset(t, 0, sizeof t);
+  memset(t, 0, sizeof t[0] * (size_t)(len + 2));
   for (i = 0; i < len; i++) {
-    uint64_t c = 0;
-    uint32_t m;
+    bn_limb ai = a->v[i];
+    bn_limb c = 0;
+    bn_limb m;
+    bn_wide z;
 
     for (j = 0; j < len; j++) {
-      uint64_t z = (uint64_t)t[j] + (uint64_t)a->v[i] * (uint64_t)b->v[j] + c;
-
-      t[j] = (uint32_t)z;
-      c = z >> 32;
+      z = (bn_wide)ai * b->v[j] + t[j] + c;
+      t[j] = (bn_limb)z;
+      c = (bn_limb)(z >> BN_LIMB_BITS);
     }
-    {
-      uint64_t z = (uint64_t)t[len] + c;
-
-      t[len] = (uint32_t)z;
-      t[len + 1] = (uint32_t)(z >> 32);
+    z = (bn_wide)t[len] + c;
+    t[len] = (bn_limb)z;
+    t[len + 1] = (bn_limb)(z >> BN_LIMB_BITS);
+    /* Add the multiple of m that clears the low limb, and drop that limb. */
+    m = (bn_limb)(t[0] * ctx->n0i);
+    z = (bn_wide)m * mod[0] + t[0];
+    c = (bn_limb)(z >> BN_LIMB_BITS);
+    for (j = 1; j < len; j++) {
+      z = (bn_wide)m * mod[j] + t[j] + c;
+      t[j - 1] = (bn_limb)z;
+      c = (bn_limb)(z >> BN_LIMB_BITS);
     }
-    m = t[0] * n0i;
-    c = 0;
-    for (j = 0; j < len; j++) {
-      uint64_t z = (uint64_t)t[j] + (uint64_t)m * (uint64_t)mod->v[j] + c;
-
-      t[j] = (uint32_t)z;
-      c = z >> 32;
-    }
-    {
-      uint64_t z = (uint64_t)t[len] + c;
-
-      t[len] = (uint32_t)z;
-      t[len + 1] = (uint32_t)(t[len + 1] + (uint32_t)(z >> 32));
-    }
-    for (j = 0; j <= len; j++) {
-      t[j] = t[j + 1];
-    }
-    t[len + 1] = 0;
+    z = (bn_wide)t[len] + c;
+    t[len - 1] = (bn_limb)z;
+    t[len] = (bn_limb)(t[len + 1] + (bn_limb)(z >> BN_LIMB_BITS));
   }
-  memset(r, 0, sizeof *r);
+  /* Take the difference when it did not borrow past the top limb. */
+  borrow = sub_n(d, t, mod, len);
+  cmov(t, d, len, bn_fold(t[len]) | (borrow ^ 1u));
+  memset(r->v, 0, sizeof r->v);
+  memcpy(r->v, t, sizeof t[0] * (size_t)len);
   r->n = len;
-  for (i = 0; i < len; i++) {
-    r->v[i] = t[i];
-  }
-  {
-    bn tmp;
-    uint32_t extra = t[len];
-    uint32_t borrow;
-    uint32_t mask;
-
-    extra |= extra >> 16;
-    extra |= extra >> 8;
-    extra |= extra >> 4;
-    extra |= extra >> 2;
-    extra |= extra >> 1;
-    extra &= 1u;
-    memset(&tmp, 0, sizeof tmp);
-    borrow = bn_sub(&tmp, r, mod);
-    /* One subtraction: the CIOS product is less than twice the modulus. */
-    mask = 0u - (extra | (borrow ^ 1u));
-    for (i = 0; i < len; i++) {
-      r->v[i] ^= mask & (r->v[i] ^ tmp.v[i]);
-    }
-    gsec_wipe(&tmp, sizeof tmp);
-  }
-  gsec_wipe(t, sizeof t);
+  gsec_wipe(d, sizeof d[0] * (size_t)len);
+  gsec_wipe(t, sizeof t[0] * (size_t)(len + 2));
 }
 
-/* Double a value that is strictly less than the modulus. */
+/* Double a value below the modulus. Public. */
 static void mod_double(bn * a, const bn * mod) {
-  uint64_t c = 0;
+  bn_limb carry = 0;
   int i;
 
   for (i = 0; i < a->n; i++) {
-    uint64_t z = ((uint64_t)a->v[i] << 1) + c;
+    bn_limb next = a->v[i] >> (BN_LIMB_BITS - 1);
 
-    a->v[i] = (uint32_t)z;
-    c = z >> 32;
+    a->v[i] = (bn_limb)(a->v[i] << 1) | carry;
+    carry = next;
   }
-  if (c != 0 || bn_cmp(a, mod) >= 0) {
-    bn_sub(a, a, mod);
+  if (carry != 0 || bn_cmp(a, mod) >= 0) {
+    (void)sub_n(a->v, a->v, mod->v, a->n);
   }
 }
 
-static void mod_pow2(bn * out, int shifts, const bn * mod) {
+int bn_mont_init(bn_mont * ctx, const bn * mod) {
+  bn_limb x = 1;
+  bn_limb top;
+  int width;
+  int bits;
   int i;
 
-  memset(out, 0, sizeof *out);
-  out->n = mod->n;
-  out->v[0] = 1;
-  for (i = 0; i < shifts; i++) {
-    mod_double(out, mod);
-  }
-}
-
-int bn_modexp(bn * out, const bn * base, const unsigned char * exp, size_t exp_len,
-    const bn * mod) {
-  bn rr;
-  bn one_m;
-  bn base_m;
-  bn acc;
-  bn tmp;
-  uint32_t n0i;
-  size_t i;
-  int bit;
-  int started;
-
+  memset(ctx, 0, sizeof *ctx);
   if ((mod->v[0] & 1u) == 0) {
     return 0;
   }
-  n0i = mont_n0(mod->v[0]);
-  mod_pow2(&rr, mod->n * 64, mod);
-  mod_pow2(&one_m, mod->n * 32, mod);
-  mont_mul(&base_m, base, &rr, mod, n0i);
-  acc = one_m;
-  started = 0;
+  ctx->mod = *mod;
+  /* Newton's iteration doubles the correct bits, from one to 64. */
+  for (i = 0; i < 6; i++) {
+    x = (bn_limb)(x * (2u - mod->v[0] * x));
+  }
+  ctx->n0i = (bn_limb)(0u - x);
+
+  /* 2^bits - m is below m, where bits is m's length; doublings reach R. */
+  width = mod->n * BN_LIMB_BITS;
+  top = mod->v[mod->n - 1];
+  bits = width;
+  while (bits > 0 && (top >> (BN_LIMB_BITS - 1)) == 0) {
+    top = (bn_limb)(top << 1);
+    bits--;
+    if (bits == width - BN_LIMB_BITS) {
+      return 0;
+    }
+  }
+  ctx->one.n = mod->n;
+  if (bits < width) {
+    ctx->one.v[bits / BN_LIMB_BITS] = (bn_limb)1 << (bits % BN_LIMB_BITS);
+  }
+  (void)sub_n(ctx->one.v, ctx->one.v, mod->v, mod->n);
+  for (i = bits; i < width; i++) {
+    mod_double(&ctx->one, mod);
+  }
+
+  /* R^2 is 2^width in Montgomery form: raise 2 to that, in that form. */
+  ctx->rr = ctx->one;
+  for (i = 15; i >= 0; i--) {
+    mont_mul(&ctx->rr, &ctx->rr, &ctx->rr, ctx);
+    if (((width >> i) & 1) != 0) {
+      mod_double(&ctx->rr, mod);
+    }
+  }
+  return 1;
+}
+
+static void from_mont(bn * out, const bn * a, const bn_mont * ctx) {
+  bn one;
+
+  memset(&one, 0, sizeof one);
+  one.n = ctx->mod.n;
+  one.v[0] = 1;
+  mont_mul(out, a, &one, ctx);
+}
+
+void bn_modexp(bn * out, const bn * base, const unsigned char * exp,
+    size_t exp_len, const bn_mont * ctx) {
+  bn base_m;
+  bn acc;
+  size_t i;
+  int bit;
+  int started = 0;
+
+  mont_mul(&base_m, base, &ctx->rr, ctx);
+  acc = ctx->one;
   for (i = 0; i < exp_len; i++) {
     for (bit = 7; bit >= 0; bit--) {
       int on = (exp[i] >> bit) & 1;
 
-      if (!started) {
-        if (!on) {
-          continue;
+      if (started) {
+        mont_mul(&acc, &acc, &acc, ctx);
+        if (on) {
+          mont_mul(&acc, &acc, &base_m, ctx);
         }
+      } else if (on) {
         started = 1;
         acc = base_m;
-        continue;
-      }
-      mont_mul(&tmp, &acc, &acc, mod, n0i);
-      acc = tmp;
-      if (on) {
-        mont_mul(&tmp, &acc, &base_m, mod, n0i);
-        acc = tmp;
       }
     }
   }
-  if (!started) {
-    memset(out, 0, sizeof *out);
-    out->n = mod->n;
-    out->v[0] = 1;
-  } else {
-    memset(&tmp, 0, sizeof tmp);
-    tmp.n = mod->n;
-    tmp.v[0] = 1;
-    mont_mul(out, &acc, &tmp, mod, n0i);
-  }
-  gsec_wipe(&rr, sizeof rr);
-  gsec_wipe(&one_m, sizeof one_m);
+  from_mont(out, &acc, ctx);
   gsec_wipe(&base_m, sizeof base_m);
   gsec_wipe(&acc, sizeof acc);
-  gsec_wipe(&tmp, sizeof tmp);
-  return 1;
+}
+
+/* 1 when a and b, both below 16, are the same. */
+static uint32_t same_index(uint32_t a, uint32_t b) {
+  return ((a ^ b) - 1u) >> 31;
+}
+
+void bn_modexp_ct(bn * out, const bn * base, const bn * exp,
+    const bn_mont * ctx) {
+  bn table[WINDOW_SIZE];
+  bn pick;
+  bn acc;
+  int total = ctx->mod.n * BN_LIMB_BITS;
+  int bit;
+  int i;
+
+  table[0] = ctx->one;
+  mont_mul(&table[1], base, &ctx->rr, ctx);
+  for (i = 2; i < WINDOW_SIZE; i++) {
+    mont_mul(&table[i], &table[i - 1], &table[1], ctx);
+  }
+  acc = ctx->one;
+  pick = ctx->one;
+  for (bit = total - WINDOW_BITS; bit >= 0; bit -= WINDOW_BITS) {
+    int idx = bit / BN_LIMB_BITS;
+    bn_limb limb = idx < exp->n ? exp->v[idx] : 0;
+    uint32_t window = (uint32_t)(limb >> (bit % BN_LIMB_BITS)) &
+        (uint32_t)(WINDOW_SIZE - 1);
+
+    for (i = 0; i < WINDOW_BITS; i++) {
+      mont_mul(&acc, &acc, &acc, ctx);
+    }
+    for (i = 0; i < WINDOW_SIZE; i++) {
+      cmov(pick.v, table[i].v, ctx->mod.n, same_index(window, (uint32_t)i));
+    }
+    mont_mul(&acc, &acc, &pick, ctx);
+  }
+  from_mont(out, &acc, ctx);
+  gsec_wipe(table, sizeof table);
+  gsec_wipe(&pick, sizeof pick);
+  gsec_wipe(&acc, sizeof acc);
+}
+
+void bn_modmul(bn * out, const bn * a, const bn * b, const bn_mont * ctx) {
+  bn a_m;
+
+  mont_mul(&a_m, a, &ctx->rr, ctx);
+  mont_mul(out, &a_m, b, ctx);
+  gsec_wipe(&a_m, sizeof a_m);
 }
 
 uint32_t bn_nonzero(const bn * a) {
-  uint32_t acc = 0;
+  bn_limb acc = 0;
   int i;
 
   for (i = 0; i < a->n; i++) {
     acc |= a->v[i];
   }
-  acc |= acc >> 16;
-  acc |= acc >> 8;
-  acc |= acc >> 4;
-  acc |= acc >> 2;
-  acc |= acc >> 1;
-  return acc & 1u;
+  return bn_fold(acc);
 }
 
 uint32_t bn_below(const bn * a, const bn * mod) {
-  bn tmp;
-  uint32_t borrow;
+  bn_limb d[BN_LIMBS];
+  uint32_t borrow = sub_n(d, a->v, mod->v, a->n);
 
-  memset(&tmp, 0, sizeof tmp);
-  borrow = bn_sub(&tmp, a, mod);
-  gsec_wipe(&tmp, sizeof tmp);
-  return borrow & 1u;
+  gsec_wipe(d, sizeof d);
+  return borrow;
 }
 
-void bn_reduce_ct(bn * r, const bn * mod) {
+uint32_t bn_same(const bn * a, const bn * b) {
+  bn_limb diff = 0;
   int i;
 
-  for (i = r->n; i < BN_LIMBS; i++) {
-    r->v[i] = 0;
+  for (i = 0; i < a->n; i++) {
+    diff |= a->v[i] ^ b->v[i];
   }
-  r->n = mod->n;
-  for (i = 0; i < 256; i++) {
-    bn tmp;
-    uint32_t borrow;
-
-    memset(&tmp, 0, sizeof tmp);
-    borrow = bn_sub(&tmp, r, mod);
-    bn_cmov(r, &tmp, borrow ^ 1u);
-    gsec_wipe(&tmp, sizeof tmp);
-  }
-}
-
-int bn_modmul(bn * out, const bn * a, const bn * b, const bn * mod) {
-  bn rr;
-  bn a_m;
-  uint32_t n0i;
-
-  if ((mod->v[0] & 1u) == 0) {
-    return 0;
-  }
-  n0i = mont_n0(mod->v[0]);
-  mod_pow2(&rr, mod->n * 64, mod);
-  mont_mul(&a_m, a, &rr, mod, n0i);
-  mont_mul(out, &a_m, b, mod, n0i);
-  gsec_wipe(&rr, sizeof rr);
-  gsec_wipe(&a_m, sizeof a_m);
-  return 1;
-}
-
-int bn_modexp_ct(bn * out, const bn * base, const bn * exp, const bn * mod) {
-  bn rr;
-  bn one_m;
-  bn base_m;
-  bn acc;
-  bn sq;
-  bn prod;
-  bn one;
-  uint32_t n0i;
-  int total;
-  int bit;
-
-  if ((mod->v[0] & 1u) == 0) {
-    return 0;
-  }
-  n0i = mont_n0(mod->v[0]);
-  mod_pow2(&rr, mod->n * 64, mod);
-  mod_pow2(&one_m, mod->n * 32, mod);
-  mont_mul(&base_m, base, &rr, mod, n0i);
-  acc = one_m;
-  total = mod->n * 32;
-  for (bit = total - 1; bit >= 0; bit--) {
-    int idx = bit / 32;
-    uint32_t limb = idx < exp->n ? exp->v[idx] : 0;
-    uint32_t on = (limb >> (bit % 32)) & 1u;
-
-    mont_mul(&sq, &acc, &acc, mod, n0i);
-    mont_mul(&prod, &sq, &base_m, mod, n0i);
-    bn_cmov(&sq, &prod, on);
-    acc = sq;
-  }
-  memset(&one, 0, sizeof one);
-  one.n = mod->n;
-  one.v[0] = 1;
-  mont_mul(out, &acc, &one, mod, n0i);
-  gsec_wipe(&rr, sizeof rr);
-  gsec_wipe(&one_m, sizeof one_m);
-  gsec_wipe(&base_m, sizeof base_m);
-  gsec_wipe(&acc, sizeof acc);
-  gsec_wipe(&sq, sizeof sq);
-  gsec_wipe(&prod, sizeof prod);
-  gsec_wipe(&one, sizeof one);
-  return 1;
+  return bn_fold(diff) ^ 1u;
 }
 
 /*
- * Binary extended gcd. x2 * a ≡ v (mod n) is the invariant, and v is 1
- * when u first reaches 0, so x2 is the inverse. The step count is four
- * times the limb width. Once u is 0 it stays even, and only u and x1
- * move, so extra steps leave x2 alone.
+ * Binary extended gcd. x1 * a = u and x2 * a = v, modulo m, and v is odd.
+ * Each step makes u even - when it is odd, by putting the larger of the two in
+ * u and subtracting - and halves it, so the two lengths together lose at least
+ * a bit until u is 0. Both start no longer than m, so twice m's length is
+ * enough. v is then the gcd, which is 1, and x2 is the inverse. The steps after
+ * u reaches 0 halve 0 and leave v and x2 alone.
  */
-int bn_modinv_ct(bn * out, const bn * a, const bn * mod) {
-  bn u;
-  bn v;
-  bn x1;
-  bn x2;
-  bn u0;
-  bn v0;
-  bn x10;
-  bn x20;
-  bn u_s;
-  bn v_s;
-  bn x1_s;
-  bn x2_s;
-  bn u_minus;
-  bn v_minus;
-  bn x1_minus;
-  bn x2_minus;
-  bn diff;
-  int steps;
+void bn_modinv_ct(bn * out, const bn * a, const bn_mont * ctx) {
+  bn_limb u[BN_LIMBS];
+  bn_limb v[BN_LIMBS];
+  bn_limb x1[BN_LIMBS];
+  bn_limb x2[BN_LIMBS];
+  bn_limb d[BN_LIMBS];
+  const bn_limb * mod = ctx->mod.v;
+  int n = ctx->mod.n;
+  int steps = n * BN_LIMB_BITS * 2;
   int s;
 
-  if ((mod->v[0] & 1u) == 0) {
-    return 0;
-  }
-  memset(&u, 0, sizeof u);
-  memset(&v, 0, sizeof v);
-  memset(&x1, 0, sizeof x1);
-  memset(&x2, 0, sizeof x2);
-  memset(&diff, 0, sizeof diff);
-  u = *a;
-  for (s = a->n; s < BN_LIMBS; s++) {
-    u.v[s] = 0;
-  }
-  u.n = mod->n;
-  v = *mod;
-  v.n = mod->n;
-  x1.n = mod->n;
-  x1.v[0] = 1;
-  x2.n = mod->n;
-  steps = mod->n * 128;
+  memset(x1, 0, sizeof x1);
+  memset(x2, 0, sizeof x2);
+  memcpy(u, a->v, sizeof u);
+  memcpy(v, mod, sizeof v);
+  x1[0] = 1;
   for (s = 0; s < steps; s++) {
-    uint32_t u_even;
-    uint32_t v_even;
-    uint32_t do_u;
-    uint32_t do_v;
-    uint32_t do_sub;
-    uint32_t u_ge;
-    uint32_t sub_u;
-    uint32_t sub_v;
+    uint32_t odd = (uint32_t)(u[0] & 1u);
+    uint32_t swap = odd & sub_n(d, u, v, n);
     uint32_t borrow;
+    uint32_t carry;
 
-    u0 = u;
-    v0 = v;
-    x10 = x1;
-    x20 = x2;
-    u_even = (u0.v[0] & 1u) ^ 1u;
-    v_even = (v0.v[0] & 1u) ^ 1u;
-    borrow = bn_sub(&diff, &u0, &v0);
-    u_ge = borrow ^ 1u;
-    do_u = u_even;
-    do_v = v_even & (do_u ^ 1u);
-    do_sub = (do_u | do_v) ^ 1u;
-    sub_u = do_sub & u_ge;
-    sub_v = do_sub & (u_ge ^ 1u);
-    u_s = u0;
-    bn_shr1(&u_s, 0);
-    bn_halve_mod(&x1_s, &x10, mod);
-    v_s = v0;
-    bn_shr1(&v_s, 0);
-    bn_halve_mod(&x2_s, &x20, mod);
-    bn_sub(&u_minus, &u0, &v0);
-    bn_sub_mod(&x1_minus, &x10, &x20, mod);
-    bn_sub(&v_minus, &v0, &u0);
-    bn_sub_mod(&x2_minus, &x20, &x10, mod);
-    u = u0;
-    bn_cmov(&u, &u_s, do_u);
-    bn_cmov(&u, &u_minus, sub_u);
-    v = v0;
-    bn_cmov(&v, &v_s, do_v);
-    bn_cmov(&v, &v_minus, sub_v);
-    x1 = x10;
-    bn_cmov(&x1, &x1_s, do_u);
-    bn_cmov(&x1, &x1_minus, sub_u);
-    x2 = x20;
-    bn_cmov(&x2, &x2_s, do_v);
-    bn_cmov(&x2, &x2_minus, sub_v);
+    cswap(u, v, n, swap);
+    cswap(x1, x2, n, swap);
+    (void)csub_n(u, v, n, odd);
+    borrow = csub_n(x1, x2, n, odd);
+    (void)cadd_n(x1, mod, n, borrow);
+    shr1(u, n, 0);
+    /* Half of x1, or of x1 + m, which is even because m is odd. */
+    carry = cadd_n(x1, mod, n, (uint32_t)(x1[0] & 1u));
+    shr1(x1, n, carry);
   }
-  *out = x2;
-  out->n = mod->n;
-  gsec_wipe(&u, sizeof u);
-  gsec_wipe(&v, sizeof v);
-  gsec_wipe(&x1, sizeof x1);
-  gsec_wipe(&x2, sizeof x2);
-  gsec_wipe(&u0, sizeof u0);
-  gsec_wipe(&v0, sizeof v0);
-  gsec_wipe(&x10, sizeof x10);
-  gsec_wipe(&x20, sizeof x20);
-  gsec_wipe(&u_s, sizeof u_s);
-  gsec_wipe(&v_s, sizeof v_s);
-  gsec_wipe(&x1_s, sizeof x1_s);
-  gsec_wipe(&x2_s, sizeof x2_s);
-  gsec_wipe(&u_minus, sizeof u_minus);
-  gsec_wipe(&v_minus, sizeof v_minus);
-  gsec_wipe(&x1_minus, sizeof x1_minus);
-  gsec_wipe(&x2_minus, sizeof x2_minus);
-  gsec_wipe(&diff, sizeof diff);
-  return 1;
+  memset(out->v, 0, sizeof out->v);
+  memcpy(out->v, x2, sizeof x2[0] * (size_t)n);
+  out->n = n;
+  gsec_wipe(u, sizeof u);
+  gsec_wipe(v, sizeof v);
+  gsec_wipe(x1, sizeof x1);
+  gsec_wipe(x2, sizeof x2);
+  gsec_wipe(d, sizeof d);
 }

@@ -92,10 +92,10 @@ phases that allocate.
 
 Everything but `scrypt` and `argon2` works in automatic storage, so the
 cost is stack rather than heap, and the RSA private path is the deep one.
-Measured with `-fstack-usage` at `-O2`: `bn_modinv_ct` 9,200 bytes in one
-frame, `rsa_blinded` 4,896, `gsec_rsa_private_pss_sign` 4,048,
-`gsec_rsa_oaep_mgf_decrypt` 3,376. The deepest
-chain is a private-key operation at roughly **18 KB**, plus what
+Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 9,984 bytes in one
+frame, most of it the window table, `rsa_blinded` 6,896,
+`gsec_rsa_private_pss_sign` 4,000, `gsec_rsa_oaep_mgf_decrypt` 3,360. The
+deepest chain is a private-key operation at roughly **22 KB**, with what
 `mont_mul` adds under it.
 
 A thread with an 8 or 16 KB stack cannot sign. That is a real
@@ -149,6 +149,18 @@ crash rather than a silent corruption.
 | `gsec_version_string`, `gsec_version_number` | The version the Makefile generated. Packed as `(major << 16) \| (minor << 8) \| patch`. |
 
 The public umbrella is `security.h`.
+
+### How RSA's private operation is built
+
+There is no Chinese-remainder form, which removes the family of faults that
+leaks a prime, and the result is checked with the public exponent before it is
+returned. The exponentiation walks the modulus width four bits at a time and
+reads its whole table through masks for each window. The blinding factor is
+drawn below the modulus by clearing the bits above it, and is inverted by a
+binary extended Euclid with a fixed number of steps. One Montgomery context
+serves the whole operation. A limb is 64 bits where the compiler has a 128-bit
+integer, and `tests/unit/test_bn.cpp` also runs the 32-bit form that a 32-bit
+target ships.
 
 ### How AES is built
 
