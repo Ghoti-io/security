@@ -68,18 +68,17 @@ extern "C" {
  * @brief Caller-owned HMAC context.
  *
  * Allocate it on the stack or in caller-owned memory. Do not read the
- * fields: after ::gsec_hmac_init the outer pad is key material. Final
- * leaves every byte zero.
+ * fields: after ::gsec_hmac_init both hash states have absorbed the key and
+ * are key material. Final leaves every byte zero.
  */
 typedef struct GSEC_Hmac {
   union {
-    GSEC_Sha1 sha1;       ///< Inner hash when the algorithm is SHA-1.
-    GSEC_Sha256 sha256;   ///< Inner hash when the algorithm is SHA-256.
-    GSEC_Sha384 sha384;   ///< Inner hash when the algorithm is SHA-384.
-    GSEC_Sha512 sha512;   ///< Inner hash when the algorithm is SHA-512.
-  } inner; ///< Inner hash state; the member in use is chosen by @p hash.
-  unsigned char opad[GSEC_SHA512_BLOCK_LEN]; ///< Key xor 0x5c, block-sized.
-  size_t block_len;       ///< Block length of the chosen hash. Public.
+    GSEC_Sha1 sha1;       ///< When the algorithm is SHA-1.
+    GSEC_Sha256 sha256;   ///< When the algorithm is SHA-256.
+    GSEC_Sha384 sha384;   ///< When the algorithm is SHA-384.
+    GSEC_Sha512 sha512;   ///< When the algorithm is SHA-512.
+  } inner,                ///< Has absorbed the inner pad and the message.
+      outer;              ///< Has absorbed the outer pad.
   size_t digest_len;      ///< Digest length of the chosen hash. Public.
   uint32_t hash;          ///< ::GSEC_HMAC_SHA1 or one of the other ids.
   uint32_t magic;         ///< Set by init, cleared by final.

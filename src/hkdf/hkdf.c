@@ -88,6 +88,7 @@ GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
     const void * info, size_t info_len, unsigned char * okm, size_t okm_len) {
   unsigned char prev[GSEC_SHA512_DIGEST_LEN];
   unsigned char block[GSEC_SHA512_DIGEST_LEN];
+  GSEC_Hmac keyed;
   GSEC_Hmac ctx;
   size_t dig;
   size_t nblocks;
@@ -107,14 +108,20 @@ GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
     return GSEC_ERR_LIMIT;
   }
   nblocks = (okm_len + dig - 1u) / dig;
+  result = gsec_hmac_init(&keyed, hash, prk, prk_len);
+  if (result != GSEC_OK) {
+    gsec_wipe(okm, okm_len);
+    return result;
+  }
   gsec_wipe(prev, sizeof prev);
   filled = 0;
   for (i = 1; i <= nblocks; i++) {
     unsigned char counter;
     size_t take;
 
-    result = gsec_hmac_init(&ctx, hash, prk, prk_len);
-    if (result == GSEC_OK && i > 1) {
+    ctx = keyed;
+    result = GSEC_OK;
+    if (i > 1) {
       result = gsec_hmac_update(&ctx, prev, dig);
     }
     if (result == GSEC_OK && info_len > 0) {
@@ -128,6 +135,7 @@ GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
       result = gsec_hmac_final(&ctx, block);
     }
     if (result != GSEC_OK) {
+      gsec_wipe(&keyed, sizeof keyed);
       gsec_wipe(&ctx, sizeof ctx);
       gsec_wipe(prev, sizeof prev);
       gsec_wipe(block, sizeof block);
@@ -142,6 +150,7 @@ GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
     filled += take;
     copy_bytes(prev, block, dig);
   }
+  gsec_wipe(&keyed, sizeof keyed);
   gsec_wipe(prev, sizeof prev);
   gsec_wipe(block, sizeof block);
   return GSEC_OK;

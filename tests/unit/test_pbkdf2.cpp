@@ -240,6 +240,25 @@ TEST(Pbkdf2, CommittedFileMatches) {
   }
 }
 
+TEST(Pbkdf2, ALongPasswordIsItsDigest) {
+  /* RFC 2104 reduces a key longer than the block with the hash, so the two
+   * passwords below are one key. The many blocks and iterations are here
+   * because every one of them starts from a copy of the keyed state. */
+  std::vector<unsigned char> password(200);
+  for (size_t i = 0; i < password.size(); i++) {
+    password[i] = static_cast<unsigned char>(i);
+  }
+  unsigned char digest[GSEC_SHA256_DIGEST_LEN];
+  unsigned char first[80];
+  unsigned char second[80];
+  ASSERT_EQ(gsec_sha256(password.data(), password.size(), digest), GSEC_OK);
+  ASSERT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, password.data(), password.size(),
+      "salt", 4, 7, first, sizeof first), GSEC_OK);
+  ASSERT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, digest, sizeof digest, "salt", 4,
+      7, second, sizeof second), GSEC_OK);
+  EXPECT_EQ(gsec_equal(first, second, sizeof first), GSEC_OK);
+}
+
 TEST(Pbkdf2, ZeroIterationsAreInvalidAndTooManyBlocksAreLimit) {
   static const unsigned char password[8] = {
     0x70, 0x61, 0x73, 0x73, 0x77, 0x6f, 0x72, 0x64

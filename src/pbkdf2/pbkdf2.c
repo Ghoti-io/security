@@ -77,11 +77,12 @@ GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_le
   unsigned char u[GSEC_SHA512_DIGEST_LEN];
   unsigned char t[GSEC_SHA512_DIGEST_LEN];
   unsigned char be[4];
+  GSEC_Hmac keyed;
   GSEC_Hmac ctx;
   size_t dig;
   size_t blocks;
+  size_t block;
   size_t filled;
-  uint32_t block;
   GSEC_Result result;
 
   dig = digest_len(hash);
@@ -96,18 +97,27 @@ GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_le
   if (dk_len % dig != 0) {
     blocks++;
   }
+  /* The block index is 32 bits and starts at 1. */
   if (blocks > (size_t)UINT32_MAX) {
     return GSEC_ERR_LIMIT;
   }
 
+  /* The password is absorbed once, and every iteration starts from a copy.
+   * Keying each HMAC again is four compressions where two suffice, and it
+   * hashes a password longer than the block on every iteration. */
+  result = gsec_hmac_init(&keyed, hash, password, password_len);
+  if (result != GSEC_OK) {
+    gsec_wipe(dk, dk_len);
+    return result;
+  }
   filled = 0;
-  for (block = 1; block <= (uint32_t)blocks; block++) {
+  for (block = 0; block < blocks; block++) {
     uint32_t round;
     size_t take;
 
-    store_be32(be, block);
-    result = gsec_hmac_init(&ctx, hash, password, password_len);
-    if (result == GSEC_OK && salt_len > 0) {
+    store_be32(be, (uint32_t)(block + 1u));
+    ctx = keyed;
+    if (salt_len > 0) {
       result = gsec_hmac_update(&ctx, salt, salt_len);
     }
     if (result == GSEC_OK) {
@@ -117,22 +127,17 @@ GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_le
       result = gsec_hmac_final(&ctx, u);
     }
     if (result != GSEC_OK) {
-      gsec_wipe(&ctx, sizeof ctx);
-      gsec_wipe(u, sizeof u);
-      gsec_wipe(t, sizeof t);
-      gsec_wipe(be, sizeof be);
-      gsec_wipe(dk, dk_len);
-      return result;
+      goto done;
     }
     copy_bytes(t, u, dig);
     for (round = 1; round < iterations; round++) {
-      result = gsec_hmac(hash, password, password_len, u, dig, u);
+      ctx = keyed;
+      result = gsec_hmac_update(&ctx, u, dig);
+      if (result == GSEC_OK) {
+        result = gsec_hmac_final(&ctx, u);
+      }
       if (result != GSEC_OK) {
-        gsec_wipe(u, sizeof u);
-        gsec_wipe(t, sizeof t);
-        gsec_wipe(be, sizeof be);
-        gsec_wipe(dk, dk_len);
-        return result;
+        goto done;
       }
       xor_bytes(t, u, dig);
     }
@@ -143,8 +148,14 @@ GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_le
     copy_bytes(dk + filled, t, take);
     filled += take;
   }
+done:
+  if (result != GSEC_OK) {
+    gsec_wipe(dk, dk_len);
+  }
+  gsec_wipe(&keyed, sizeof keyed);
+  gsec_wipe(&ctx, sizeof ctx);
   gsec_wipe(u, sizeof u);
   gsec_wipe(t, sizeof t);
   gsec_wipe(be, sizeof be);
-  return GSEC_OK;
+  return result;
 }

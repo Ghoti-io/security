@@ -131,6 +131,19 @@ static void * inner_of(GSEC_Hmac * ctx) {
   return &ctx->inner.sha512;
 }
 
+static void * outer_of(GSEC_Hmac * ctx) {
+  if (ctx->hash == GSEC_HMAC_SHA1) {
+    return &ctx->outer.sha1;
+  }
+  if (ctx->hash == GSEC_HMAC_SHA256) {
+    return &ctx->outer.sha256;
+  }
+  if (ctx->hash == GSEC_HMAC_SHA384) {
+    return &ctx->outer.sha384;
+  }
+  return &ctx->outer.sha512;
+}
+
 static int live(const GSEC_Hmac * ctx) {
   return ctx->magic == GSEC_HMAC_MAGIC;
 }
@@ -138,7 +151,8 @@ static int live(const GSEC_Hmac * ctx) {
 GSEC_Result gsec_hmac_init(GSEC_Hmac * ctx, uint32_t hash, const void * key,
     size_t key_len) {
   const struct alg * alg;
-  unsigned char kpad[GSEC_SHA512_BLOCK_LEN];
+  unsigned char ipad[GSEC_SHA512_BLOCK_LEN];
+  unsigned char opad[GSEC_SHA512_BLOCK_LEN];
   unsigned char hashed[GSEC_SHA512_DIGEST_LEN];
   const unsigned char * material;
   size_t material_len;
@@ -154,12 +168,12 @@ GSEC_Result gsec_hmac_init(GSEC_Hmac * ctx, uint32_t hash, const void * key,
     return GSEC_ERR_INVALID;
   }
 
-  gsec_wipe(kpad, sizeof kpad);
+  gsec_wipe(ipad, sizeof ipad);
+  gsec_wipe(opad, sizeof opad);
   gsec_wipe(hashed, sizeof hashed);
   if (key_len > alg->block_len) {
     result = alg->oneshot(key, key_len, hashed);
     if (result != GSEC_OK) {
-      gsec_wipe(kpad, sizeof kpad);
       gsec_wipe(hashed, sizeof hashed);
       return result;
     }
@@ -176,28 +190,32 @@ GSEC_Result gsec_hmac_init(GSEC_Hmac * ctx, uint32_t hash, const void * key,
     if (i < material_len) {
       byte = material[i];
     }
-    kpad[i] = (unsigned char)(byte ^ 0x36u);
-    ctx->opad[i] = (unsigned char)(byte ^ 0x5cu);
+    ipad[i] = (unsigned char)(byte ^ 0x36u);
+    opad[i] = (unsigned char)(byte ^ 0x5cu);
   }
   gsec_wipe(hashed, sizeof hashed);
 
+  /* Both pads are absorbed here, so a copy of the context is the key. That is
+   * what lets PBKDF2 and HKDF pay for the key once. */
   ctx->hash = hash;
-  ctx->block_len = alg->block_len;
   ctx->digest_len = alg->digest_len;
   ctx->magic = GSEC_HMAC_MAGIC;
   result = alg->init(inner_of(ctx));
-  if (result != GSEC_OK) {
-    gsec_wipe(kpad, sizeof kpad);
-    gsec_wipe(ctx, sizeof *ctx);
-    return result;
+  if (result == GSEC_OK) {
+    result = alg->update(inner_of(ctx), ipad, alg->block_len);
   }
-  result = alg->update(inner_of(ctx), kpad, alg->block_len);
-  gsec_wipe(kpad, sizeof kpad);
+  if (result == GSEC_OK) {
+    result = alg->init(outer_of(ctx));
+  }
+  if (result == GSEC_OK) {
+    result = alg->update(outer_of(ctx), opad, alg->block_len);
+  }
+  gsec_wipe(ipad, sizeof ipad);
+  gsec_wipe(opad, sizeof opad);
   if (result != GSEC_OK) {
     gsec_wipe(ctx, sizeof *ctx);
-    return result;
   }
-  return GSEC_OK;
+  return result;
 }
 
 GSEC_Result gsec_hmac_update(GSEC_Hmac * ctx, const void * data, size_t n) {
@@ -215,11 +233,7 @@ GSEC_Result gsec_hmac_update(GSEC_Hmac * ctx, const void * data, size_t n) {
 
 GSEC_Result gsec_hmac_final(GSEC_Hmac * ctx, unsigned char * out) {
   const struct alg * alg;
-  unsigned char inner[GSEC_SHA512_DIGEST_LEN];
-  unsigned char opad[GSEC_SHA512_BLOCK_LEN];
-  size_t digest_len;
-  size_t block_len;
-  GSEC_Hmac outer;
+  unsigned char digest[GSEC_SHA512_DIGEST_LEN];
   GSEC_Result result;
 
   if (ctx == NULL || !live(ctx)) {
@@ -233,42 +247,14 @@ GSEC_Result gsec_hmac_final(GSEC_Hmac * ctx, unsigned char * out) {
     gsec_wipe(ctx, sizeof *ctx);
     return GSEC_ERR_INVALID;
   }
-  digest_len = ctx->digest_len;
-  block_len = ctx->block_len;
-
-  /* Copy the outer pad off the context before the inner hash's final
-   * wipes its own state. The pad is still key material until the wipe
-   * below. */
-  gsec_wipe(opad, sizeof opad);
-  {
-    size_t i;
-    for (i = 0; i < block_len; i++) {
-      opad[i] = ctx->opad[i];
-    }
-  }
-  result = alg->final(inner_of(ctx), inner);
-  if (result != GSEC_OK) {
-    gsec_wipe(inner, sizeof inner);
-    gsec_wipe(opad, sizeof opad);
-    gsec_wipe(ctx, sizeof *ctx);
-    return result;
-  }
-
-  gsec_wipe(&outer, sizeof outer);
-  outer.hash = ctx->hash;
-  result = alg->init(inner_of(&outer));
+  result = alg->final(inner_of(ctx), digest);
   if (result == GSEC_OK) {
-    result = alg->update(inner_of(&outer), opad, block_len);
+    result = alg->update(outer_of(ctx), digest, alg->digest_len);
   }
   if (result == GSEC_OK) {
-    result = alg->update(inner_of(&outer), inner, digest_len);
+    result = alg->final(outer_of(ctx), out);
   }
-  if (result == GSEC_OK) {
-    result = alg->final(inner_of(&outer), out);
-  }
-  gsec_wipe(inner, sizeof inner);
-  gsec_wipe(opad, sizeof opad);
-  gsec_wipe(&outer, sizeof outer);
+  gsec_wipe(digest, sizeof digest);
   gsec_wipe(ctx, sizeof *ctx);
   return result;
 }
