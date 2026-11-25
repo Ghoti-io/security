@@ -31,9 +31,9 @@
  * derived from the password. That read is not constant-time, and this
  * function is not in the constant-time gate.
  *
- * N is a power of two, at least 2. The working memory is 128*r*(N+p)
- * bytes. More than ::GSEC_SCRYPT_MEMORY_MAX is ::GSEC_ERR_LIMIT and
- * allocates nothing.
+ * N is a power of two, at least 2. The working memory is 128*r*(N+p+2)
+ * bytes. More than ::GSEC_Limits::max_password_memory, or N*r*p above
+ * ::GSEC_Limits::max_scrypt_work, is ::GSEC_ERR_LIMIT and allocates nothing.
  */
 
 #ifndef GHOTI_IO_GSEC_SCRYPT_H
@@ -49,9 +49,6 @@
 extern "C" {
 #endif
 
-/** Largest working set scrypt will allocate, in bytes. */
-#define GSEC_SCRYPT_MEMORY_MAX (32u * 1024u * 1024u)
-
 /**
  * @brief Derive a key from a password with scrypt.
  *
@@ -64,11 +61,13 @@ extern "C" {
  * @param p Parallelism parameter. At least 1.
  * @param dk Output. NULL only when @p dk_len is 0.
  * @param dk_len Number of bytes to write.
- * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
+ * @param limits Caps. NULL means ::gsec_limits_default.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, or
+ *   ::GSEC_ERR_OOM.
  */
 GSEC_API GSEC_Result gsec_scrypt(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint64_t n, uint32_t r, uint32_t p,
-    void * dk, size_t dk_len);
+    void * dk, size_t dk_len, const GSEC_Limits * limits);
 
 #ifdef __cplusplus
 }

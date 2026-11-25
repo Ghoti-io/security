@@ -206,14 +206,14 @@ int main(int argc, char ** argv) {
   RATE("ecdh p384", gsec_ecdh_p384_public(key, pub));
   RATE("ecdsa p384 sign", gsec_ecdsa_p384_sign(key, input, 32, sig));
   RATE("pbkdf2-sha256 10000, 8-byte pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, key,
-      8, nonce, 16, 10000, tag, 32));
+      8, nonce, 16, 10000, tag, 32, NULL));
   RATE("pbkdf2-sha256 1000, 1 KiB pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, input,
-      1024, nonce, 16, 1000, tag, 32));
+      1024, nonce, 16, 1000, tag, 32, NULL));
   RATE("argon2id 19 MiB t=2 p=1", gsec_argon2(GSEC_ARGON2_ID, key, 8, nonce,
-      16, NULL, 0, NULL, 0, 19456, 2, 1, tag, 32));
+      16, NULL, 0, NULL, 0, 19456, 2, 1, tag, 32, NULL));
   RATE("scrypt 2^14 8 1", gsec_scrypt(key, 8, nonce, 16, 16384, 8, 1, tag,
-      32));
-  RATE("bcrypt cost 10", gsec_bcrypt(key, 8, nonce, 16, 10, tag, 24));
+      32, NULL));
+  RATE("bcrypt cost 10", gsec_bcrypt(key, 8, nonce, 16, 10, tag, 24, NULL));
   for (arg = filter != NULL ? 2 : 1; arg < argc; arg++) {
     if (strcmp(argv[arg], "--rsa") == 0 && arg + 1 < argc) {
       arg++;

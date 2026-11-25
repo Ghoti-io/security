@@ -117,7 +117,7 @@ int main(int argc, char ** argv) {
   }
   result = gsec_scrypt(password_len == 0 ? NULL : password, password_len,
       salt_len == 0 ? NULL : salt, salt_len, n, (uint32_t)r, (uint32_t)p,
-      dk_len == 0 ? NULL : dk, dk_len);
+      dk_len == 0 ? NULL : dk, dk_len, NULL);
   gsec_wipe(password, sizeof password);
   gsec_wipe(salt, sizeof salt);
   if (result != GSEC_OK) {

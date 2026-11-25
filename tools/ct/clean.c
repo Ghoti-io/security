@@ -396,7 +396,7 @@ int main(void) {
 
     gsec_poison(secret, sizeof secret);
     if (gsec_pbkdf2(GSEC_PBKDF2_SHA1, secret, sizeof secret, NULL, 0, 2, dk,
-        sizeof dk) != GSEC_OK) {
+        sizeof dk, NULL) != GSEC_OK) {
       return 13;
     }
     gsec_wipe(dk, sizeof dk);

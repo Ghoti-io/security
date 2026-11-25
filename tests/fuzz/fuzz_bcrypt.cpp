@@ -33,11 +33,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   for (; i < size && i < sizeof password + sizeof salt; i++) {
     salt[i - sizeof password] = data[i];
   }
-  if (gsec_bcrypt(password, n, salt, sizeof salt, 4, hash, sizeof hash)
+  if (gsec_bcrypt(password, n, salt, sizeof salt, 4, hash, sizeof hash, nullptr)
       != GSEC_OK) {
     __builtin_trap();
   }
-  if (gsec_bcrypt(password, n, salt, sizeof salt, 3, hash, sizeof hash)
+  if (gsec_bcrypt(password, n, salt, sizeof salt, 3, hash, sizeof hash, nullptr)
       != GSEC_ERR_INVALID) {
     __builtin_trap();
   }

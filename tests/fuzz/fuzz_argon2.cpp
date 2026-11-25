@@ -36,11 +36,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     salt[i] = data[n + i];
   }
   if (gsec_argon2(GSEC_ARGON2_ID, password, n, salt, sizeof salt, nullptr, 0,
-          nullptr, 0, 8, 1, 1, tag, sizeof tag) != GSEC_OK) {
+          nullptr, 0, 8, 1, 1, tag, sizeof tag, nullptr) != GSEC_OK) {
     __builtin_trap();
   }
   if (gsec_argon2(GSEC_ARGON2_ID, password, n, salt, 7, nullptr, 0, nullptr, 0,
-          8, 1, 1, tag, sizeof tag) != GSEC_ERR_INVALID) {
+          8, 1, 1, tag, sizeof tag, nullptr) != GSEC_ERR_INVALID) {
     __builtin_trap();
   }
   gsec_wipe(password, sizeof password);

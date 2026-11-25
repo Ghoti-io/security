@@ -874,7 +874,7 @@ GSEC_Result gsec_selftest(void) {
     unsigned char got[20];
 
     result = gsec_pbkdf2(GSEC_PBKDF2_SHA1, password, sizeof password, salt,
-        sizeof salt, 1, got, sizeof got);
+        sizeof salt, 1, got, sizeof got, NULL);
     if (result != GSEC_OK) {
       return result;
     }
@@ -1106,7 +1106,7 @@ GSEC_Result gsec_selftest(void) {
     };
     unsigned char dk[64];
 
-    result = gsec_scrypt(NULL, 0, NULL, 0, 16, 1, 1, dk, sizeof dk);
+    result = gsec_scrypt(NULL, 0, NULL, 0, 16, 1, 1, dk, sizeof dk, NULL);
     if (result != GSEC_OK) {
       return result;
     }
@@ -1129,7 +1129,7 @@ GSEC_Result gsec_selftest(void) {
     };
     unsigned char got[24];
 
-    result = gsec_bcrypt(NULL, 0, salt, sizeof salt, 5, got, sizeof got);
+    result = gsec_bcrypt(NULL, 0, salt, sizeof salt, 5, got, sizeof got, NULL);
     if (result != GSEC_OK) {
       return result;
     }
@@ -1154,7 +1154,7 @@ GSEC_Result gsec_selftest(void) {
     unsigned char got[24];
 
     result = gsec_bcrypt_2a(password, sizeof password, salt, sizeof salt, 5,
-        got, sizeof got);
+        got, sizeof got, NULL);
     if (result != GSEC_OK) {
       return result;
     }
@@ -1179,7 +1179,7 @@ GSEC_Result gsec_selftest(void) {
     unsigned char got[24];
 
     result = gsec_bcrypt_2x(password, sizeof password, salt, sizeof salt, 5,
-        got, sizeof got);
+        got, sizeof got, NULL);
     if (result != GSEC_OK) {
       return result;
     }
@@ -1224,14 +1224,14 @@ GSEC_Result gsec_selftest(void) {
     }
     result = gsec_argon2(GSEC_ARGON2_ID, password, sizeof password, salt,
         sizeof salt, secret, sizeof secret, ad, sizeof ad, 32, 3, 4, tag,
-        sizeof tag);
+        sizeof tag, NULL);
     if (result == GSEC_OK) {
       result = gsec_equal(tag, want, sizeof tag);
     }
     if (result == GSEC_OK) {
       result = gsec_argon2_version(GSEC_ARGON2_VERSION_10, GSEC_ARGON2_ID,
           password, sizeof password, salt, sizeof salt, secret, sizeof secret,
-          ad, sizeof ad, 32, 3, 4, tag, sizeof tag);
+          ad, sizeof ad, 32, 3, 4, tag, sizeof tag, NULL);
     }
     if (result == GSEC_OK) {
       result = gsec_equal(tag, old, sizeof tag);

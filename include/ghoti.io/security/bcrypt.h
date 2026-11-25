@@ -68,7 +68,10 @@ extern "C" {
 /** Smallest accepted cost. The cost is log2 of the round count. */
 #define GSEC_BCRYPT_COST_MIN 4u
 
-/** Largest accepted cost. */
+/**
+ * Largest cost the format has. ::GSEC_Limits::max_bcrypt_cost is lower unless
+ * the caller raises it.
+ */
 #define GSEC_BCRYPT_COST_MAX 31u
 
 /**
@@ -86,11 +89,13 @@ extern "C" {
  *   ::GSEC_BCRYPT_COST_MIN to ::GSEC_BCRYPT_COST_MAX.
  * @param hash Output. 24 bytes.
  * @param hash_len Must be ::GSEC_BCRYPT_HASH_LEN.
- * @return ::GSEC_OK or ::GSEC_ERR_INVALID.
+ * @param limits Caps. NULL means ::gsec_limits_default. A cost past
+ *   ::GSEC_Limits::max_bcrypt_cost is ::GSEC_ERR_LIMIT.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
  */
 GSEC_API GSEC_Result gsec_bcrypt(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t cost, void * hash,
-    size_t hash_len);
+    size_t hash_len, const GSEC_Limits * limits);
 
 /**
  * @brief Check a password against a $2a$ hash.
@@ -101,7 +106,7 @@ GSEC_API GSEC_Result gsec_bcrypt(const void * password, size_t password_len,
  */
 GSEC_API GSEC_Result gsec_bcrypt_2a(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t cost, void * hash,
-    size_t hash_len);
+    size_t hash_len, const GSEC_Limits * limits);
 
 /**
  * @brief Check a password against a $2x$ hash.
@@ -112,7 +117,7 @@ GSEC_API GSEC_Result gsec_bcrypt_2a(const void * password, size_t password_len,
  */
 GSEC_API GSEC_Result gsec_bcrypt_2x(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t cost, void * hash,
-    size_t hash_len);
+    size_t hash_len, const GSEC_Limits * limits);
 
 #ifdef __cplusplus
 }

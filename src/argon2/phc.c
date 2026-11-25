@@ -32,8 +32,6 @@
 
 #include <string.h>
 
-#define SALT_MAX 256u
-
 static const char B64[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -112,7 +110,9 @@ static GSEC_Result b64_decode(const char * text, size_t n, unsigned char * out,
       out[o++] = (unsigned char)((value >> bits) & 0xffu);
     }
   }
-  if (bits >= 6u) {
+  /* A lone last character is not a byte, and the bits left over from the last
+   * byte are zero. Otherwise one value has several spellings. */
+  if (bits >= 6u || (value & ((1u << bits) - 1u)) != 0) {
     return GSEC_ERR_CORRUPT;
   }
   *out_len = o;
@@ -152,7 +152,8 @@ GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
     const void * password, size_t password_len, const void * salt,
     size_t salt_len, const void * secret, size_t secret_len, const void * ad,
     size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
-    size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len) {
+    size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len,
+    const GSEC_Limits * limits) {
   unsigned char tag[GSEC_ARGON2_TAG_MAX];
   char * out;
   size_t used = 0;
@@ -174,9 +175,12 @@ GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
   if (tag_len < GSEC_ARGON2_TAG_MIN || tag_len > GSEC_ARGON2_TAG_MAX) {
     return GSEC_ERR_INVALID;
   }
+  if (salt_len > GSEC_ARGON2_PHC_SALT_MAX) {
+    return GSEC_ERR_LIMIT;
+  }
   result = gsec_argon2_version(version, type, password, password_len, salt,
       salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, tag,
-      tag_len);
+      tag_len, limits);
   if (result != GSEC_OK) {
     return result;
   }
@@ -248,9 +252,11 @@ static int take(const char ** p, size_t * left, const char * literal) {
 
 static int take_u32(const char ** p, size_t * left, uint32_t * out) {
   uint32_t value = 0;
-  int any = 0;
 
   if (*left == 0 || **p < '0' || **p > '9') {
+    return 0;
+  }
+  if (**p == '0' && *left > 1 && (*p)[1] >= '0' && (*p)[1] <= '9') {
     return 0;
   }
   while (*left != 0 && **p >= '0' && **p <= '9') {
@@ -262,10 +268,6 @@ static int take_u32(const char ** p, size_t * left, uint32_t * out) {
     value = value * 10u + digit;
     (*p)++;
     (*left)--;
-    any = 1;
-  }
-  if (!any) {
-    return 0;
   }
   *out = value;
   return 1;
@@ -273,7 +275,8 @@ static int take_u32(const char ** p, size_t * left, uint32_t * out) {
 
 GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
     const void * password, size_t password_len, const void * secret,
-    size_t secret_len, const void * ad, size_t ad_len) {
+    size_t secret_len, const void * ad, size_t ad_len,
+    const GSEC_Limits * limits) {
   const char * p;
   size_t left;
   uint32_t version = GSEC_ARGON2_VERSION_10;
@@ -281,7 +284,7 @@ GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
   uint32_t memory_kib = 0;
   uint32_t passes = 0;
   uint32_t lanes = 0;
-  unsigned char salt[SALT_MAX];
+  unsigned char salt[GSEC_ARGON2_PHC_SALT_MAX];
   unsigned char want[GSEC_ARGON2_TAG_MAX];
   unsigned char got[GSEC_ARGON2_TAG_MAX];
   size_t salt_len = 0;
@@ -353,7 +356,7 @@ GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
   }
   result = gsec_argon2_version(version, type, password, password_len, salt,
       salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, got,
-      want_len);
+      want_len, limits);
   gsec_wipe(salt, sizeof salt);
   if (result != GSEC_OK) {
     gsec_wipe(want, sizeof want);

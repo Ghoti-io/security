@@ -84,17 +84,34 @@ GSEC_API const char * gsec_result_string(GSEC_Result result);
 /**
  * @brief Caps on quantities a caller can ask the library to produce.
  *
- * NULL at a call means these defaults. The only cap is
- * ::GSEC_Limits::max_random_bytes, because that is the only call that can be
- * asked to run without a bound the caller already paid for. A cap nothing
- * checks is not a promise, so a primitive adds its field in the commit that
- * enforces it. The password-based derivation cap a file can ask for,
- * `max_pbe_iterations`, moved to the certificate library with the code that
- * reads that file.
+ * NULL at a call means these defaults. A cap exists where a call can be asked
+ * to run without a bound the caller already paid for, and the password hashes
+ * are that: their cost parameters usually come out of a stored string or a
+ * file. A cap nothing checks is not a promise, so a primitive adds its field
+ * in the commit that enforces it. Start from ::gsec_limits_default and change
+ * a field, so that a field added later has its default.
+ *
+ * A cap is inclusive. One past it is ::GSEC_ERR_LIMIT, before anything is
+ * allocated or derived. The defaults admit the parameters RFC 9106, RFC 7914,
+ * and the usual deployment guides recommend, and hold one call to a few
+ * seconds on a desktop processor.
  */
 typedef struct GSEC_Limits {
-  size_t max_random_bytes; ///< Most bytes one ::gsec_random_bytes call returns.
-                           ///< Default 1 MiB.
+  size_t max_random_bytes;        ///< Most bytes one ::gsec_random_bytes call
+                                  ///< returns. Default 1 MiB.
+  size_t max_password_memory;     ///< Most bytes of working memory one Argon2
+                                  ///< or scrypt call allocates. Default
+                                  ///< 256 MiB.
+  uint64_t max_argon2_work;       ///< Most kibibytes times passes for Argon2.
+                                  ///< Default 4194304, which is 64 MiB for 64
+                                  ///< passes.
+  uint64_t max_scrypt_work;       ///< Most N times r times p for scrypt.
+                                  ///< Default 8388608, which is eight times
+                                  ///< N = 2^17, r = 8, p = 1.
+  uint32_t max_pbkdf2_iterations; ///< Most iterations for PBKDF2. Default
+                                  ///< 10000000.
+  uint32_t max_bcrypt_cost;       ///< Largest bcrypt cost, which is log2 of
+                                  ///< the round count. Default 16.
 } GSEC_Limits;
 
 /**

@@ -155,7 +155,7 @@ int main(int argc, char ** argv) {
       password_len == 0 ? NULL : password, password_len, salt, salt_len,
       secret_len == 0 ? NULL : secret, secret_len,
       ad_len == 0 ? NULL : ad, ad_len, (uint32_t)memory_kib,
-      (uint32_t)passes, (uint32_t)lanes, tag, tag_len);
+      (uint32_t)passes, (uint32_t)lanes, tag, tag_len, NULL);
   gsec_wipe(password, sizeof password);
   gsec_wipe(salt, sizeof salt);
   gsec_wipe(secret, sizeof secret);

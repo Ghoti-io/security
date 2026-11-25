@@ -234,7 +234,7 @@ TEST(Pbkdf2, CommittedFileMatches) {
     SCOPED_TRACE(item.name);
     ASSERT_EQ(gsec_pbkdf2(item.hash, bytes_or_null(item.password),
         item.password.size(), bytes_or_null(item.salt), item.salt.size(),
-        item.iterations, got.data(), got.size()), GSEC_OK);
+        item.iterations, got.data(), got.size(), nullptr), GSEC_OK);
     EXPECT_EQ(gsec_equal(got.data(), item.dk.data(), item.dk.size()), GSEC_OK);
     EXPECT_EQ(gsec_wipe(got.data(), got.size()), GSEC_OK);
   }
@@ -253,9 +253,9 @@ TEST(Pbkdf2, ALongPasswordIsItsDigest) {
   unsigned char second[80];
   ASSERT_EQ(gsec_sha256(password.data(), password.size(), digest), GSEC_OK);
   ASSERT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, password.data(), password.size(),
-      "salt", 4, 7, first, sizeof first), GSEC_OK);
+      "salt", 4, 7, first, sizeof first, nullptr), GSEC_OK);
   ASSERT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, digest, sizeof digest, "salt", 4,
-      7, second, sizeof second), GSEC_OK);
+      7, second, sizeof second, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(first, second, sizeof first), GSEC_OK);
 }
 
@@ -268,18 +268,32 @@ TEST(Pbkdf2, ZeroIterationsAreInvalidAndTooManyBlocksAreLimit) {
   unsigned char tiny[1];
 
   EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA1, password, sizeof password, salt,
-      sizeof salt, 0, dk, sizeof dk), GSEC_ERR_INVALID);
+      sizeof salt, 0, dk, sizeof dk, nullptr), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_pbkdf2(0, password, sizeof password, salt, sizeof salt, 1, dk,
-      sizeof dk), GSEC_ERR_INVALID);
+      sizeof dk, nullptr), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA1, nullptr, 1, salt, sizeof salt, 1, dk,
-      sizeof dk), GSEC_ERR_INVALID);
+      sizeof dk, nullptr), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA1, password, sizeof password, salt,
-      sizeof salt, 1, nullptr, 0), GSEC_OK);
+      sizeof salt, 1, nullptr, 0, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA1, password, sizeof password, salt,
       sizeof salt, 1, tiny,
-      (static_cast<size_t>(UINT32_MAX) * GSEC_SHA1_DIGEST_LEN) + 1u),
+      (static_cast<size_t>(UINT32_MAX) * GSEC_SHA1_DIGEST_LEN) + 1u, nullptr),
       GSEC_ERR_LIMIT);
   EXPECT_EQ(gsec_wipe(dk, sizeof dk), GSEC_OK);
+}
+
+TEST(Pbkdf2, IterationsAreCapped) {
+  unsigned char dk[4] = {0xa5, 0xa5, 0xa5, 0xa5};
+  GSEC_Limits limits;
+  gsec_limits_default(&limits);
+  limits.max_pbkdf2_iterations = 5;
+  EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, "p", 1, "s", 1, 6, dk, sizeof dk,
+      &limits), GSEC_ERR_LIMIT);
+  EXPECT_EQ(dk[0], 0xa5);
+  EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, "p", 1, "s", 1, 5, dk, sizeof dk,
+      &limits), GSEC_OK);
+  EXPECT_EQ(gsec_pbkdf2(GSEC_PBKDF2_SHA256, "p", 1, "s", 1, 10000001u, dk,
+      sizeof dk, nullptr), GSEC_ERR_LIMIT);
 }
 
 int main(int argc, char ** argv) {

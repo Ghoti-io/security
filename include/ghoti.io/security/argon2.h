@@ -72,11 +72,17 @@ extern "C" {
 /** Argon2 version 1.3. RFC 9106. Later passes mix the old block in. */
 #define GSEC_ARGON2_VERSION_13 0x13u
 
-/** Largest working set, in kibibytes. */
-#define GSEC_ARGON2_MEMORY_MAX (32u * 1024u)
+/** Most lanes. RFC 9106 section 3.1. */
+#define GSEC_ARGON2_LANES_MAX 0xffffffu
 
 /** Shortest salt, in bytes. */
 #define GSEC_ARGON2_SALT_MIN 8u
+
+/**
+ * Longest salt ::gsec_argon2_phc writes and ::gsec_argon2_phc_verify reads,
+ * in bytes.
+ */
+#define GSEC_ARGON2_PHC_SALT_MAX 256u
 
 /** Shortest tag, in bytes. */
 #define GSEC_ARGON2_TAG_MIN 4u
@@ -98,19 +104,23 @@ extern "C" {
  * @param ad Optional associated data. NULL only when @p ad_len is 0.
  * @param ad_len Length of @p ad.
  * @param memory_kib Memory cost in kibibytes. At least eight times
- *   @p lanes, and at most ::GSEC_ARGON2_MEMORY_MAX.
- * @param passes Number of passes. At least 1.
+ *   @p lanes. More than ::GSEC_Limits::max_password_memory bytes is
+ *   ::GSEC_ERR_LIMIT.
+ * @param passes Number of passes. At least 1. @p memory_kib times
+ *   @p passes above ::GSEC_Limits::max_argon2_work is ::GSEC_ERR_LIMIT.
  * @param lanes Lane count. At least 1. This is the algorithm parameter,
  *   not a thread count.
  * @param tag Output.
  * @param tag_len From ::GSEC_ARGON2_TAG_MIN to ::GSEC_ARGON2_TAG_MAX.
- * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
+ * @param limits Caps. NULL means ::gsec_limits_default.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, or
+ *   ::GSEC_ERR_OOM.
  */
 GSEC_API GSEC_Result gsec_argon2(uint32_t type, const void * password,
     size_t password_len, const void * salt, size_t salt_len,
     const void * secret, size_t secret_len, const void * ad, size_t ad_len,
     uint32_t memory_kib, uint32_t passes, uint32_t lanes, void * tag,
-    size_t tag_len);
+    size_t tag_len, const GSEC_Limits * limits);
 
 /**
  * @brief Hash a password with Argon2 at a chosen version.
@@ -126,7 +136,7 @@ GSEC_API GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
     const void * password, size_t password_len, const void * salt,
     size_t salt_len, const void * secret, size_t secret_len, const void * ad,
     size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
-    void * tag, size_t tag_len);
+    void * tag, size_t tag_len, const GSEC_Limits * limits);
 
 /**
  * @brief Hash a password and write the PHC string.
@@ -143,13 +153,17 @@ GSEC_API GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
  * @param encoded Output. Not NULL.
  * @param encoded_cap Capacity, including the terminating zero.
  * @param encoded_len Receives the string length. Not written on failure.
- * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
+ * @param limits Caps. NULL means ::gsec_limits_default.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, or
+ *   ::GSEC_ERR_OOM. A salt past ::GSEC_ARGON2_PHC_SALT_MAX is
+ *   ::GSEC_ERR_LIMIT, because the string could not be checked.
  */
 GSEC_API GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
     const void * password, size_t password_len, const void * salt,
     size_t salt_len, const void * secret, size_t secret_len, const void * ad,
     size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
-    size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len);
+    size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len,
+    const GSEC_Limits * limits);
 
 /**
  * @brief Check a password against a PHC string.
@@ -158,14 +172,22 @@ GSEC_API GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
  * associated data are the caller's, because the string does not carry
  * them. A wrong password is ::GSEC_ERR_MISMATCH.
  *
+ * One hash has one spelling: a number with a leading zero, and a base64 run
+ * whose last character carries bits past the last byte, are
+ * ::GSEC_ERR_CORRUPT. The memory and the work come from the string, so a
+ * string from an untrusted source is bounded by @p limits and by nothing
+ * else.
+ *
  * @param encoded The PHC string. Not necessarily terminated.
  * @param encoded_len Length of @p encoded, not counting a terminator.
+ * @param limits Caps. NULL means ::gsec_limits_default.
  * @return ::GSEC_OK, ::GSEC_ERR_MISMATCH, ::GSEC_ERR_CORRUPT,
- *   ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
+ *   ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, or ::GSEC_ERR_OOM.
  */
 GSEC_API GSEC_Result gsec_argon2_phc_verify(const void * encoded,
     size_t encoded_len, const void * password, size_t password_len,
-    const void * secret, size_t secret_len, const void * ad, size_t ad_len);
+    const void * secret, size_t secret_len, const void * ad, size_t ad_len,
+    const GSEC_Limits * limits);
 
 #ifdef __cplusplus
 }

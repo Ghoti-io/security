@@ -149,6 +149,10 @@ static void blake2b_compress(Blake2b *s, int last) {
   for (i = 0; i < 8; i++) {
     s->h[i] ^= v[i] ^ v[i + 8];
   }
+  /* The block, and a state derived from it. The first blocks are the
+   * password. */
+  gsec_wipe(m, sizeof m);
+  gsec_wipe(v, sizeof v);
 }
 
 static void blake2b_init(Blake2b *s, size_t outlen) {
@@ -445,7 +449,8 @@ GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
     const void * password, size_t password_len, const void * salt,
     size_t salt_len, const void * secret, size_t secret_len, const void * ad,
     size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
-    void * tag, size_t tag_len) {
+    void * tag, size_t tag_len, const GSEC_Limits * limits) {
+  GSEC_Limits local;
   const GSEC_Allocator * alloc;
   Block * memory = NULL;
   unsigned char seed[SEED_BYTES];
@@ -462,7 +467,7 @@ GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
 
   if ((version != VERSION_10 && version != VERSION_13) ||
       type > GSEC_ARGON2_ID || passes == 0 || lanes == 0 ||
-      lanes > GSEC_ARGON2_MEMORY_MAX / 8u || tag == NULL ||
+      lanes > GSEC_ARGON2_LANES_MAX || tag == NULL ||
       tag_len < GSEC_ARGON2_TAG_MIN || tag_len > GSEC_ARGON2_TAG_MAX ||
       salt == NULL || salt_len < GSEC_ARGON2_SALT_MIN ||
       (password == NULL && password_len != 0) ||
@@ -474,7 +479,12 @@ GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
   if (memory_kib < 8u * lanes) {
     return GSEC_ERR_INVALID;
   }
-  if (memory_kib > GSEC_ARGON2_MEMORY_MAX) {
+  if (limits == NULL) {
+    gsec_limits_default(&local);
+    limits = &local;
+  }
+  if (memory_kib > limits->max_password_memory / BLOCK_BYTES ||
+      (uint64_t)memory_kib * passes > limits->max_argon2_work) {
     return GSEC_ERR_LIMIT;
   }
   blocks = lanes * SYNC_POINTS * (memory_kib / (lanes * SYNC_POINTS));
@@ -484,7 +494,7 @@ GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
   alloc = gsec_allocator_default();
   memory = (Block *)alloc->calloc_fn(alloc->ctx, blocks, sizeof(Block));
   if (memory == NULL) {
-    return GSEC_ERR_LIMIT;
+    return GSEC_ERR_OOM;
   }
   blake2b_init(&hash, PREHASH);
   store32(value, lanes);
@@ -565,8 +575,8 @@ GSEC_Result gsec_argon2(uint32_t type, const void * password,
     size_t password_len, const void * salt, size_t salt_len,
     const void * secret, size_t secret_len, const void * ad, size_t ad_len,
     uint32_t memory_kib, uint32_t passes, uint32_t lanes, void * tag,
-    size_t tag_len) {
+    size_t tag_len, const GSEC_Limits * limits) {
   return gsec_argon2_version(VERSION_13, type, password, password_len, salt,
       salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, tag,
-      tag_len);
+      tag_len, limits);
 }

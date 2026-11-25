@@ -73,7 +73,13 @@ later primitives add their fields in the commit that enforces them:
 `gsec_pkcs12_open` taking a `GSEC_Limits`, because the iteration count is in
 the file and the work it asks for was otherwise bounded only by a constant
 no caller could see or change. It went to `GCERT_Limits` with those two
-functions, and `GSEC_Limits` is `max_random_bytes` again.
+functions. The password hashes then took the same shape: their memory caps
+were constants that refused settings RFC 9106 and common stores use, and
+nothing bounded their time, while `gsec_argon2_phc_verify` takes its costs out
+of a string. `max_password_memory`, `max_argon2_work`, `max_scrypt_work`,
+`max_pbkdf2_iterations` and `max_bcrypt_cost` are those bounds, every password
+function takes a `GSEC_Limits *`, and a cap is checked before anything is
+allocated or derived.
 
 A zero length is success and does not read the pointers. A null pointer
 with a positive length is `GSEC_ERR_INVALID`, before any load.
@@ -133,7 +139,7 @@ crash rather than a silent corruption.
 | `gsec_rsa_private_pkcs1_v15_sign`, `gsec_rsa_private_pss_sign` | The same encodings, raised to the private exponent. The exponentiation does not branch on that exponent. The base is blinded with a value from the kernel generator, and the signature bytes are still the unblinded result. The PSS salt is the caller's. A failure wipes the signature. |
 | `gsec_rsa_pkcs1_v15_encrypt`, `gsec_rsa_pkcs1_v15_decrypt` | RSAES-PKCS1-v1_5. Decrypt is the blinded private operation. The padding scan does not branch on the encoded message. This is the TLS 1.2 RSA key-transport primitive. |
 | `gsec_rsa_oaep_encrypt`, `gsec_rsa_oaep_decrypt` | RSAES-OAEP. The hash is the label hash and MGF1. A bad label and bad padding are both `GSEC_ERR_MISMATCH`. |
-| `gsec_scrypt` | RFC 7914. N is a power of two and at least 2; the working set is 128*r*(N+p) bytes, and more than `GSEC_SCRYPT_MEMORY_MAX` is `GSEC_ERR_LIMIT` and allocates nothing. ROMix reads memory at an index derived from the password, so this is not in the constant-time gate. |
+| `gsec_scrypt` | RFC 7914. N is a power of two and at least 2; the working set is 128*r*(N+p+2) bytes, and more than `max_password_memory`, or N*r*p above `max_scrypt_work`, is `GSEC_ERR_LIMIT` and allocates nothing. ROMix reads memory at an index derived from the password, so this is not in the constant-time gate. |
 | `gsec_bcrypt`, `gsec_bcrypt_2a`, `gsec_bcrypt_2x` | `$2b$`, which is also `$2y$`; the other two check a `$2a$` and a `$2x$` hash. The salt is the caller's 16 bytes and the cost is log2 of the round count. A password past 72 bytes is `GSEC_ERR_INVALID` rather than silently truncated. The output is the 24-byte ciphertext, not a modular-crypt string. The key schedule indexes from the password, so this is not in the gate. |
 | `gsec_argon2`, `gsec_argon2_version`, `gsec_argon2_phc`, `gsec_argon2_phc_verify` | RFC 9106 at version 0x13, with Argon2id the type for a new store. `gsec_argon2_version` also takes 0x10 to check an old hash, and a PHC string with no version is read as that version. The salt is at least 8 bytes, and the cost parameters are public. Argon2d, and Argon2id after the first half of the first pass, index from the password, so none of the three is in the gate. |
 | `gsec_allocator_default` | cutil's default allocator. |

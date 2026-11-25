@@ -141,7 +141,7 @@ int main(int argc, char ** argv) {
   out_len = (size_t)value;
   result = gsec_pbkdf2(hash, password_len == 0 ? NULL : password, password_len,
       salt_len == 0 ? NULL : salt, salt_len, iterations,
-      out_len == 0 ? NULL : dk, out_len);
+      out_len == 0 ? NULL : dk, out_len, NULL);
   gsec_wipe(password, sizeof password);
   gsec_wipe(salt, sizeof salt);
   if (result != GSEC_OK) {

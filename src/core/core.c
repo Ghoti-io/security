@@ -68,4 +68,11 @@ void gsec_limits_default(GSEC_Limits * limits) {
    * asked to draw in one call. A caller with a real reason passes a limits
    * struct; the default refuses a request that is asking for a pool. */
   limits->max_random_bytes = (size_t)1 << 20;
+  /* RFC 9106's second choice is 64 MiB, and scrypt at N = 2^17, r = 8 is
+   * 128 MiB. */
+  limits->max_password_memory = (size_t)256 << 20;
+  limits->max_argon2_work = (uint64_t)1 << 22;
+  limits->max_scrypt_work = (uint64_t)1 << 23;
+  limits->max_pbkdf2_iterations = 10000000u;
+  limits->max_bcrypt_cost = 16u;
 }

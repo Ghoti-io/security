@@ -55,7 +55,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   const uint8_t * salt;
 
   if (data == nullptr || size < 2) {
-    if (gsec_pbkdf2(GSEC_PBKDF2_SHA1, nullptr, 0, nullptr, 0, 1, a, 16) !=
+    if (gsec_pbkdf2(GSEC_PBKDF2_SHA1, nullptr, 0, nullptr, 0, 1, a, 16,
+        nullptr) !=
         GSEC_OK) {
       __builtin_trap();
     }
@@ -71,16 +72,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   password = data + 2;
   salt = password + password_len;
   if (gsec_pbkdf2(hash, password_len == 0 ? nullptr : password, password_len,
-      salt_len == 0 ? nullptr : salt, salt_len, iterations, a, dk_len) !=
+      salt_len == 0 ? nullptr : salt, salt_len, iterations, a, dk_len,
+      nullptr) !=
       GSEC_OK ||
       gsec_pbkdf2(hash, password_len == 0 ? nullptr : password, password_len,
-      salt_len == 0 ? nullptr : salt, salt_len, iterations, b, dk_len) !=
+      salt_len == 0 ? nullptr : salt, salt_len, iterations, b, dk_len,
+      nullptr) !=
       GSEC_OK ||
       gsec_equal(a, b, dk_len) != GSEC_OK) {
     __builtin_trap();
   }
   if (gsec_pbkdf2(hash, password_len == 0 ? nullptr : password, password_len,
-      salt_len == 0 ? nullptr : salt, salt_len, 0, a, dk_len) !=
+      salt_len == 0 ? nullptr : salt, salt_len, 0, a, dk_len, nullptr) !=
       GSEC_ERR_INVALID) {
     __builtin_trap();
   }

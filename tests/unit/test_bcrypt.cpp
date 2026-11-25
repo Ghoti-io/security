@@ -39,13 +39,14 @@ TEST(Bcrypt, OpenBsd) {
   unsigned char got[24];
 
   ASSERT_EQ(gsec_bcrypt(stars_pass, sizeof stars_pass, c_salt, sizeof c_salt,
-      5, got, sizeof got), GSEC_OK);
+      5, got, sizeof got, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, stars_hash, sizeof got), GSEC_OK);
-  ASSERT_EQ(gsec_bcrypt(nullptr, 0, c_salt, sizeof c_salt, 5, got, sizeof got),
+  ASSERT_EQ(gsec_bcrypt(nullptr, 0, c_salt, sizeof c_salt, 5, got, sizeof got,
+      nullptr),
       GSEC_OK);
   EXPECT_EQ(gsec_equal(got, empty_hash, sizeof got), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt(high_pass, sizeof high_pass, high_salt,
-      sizeof high_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof high_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, high_hash, sizeof got), GSEC_OK);
 }
 
@@ -75,18 +76,18 @@ TEST(Bcrypt, TwoA) {
   unsigned char other[24];
 
   ASSERT_EQ(gsec_bcrypt_2a(high_pass, sizeof high_pass, high_salt,
-      sizeof high_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof high_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, two_a, sizeof got), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, two_b, sizeof got), GSEC_ERR_MISMATCH);
   ASSERT_EQ(gsec_bcrypt_2a(one_high, sizeof one_high, high_salt,
-      sizeof high_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof high_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt(one_high, sizeof one_high, high_salt,
-      sizeof high_salt, 5, other, sizeof other), GSEC_OK);
+      sizeof high_salt, 5, other, sizeof other, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, other, sizeof got), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt_2a(stars_pass, sizeof stars_pass, c_salt,
-      sizeof c_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof c_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt(stars_pass, sizeof stars_pass, c_salt,
-      sizeof c_salt, 5, other, sizeof other), GSEC_OK);
+      sizeof c_salt, 5, other, sizeof other, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, other, sizeof got), GSEC_OK);
 }
 
@@ -117,21 +118,21 @@ TEST(Bcrypt, TwoX) {
   unsigned char other[24];
 
   ASSERT_EQ(gsec_bcrypt_2x(lead, sizeof lead, high_salt, sizeof high_salt, 5,
-      got, sizeof got), GSEC_OK);
+      got, sizeof got, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, two_x, sizeof got), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt(lead, sizeof lead, high_salt, sizeof high_salt, 5,
-      other, sizeof other), GSEC_OK);
+      other, sizeof other, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, other, sizeof got), GSEC_ERR_MISMATCH);
   ASSERT_EQ(gsec_bcrypt_2x(one_high, sizeof one_high, high_salt,
-      sizeof high_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof high_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, two_b_high, sizeof got), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt_2x(high_pass, sizeof high_pass, high_salt,
-      sizeof high_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof high_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, two_b_high, sizeof got), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt_2x(stars_pass, sizeof stars_pass, c_salt,
-      sizeof c_salt, 5, got, sizeof got), GSEC_OK);
+      sizeof c_salt, 5, got, sizeof got, nullptr), GSEC_OK);
   ASSERT_EQ(gsec_bcrypt(stars_pass, sizeof stars_pass, c_salt, sizeof c_salt,
-      5, other, sizeof other), GSEC_OK);
+      5, other, sizeof other, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(got, other, sizeof got), GSEC_OK);
 }
 
@@ -149,23 +150,48 @@ TEST(Bcrypt, RejectsABadCall) {
     salt[i] = 1;
   }
   hash[0] = 0xa5;
-  EXPECT_EQ(gsec_bcrypt(password, 73, salt, sizeof salt, 4, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt(password, 73, salt, sizeof salt, 4, hash, sizeof hash,
+      nullptr),
       GSEC_ERR_INVALID);
   EXPECT_EQ(hash[0], 0xa5);
-  EXPECT_EQ(gsec_bcrypt_2a(password, 73, salt, sizeof salt, 4, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt_2a(password, 73, salt, sizeof salt, 4, hash, sizeof hash,
+      nullptr),
       GSEC_ERR_INVALID);
   EXPECT_EQ(hash[0], 0xa5);
-  EXPECT_EQ(gsec_bcrypt_2x(password, 73, salt, sizeof salt, 4, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt_2x(password, 73, salt, sizeof salt, 4, hash, sizeof hash,
+      nullptr),
       GSEC_ERR_INVALID);
   EXPECT_EQ(hash[0], 0xa5);
-  EXPECT_EQ(gsec_bcrypt(nullptr, 0, salt, sizeof salt, 3, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt(nullptr, 0, salt, sizeof salt, 3, hash, sizeof hash,
+      nullptr),
       GSEC_ERR_INVALID);
-  EXPECT_EQ(gsec_bcrypt(nullptr, 1, salt, sizeof salt, 4, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt(nullptr, 1, salt, sizeof salt, 4, hash, sizeof hash,
+      nullptr),
       GSEC_ERR_INVALID);
-  EXPECT_EQ(gsec_bcrypt(nullptr, 0, nullptr, sizeof salt, 4, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt(nullptr, 0, nullptr, sizeof salt, 4, hash, sizeof hash,
+      nullptr),
       GSEC_ERR_INVALID);
-  EXPECT_EQ(gsec_bcrypt(nullptr, 0, salt, 15, 4, hash, sizeof hash),
+  EXPECT_EQ(gsec_bcrypt(nullptr, 0, salt, 15, 4, hash, sizeof hash, nullptr),
       GSEC_ERR_INVALID);
+}
+
+TEST(Bcrypt, CostIsCapped) {
+  unsigned char salt[GSEC_BCRYPT_SALT_LEN] = {0};
+  unsigned char hash[GSEC_BCRYPT_HASH_LEN] = {0xa5};
+  GSEC_Limits limits;
+  gsec_limits_default(&limits);
+  limits.max_bcrypt_cost = 4;
+  EXPECT_EQ(gsec_bcrypt("p", 1, salt, sizeof salt, 5, hash, sizeof hash,
+      &limits), GSEC_ERR_LIMIT);
+  EXPECT_EQ(gsec_bcrypt_2a("p", 1, salt, sizeof salt, 5, hash, sizeof hash,
+      &limits), GSEC_ERR_LIMIT);
+  EXPECT_EQ(gsec_bcrypt_2x("p", 1, salt, sizeof salt, 5, hash, sizeof hash,
+      &limits), GSEC_ERR_LIMIT);
+  EXPECT_EQ(hash[0], 0xa5);
+  EXPECT_EQ(gsec_bcrypt("p", 1, salt, sizeof salt, 4, hash, sizeof hash,
+      &limits), GSEC_OK);
+  EXPECT_EQ(gsec_bcrypt("p", 1, salt, sizeof salt, 17, hash, sizeof hash,
+      nullptr), GSEC_ERR_LIMIT);
 }
 
 int main(int argc, char ** argv) {

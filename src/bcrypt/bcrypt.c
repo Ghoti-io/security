@@ -500,7 +500,8 @@ static void store_words(unsigned char out[24], const uint32_t words[6]) {
 
 static GSEC_Result bcrypt_hash(const void *password, size_t password_len,
     const void *salt, size_t salt_len, uint32_t cost, void *hash,
-    size_t hash_len, int rule) {
+    size_t hash_len, const GSEC_Limits * limits, int rule) {
+  GSEC_Limits local;
   State st;
   unsigned char key[73];
   uint32_t words[6];
@@ -518,6 +519,13 @@ static GSEC_Result bcrypt_hash(const void *password, size_t password_len,
   }
   if ((password_len != 0 && password == NULL) || salt == NULL || hash == NULL) {
     return GSEC_ERR_INVALID;
+  }
+  if (limits == NULL) {
+    gsec_limits_default(&local);
+    limits = &local;
+  }
+  if (cost > limits->max_bcrypt_cost) {
+    return GSEC_ERR_LIMIT;
   }
   memset(key, 0, sizeof key);
   if (password_len != 0) {
@@ -551,21 +559,21 @@ static GSEC_Result bcrypt_hash(const void *password, size_t password_len,
 
 GSEC_Result gsec_bcrypt(const void *password, size_t password_len,
     const void *salt, size_t salt_len, uint32_t cost, void *hash,
-    size_t hash_len) {
+    size_t hash_len, const GSEC_Limits * limits) {
   return bcrypt_hash(password, password_len, salt, salt_len, cost, hash,
-      hash_len, 0);
+      hash_len, limits, 0);
 }
 
 GSEC_Result gsec_bcrypt_2a(const void *password, size_t password_len,
     const void *salt, size_t salt_len, uint32_t cost, void *hash,
-    size_t hash_len) {
+    size_t hash_len, const GSEC_Limits * limits) {
   return bcrypt_hash(password, password_len, salt, salt_len, cost, hash,
-      hash_len, 1);
+      hash_len, limits, 1);
 }
 
 GSEC_Result gsec_bcrypt_2x(const void *password, size_t password_len,
     const void *salt, size_t salt_len, uint32_t cost, void *hash,
-    size_t hash_len) {
+    size_t hash_len, const GSEC_Limits * limits) {
   return bcrypt_hash(password, password_len, salt, salt_len, cost, hash,
-      hash_len, 2);
+      hash_len, limits, 2);
 }

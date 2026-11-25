@@ -81,7 +81,7 @@ still need them.
 - `gsec_wipe` overwrites a region through a volatile store, so a later optimisation pass cannot delete the write.
 - Verification returns `GSEC_ERR_MISMATCH` when the tag, MAC, or signature does not match.
 - `gsec_result_string` returns one of a fixed set of static strings. There is no function that prints a key.
-- `NULL` for an allocator is cutil's default. `NULL` for limits is `gsec_limits_default`, which caps one `gsec_random_bytes` call at 1 MiB. The cap on the password-based derivation a file can ask for went to the certificate library with the code that reads such files.
+- `NULL` for an allocator is cutil's default. `NULL` for limits is `gsec_limits_default`, which caps one `gsec_random_bytes` call at 1 MiB, and the memory and work one password hash may ask for. The cap on the password-based derivation a file can ask for went to the certificate library with the code that reads such files.
 - A zero length is success and does not read the pointers. A null pointer with a positive length is `GSEC_ERR_INVALID`.
 - `gsec_random_bytes` waits for the kernel generator: `getrandom` without `GRND_NONBLOCK` on Linux, `getentropy` on macOS, and `BCryptGenRandom` on Windows. A failure wipes what was already written and returns `GSEC_ERR_IO`. There is no userspace generator behind that failure.
 - `gsec_random_open` returns a cutil `GCU_Random` whose draws call `gsec_random_bytes` with the default cap. Release it with `gcu_random_free`. A key still goes through `gsec_random_bytes`, which is the call that takes a limit. The handle does not keep unused kernel bytes.

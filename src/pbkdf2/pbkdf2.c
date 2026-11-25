@@ -73,10 +73,11 @@ static void store_be32(unsigned char out[4], uint32_t value) {
 
 GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t iterations, unsigned char * dk,
-    size_t dk_len) {
+    size_t dk_len, const GSEC_Limits * limits) {
   unsigned char u[GSEC_SHA512_DIGEST_LEN];
   unsigned char t[GSEC_SHA512_DIGEST_LEN];
   unsigned char be[4];
+  GSEC_Limits local;
   GSEC_Hmac keyed;
   GSEC_Hmac ctx;
   size_t dig;
@@ -89,6 +90,13 @@ GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_le
   if (dig == 0 || iterations == 0 || (password == NULL && password_len > 0) ||
       (salt == NULL && salt_len > 0) || (dk == NULL && dk_len > 0)) {
     return GSEC_ERR_INVALID;
+  }
+  if (limits == NULL) {
+    gsec_limits_default(&local);
+    limits = &local;
+  }
+  if (iterations > limits->max_pbkdf2_iterations) {
+    return GSEC_ERR_LIMIT;
   }
   if (dk_len == 0) {
     return GSEC_OK;

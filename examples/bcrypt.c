@@ -120,13 +120,13 @@ int main(int argc, char ** argv) {
   }
   if (rule == 1) {
     result = gsec_bcrypt_2a(password_len == 0 ? NULL : password, password_len,
-        salt, salt_len, (uint32_t)cost, hash, sizeof hash);
+        salt, salt_len, (uint32_t)cost, hash, sizeof hash, NULL);
   } else if (rule == 2) {
     result = gsec_bcrypt_2x(password_len == 0 ? NULL : password, password_len,
-        salt, salt_len, (uint32_t)cost, hash, sizeof hash);
+        salt, salt_len, (uint32_t)cost, hash, sizeof hash, NULL);
   } else {
     result = gsec_bcrypt(password_len == 0 ? NULL : password, password_len,
-        salt, salt_len, (uint32_t)cost, hash, sizeof hash);
+        salt, salt_len, (uint32_t)cost, hash, sizeof hash, NULL);
   }
   gsec_wipe(password, sizeof password);
   gsec_wipe(salt, sizeof salt);

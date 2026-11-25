@@ -158,13 +158,14 @@ static int power_of_two(uint64_t n) {
 
 GSEC_Result gsec_scrypt(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint64_t n, uint32_t r, uint32_t p,
-    void * dk, size_t dk_len) {
+    void * dk, size_t dk_len, const GSEC_Limits * limits) {
+  GSEC_Limits local;
   const GSEC_Allocator * alloc;
   unsigned char * b;
   unsigned char * v;
   unsigned char * xy;
   size_t blen;
-  size_t bytes;
+  uint64_t room;
   uint32_t i;
   GSEC_Result result;
 
@@ -173,21 +174,23 @@ GSEC_Result gsec_scrypt(const void * password, size_t password_len,
       !power_of_two(n) || r == 0 || p == 0) {
     return GSEC_ERR_INVALID;
   }
-  if (r > (UINT32_MAX / 128u) || p > (SIZE_MAX / ((size_t)128u * r))) {
+  if (limits == NULL) {
+    gsec_limits_default(&local);
+    limits = &local;
+  }
+  /* Each test divides, so nothing here can wrap. RFC 7914 has r*p below
+   * 2^30, and 128*r then fits in 37 bits. */
+  if ((uint64_t)r * p >= (UINT64_C(1) << 30) ||
+      n > limits->max_scrypt_work / ((uint64_t)r * p)) {
+    return GSEC_ERR_LIMIT;
+  }
+  if ((uint64_t)r * 128u > limits->max_password_memory) {
     return GSEC_ERR_LIMIT;
   }
   blen = (size_t)128u * r;
-  if (n > SIZE_MAX / blen) {
-    return GSEC_ERR_LIMIT;
-  }
-  bytes = blen * (size_t)n;
-  if (bytes / blen != (size_t)n || bytes > GSEC_SCRYPT_MEMORY_MAX) {
-    return GSEC_ERR_LIMIT;
-  }
-  if (p > (GSEC_SCRYPT_MEMORY_MAX - bytes) / blen) {
-    return GSEC_ERR_LIMIT;
-  }
-  if (blen * 2u > GSEC_SCRYPT_MEMORY_MAX - bytes - p * blen) {
+  /* The working set is N blocks, p blocks, and two more. */
+  room = limits->max_password_memory / blen;
+  if (n > room || p > room - n || room - n - p < 2u) {
     return GSEC_ERR_LIMIT;
   }
   alloc = gsec_allocator_default();
@@ -198,10 +201,10 @@ GSEC_Result gsec_scrypt(const void * password, size_t password_len,
     alloc->free_fn(alloc->ctx, b);
     alloc->free_fn(alloc->ctx, v);
     alloc->free_fn(alloc->ctx, xy);
-    return GSEC_ERR_LIMIT;
+    return GSEC_ERR_OOM;
   }
   result = gsec_pbkdf2(GSEC_PBKDF2_SHA256, password, password_len, salt,
-      salt_len, 1, b, blen * p);
+      salt_len, 1, b, blen * p, NULL);
   if (result != GSEC_OK) {
     goto done;
   }
@@ -209,7 +212,7 @@ GSEC_Result gsec_scrypt(const void * password, size_t password_len,
     romix(b + i * blen, v, xy, n, r);
   }
   result = gsec_pbkdf2(GSEC_PBKDF2_SHA256, password, password_len, b,
-      blen * p, 1, (unsigned char *)dk, dk_len);
+      blen * p, 1, (unsigned char *)dk, dk_len, NULL);
 done:
   gsec_wipe(b, blen * p);
   gsec_wipe(v, blen * (size_t)n);

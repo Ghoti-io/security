@@ -82,11 +82,15 @@ extern "C" {
  * @param dk_len Number of bytes to write. Zero is success and writes
  *   nothing. A length that needs more than 2^32-1 blocks is
  *   ::GSEC_ERR_LIMIT and writes nothing.
+ * @param limits Caps. NULL means ::gsec_limits_default. More iterations
+ *   than ::GSEC_Limits::max_pbkdf2_iterations is ::GSEC_ERR_LIMIT and writes
+ *   nothing.
  * @return ::GSEC_OK, ::GSEC_ERR_INVALID, or ::GSEC_ERR_LIMIT.
  */
 GSEC_API GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password,
     size_t password_len, const void * salt, size_t salt_len,
-    uint32_t iterations, unsigned char * dk, size_t dk_len);
+    uint32_t iterations, unsigned char * dk, size_t dk_len,
+    const GSEC_Limits * limits);
 
 #ifdef __cplusplus
 }

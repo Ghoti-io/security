@@ -11,6 +11,7 @@
 #include <ghoti.io/cutil/allocator.h>
 #include <ghoti.io/security/libver.h>
 
+#include <cstring>
 #include <set>
 #include <string>
 
@@ -49,6 +50,19 @@ TEST(Limits, DefaultCapsRandomAtOneMebibyte) {
   limits.max_random_bytes = 0;
   gsec_limits_default(&limits);
   EXPECT_EQ(limits.max_random_bytes, static_cast<size_t>(1) << 20);
+}
+
+TEST(Limits, EveryFieldHasItsDefault) {
+  /* Filled with a pattern first, so a field the function forgets shows. */
+  GSEC_Limits limits;
+  std::memset(&limits, 0xa5, sizeof limits);
+  gsec_limits_default(&limits);
+  EXPECT_EQ(limits.max_random_bytes, static_cast<size_t>(1) << 20);
+  EXPECT_EQ(limits.max_password_memory, static_cast<size_t>(256) << 20);
+  EXPECT_EQ(limits.max_argon2_work, UINT64_C(4194304));
+  EXPECT_EQ(limits.max_scrypt_work, UINT64_C(8388608));
+  EXPECT_EQ(limits.max_pbkdf2_iterations, 10000000u);
+  EXPECT_EQ(limits.max_bcrypt_cost, 16u);
 }
 
 TEST(Limits, NullDefaultIsIgnored) {

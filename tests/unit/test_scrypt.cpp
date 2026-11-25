@@ -37,11 +37,12 @@ TEST(Scrypt, Rfc7914) {
   };
   unsigned char dk[64];
 
-  ASSERT_EQ(gsec_scrypt(nullptr, 0, nullptr, 0, 16, 1, 1, dk, sizeof dk),
+  ASSERT_EQ(gsec_scrypt(nullptr, 0, nullptr, 0, 16, 1, 1, dk, sizeof dk,
+      nullptr),
       GSEC_OK);
   EXPECT_EQ(gsec_equal(dk, empty, sizeof dk), GSEC_OK);
   ASSERT_EQ(gsec_scrypt(password, sizeof password, salt, sizeof salt, 1024, 8,
-      16, dk, sizeof dk), GSEC_OK);
+      16, dk, sizeof dk, nullptr), GSEC_OK);
   EXPECT_EQ(gsec_equal(dk, nacl, sizeof dk), GSEC_OK);
 }
 
@@ -50,14 +51,51 @@ TEST(Scrypt, RejectsABadCall) {
   unsigned char password[1] = {1};
 
   dk[0] = 0xa5;
-  EXPECT_EQ(gsec_scrypt(password, 1, password, 1, 3, 1, 1, dk, 4),
+  EXPECT_EQ(gsec_scrypt(password, 1, password, 1, 3, 1, 1, dk, 4, nullptr),
       GSEC_ERR_INVALID);
   EXPECT_EQ(dk[0], 0xa5);
-  EXPECT_EQ(gsec_scrypt(password, 1, password, 1, 2, 0, 1, dk, 4),
+  EXPECT_EQ(gsec_scrypt(password, 1, password, 1, 2, 0, 1, dk, 4, nullptr),
       GSEC_ERR_INVALID);
-  EXPECT_EQ(gsec_scrypt(nullptr, 1, nullptr, 0, 2, 1, 1, dk, 4),
+  EXPECT_EQ(gsec_scrypt(nullptr, 1, nullptr, 0, 2, 1, 1, dk, 4, nullptr),
       GSEC_ERR_INVALID);
-  EXPECT_EQ(gsec_scrypt(nullptr, 0, nullptr, 0, 16, 1, 1, nullptr, 0), GSEC_OK);
+  EXPECT_EQ(gsec_scrypt(nullptr, 0, nullptr, 0, 16, 1, 1, nullptr, 0,
+      nullptr), GSEC_OK);
+}
+
+TEST(Scrypt, MemoryAndWorkAreCapped) {
+  unsigned char dk[4] = {0xa5, 0xa5, 0xa5, 0xa5};
+  GSEC_Limits limits;
+  auto call = [&](uint64_t n, uint32_t r, uint32_t p) {
+    return gsec_scrypt("p", 1, "s", 1, n, r, p, dk, sizeof dk, &limits);
+  };
+
+  /* N = 16, r = 1, p = 1 is 128 * (16 + 1 + 2) bytes, exactly. */
+  gsec_limits_default(&limits);
+  limits.max_password_memory = 128u * 19u - 1u;
+  EXPECT_EQ(call(16, 1, 1), GSEC_ERR_LIMIT);
+  EXPECT_EQ(dk[0], 0xa5);
+  limits.max_password_memory = 128u * 19u;
+  EXPECT_EQ(call(16, 1, 1), GSEC_OK);
+  EXPECT_EQ(call(16, 1, 2), GSEC_ERR_LIMIT);
+  limits.max_password_memory = 127;
+  EXPECT_EQ(call(2, 1, 1), GSEC_ERR_LIMIT);
+
+  gsec_limits_default(&limits);
+  limits.max_scrypt_work = 16u * 2u * 3u;
+  EXPECT_EQ(call(16, 2, 3), GSEC_OK);
+  EXPECT_EQ(call(16, 2, 4), GSEC_ERR_LIMIT);
+  EXPECT_EQ(call(32, 2, 3), GSEC_ERR_LIMIT);
+
+  /* Products that would wrap are past the cap rather than small. */
+  gsec_limits_default(&limits);
+  limits.max_scrypt_work = UINT64_MAX;
+  EXPECT_EQ(call(UINT64_C(1) << 63, 8, 1), GSEC_ERR_LIMIT);
+  EXPECT_EQ(call(2, 1u << 15, 1u << 15), GSEC_ERR_LIMIT);
+  EXPECT_EQ(call(2, UINT32_MAX, UINT32_MAX), GSEC_ERR_LIMIT);
+
+  /* N = 2^15 with r = 8 was refused: its blocks alone were the old cap. */
+  EXPECT_EQ(gsec_scrypt("p", 1, "s", 1, 1u << 15, 8, 1, dk, sizeof dk,
+      nullptr), GSEC_OK);
 }
 
 int main(int argc, char ** argv) {
