@@ -361,7 +361,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing
+.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing
 .PHONY: check-secret check-foundation check-ct check-fuzz-ub check-harden check-depfiles
 .PHONY: check-analyzer analyze
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
@@ -382,6 +382,18 @@ test-watch: ## Watch sources and rerun the tests
 		done
 
 examples: $(APP_DIR)/$(TARGET) $(EXAMPLES) ## Build the examples
+
+# For a person to read. The figures are this machine's, so nothing gates on
+# them. BENCH_ARGS is the program's: a name filter, then `--rsa FILE` for a
+# file holding n, e and d in hex, one per line.
+BENCH_ARGS ?=
+$(APP_DIR)/bench$(EXE_EXTENSION): bench/bench.c $(APP_DIR)/$(STATIC_TARGET) \
+		$(FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
+
+bench: $(APP_DIR)/bench$(EXE_EXTENSION) ## Print how fast each primitive is here
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(APP_DIR)/bench$(EXE_EXTENSION) $(BENCH_ARGS)
 
 TEST_LD_PATH := $(APP_DIR):$(LIB_INSTALL_PATH)/$(SUITE)
 

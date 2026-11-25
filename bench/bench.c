@@ -1,0 +1,224 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * How fast each primitive is, for a person to read. Nothing gates on the
+ * figures: they are this machine's. Each row runs for at least
+ * BENCH_SECONDS and prints a rate. `make bench` builds and runs it, and
+ * `make bench BENCH_ARGS=gcm` prints only the rows whose name holds `gcm`.
+ */
+
+/* clock_gettime is POSIX, and -std=c17 hides it. */
+#define _POSIX_C_SOURCE 200809L
+
+#include <ghoti.io/security/security.h>
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define BENCH_SECONDS 0.4
+
+static unsigned char input[16384];
+static unsigned char output[16384];
+static unsigned char key[64];
+static unsigned char nonce[16];
+static unsigned char tag[64];
+
+static double now(void) {
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static const char * filter;
+
+static int wanted(const char * name) {
+  return filter == NULL || strstr(name, filter) != NULL;
+}
+
+static void need(GSEC_Result result, const char * name) {
+  if (result != GSEC_OK) {
+    fprintf(stderr, "bench: %s: %s\n", name, gsec_result_string(result));
+    exit(1);
+  }
+}
+
+/* BODY is one call that gives a GSEC_Result. */
+#define RATE(NAME, BODY)                                                      \
+  do {                                                                        \
+    if (wanted(NAME)) {                                                       \
+      double start = now();                                                   \
+      double spent = 0;                                                       \
+      unsigned long count = 0;                                                \
+                                                                              \
+      do {                                                                    \
+        need((BODY), (NAME));                                                 \
+        count++;                                                              \
+        spent = now() - start;                                                \
+      } while (spent < BENCH_SECONDS);                                        \
+      printf("%-34s %12.1f /s %12.1f us\n", (NAME), (double)count / spent,    \
+          spent * 1e6 / (double)count);                                       \
+      fflush(stdout);                                                         \
+    }                                                                         \
+  } while (0)
+
+#define BYTES(NAME, N, BODY)                                                  \
+  do {                                                                        \
+    char label[64];                                                           \
+                                                                              \
+    snprintf(label, sizeof label, "%s/%lu", (NAME), (unsigned long)(N));      \
+    if (wanted(label)) {                                                      \
+      double start = now();                                                   \
+      double spent = 0;                                                       \
+      unsigned long count = 0;                                                \
+                                                                              \
+      do {                                                                    \
+        need((BODY), (NAME));                                                 \
+        count++;                                                              \
+        spent = now() - start;                                                \
+      } while (spent < BENCH_SECONDS);                                        \
+      printf("%-34s %12.2f MB/s\n", label,                                    \
+          (double)count * (double)(N) / spent / 1e6);                         \
+      fflush(stdout);                                                         \
+    }                                                                         \
+  } while (0)
+
+/* A private exponent is not needed for a timing: the walk does not depend on
+ * its bits. But rsa_blinded checks its answer, so the key has to be real. The
+ * rows read a key the caller names: hex n, e, d, one per line. */
+static size_t read_hex(FILE * f, unsigned char * out, size_t cap) {
+  char line[2100];
+  size_t n = 0;
+  size_t i;
+
+  if (fgets(line, sizeof line, f) == NULL) {
+    return 0;
+  }
+  for (i = 0; line[i] != 0 && line[i + 1] != 0 && line[i] != '\n'; i += 2) {
+    unsigned byte;
+
+    if (n == cap || sscanf(line + i, "%2x", &byte) != 1) {
+      return 0;
+    }
+    out[n++] = (unsigned char)byte;
+  }
+  return n;
+}
+
+static void rsa_rows(const char * path) {
+  static unsigned char n[512];
+  static unsigned char e[512];
+  static unsigned char d[512];
+  static unsigned char sig[512];
+  unsigned char salt[32] = {0};
+  size_t n_len;
+  size_t e_len;
+  size_t d_len;
+  char name[64];
+  FILE * f = fopen(path, "r");
+
+  if (f == NULL) {
+    fprintf(stderr, "bench: cannot open %s\n", path);
+    exit(1);
+  }
+  n_len = read_hex(f, n, sizeof n);
+  e_len = read_hex(f, e, sizeof e);
+  d_len = read_hex(f, d, sizeof d);
+  fclose(f);
+  if (n_len == 0 || e_len == 0 || d_len == 0) {
+    fprintf(stderr, "bench: %s does not hold n, e and d\n", path);
+    exit(1);
+  }
+  snprintf(name, sizeof name, "rsa-%lu pss sign", (unsigned long)n_len * 8u);
+  RATE(name, gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n,
+      n_len, e, e_len, d, d_len, input, 32, sig, n_len, salt, sizeof salt));
+  need(gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n, n_len, e,
+      e_len, d, d_len, input, 32, sig, n_len, salt, sizeof salt), name);
+  snprintf(name, sizeof name, "rsa-%lu pss verify", (unsigned long)n_len * 8u);
+  RATE(name, gsec_rsa_pss_verify(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n, n_len, e,
+      e_len, input, 32, sig, n_len, sizeof salt));
+}
+
+int main(int argc, char ** argv) {
+  static const size_t sizes[] = { 64, 1024, 16384 };
+  unsigned char pub[96];
+  unsigned char sig[96];
+  size_t i;
+  int arg;
+
+  if (argc > 1 && argv[1][0] != '-') {
+    filter = argv[1];
+  }
+  for (i = 0; i < sizeof key; i++) {
+    key[i] = (unsigned char)(i * 7u + 1u);
+  }
+  for (i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+    size_t n = sizes[i];
+
+    BYTES("aes-128-gcm seal", n, gsec_aes_gcm_encrypt(key, 16, nonce, 12, NULL,
+        0, input, n, output, tag, 16));
+    BYTES("aes-256-gcm seal", n, gsec_aes_gcm_encrypt(key, 32, nonce, 12, NULL,
+        0, input, n, output, tag, 16));
+    BYTES("chacha20-poly1305 seal", n, gsec_chacha20_poly1305_encrypt(key,
+        nonce, NULL, 0, input, n, output, tag));
+    BYTES("aes-128-ctr", n, gsec_aes_ctr(key, 16, nonce, GSEC_AES_CTR_BE,
+        input, output, n));
+    BYTES("aes-256-cbc decrypt", n, gsec_aes_cbc_decrypt(key, 32, nonce, input,
+        n, output));
+    BYTES("sha256", n, gsec_sha256(input, n, tag));
+    BYTES("sha512", n, gsec_sha512(input, n, tag));
+    BYTES("hmac-sha256", n, gsec_hmac(GSEC_HMAC_SHA256, key, 32, input, n,
+        tag));
+  }
+  RATE("x25519", gsec_x25519_public(key, pub));
+  RATE("ed25519 sign", gsec_ed25519_sign(key, input, 32, sig));
+  need(gsec_ed25519_public(key, pub), "ed25519 public");
+  need(gsec_ed25519_sign(key, input, 32, sig), "ed25519 sign");
+  RATE("ed25519 verify", gsec_ed25519_verify(pub, input, 32, sig));
+  RATE("ecdh p256", gsec_ecdh_p256_public(key, pub));
+  RATE("ecdsa p256 sign", gsec_ecdsa_p256_sign(key, input, 32, sig));
+  need(gsec_ecdsa_p256_public(key, pub), "ecdsa p256 public");
+  need(gsec_ecdsa_p256_sign(key, input, 32, sig), "ecdsa p256 sign");
+  RATE("ecdsa p256 verify", gsec_ecdsa_p256_verify(pub, input, 32, sig));
+  RATE("ecdh p384", gsec_ecdh_p384_public(key, pub));
+  RATE("ecdsa p384 sign", gsec_ecdsa_p384_sign(key, input, 32, sig));
+  RATE("pbkdf2-sha256 10000, 8-byte pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, key,
+      8, nonce, 16, 10000, tag, 32));
+  RATE("pbkdf2-sha256 1000, 1 KiB pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, input,
+      1024, nonce, 16, 1000, tag, 32));
+  RATE("argon2id 19 MiB t=2 p=1", gsec_argon2(GSEC_ARGON2_ID, key, 8, nonce,
+      16, NULL, 0, NULL, 0, 19456, 2, 1, tag, 32));
+  RATE("scrypt 2^14 8 1", gsec_scrypt(key, 8, nonce, 16, 16384, 8, 1, tag,
+      32));
+  RATE("bcrypt cost 10", gsec_bcrypt(key, 8, nonce, 16, 10, tag, 24));
+  for (arg = filter != NULL ? 2 : 1; arg < argc; arg++) {
+    if (strcmp(argv[arg], "--rsa") == 0 && arg + 1 < argc) {
+      arg++;
+      rsa_rows(argv[arg]);
+    }
+  }
+  return 0;
+}
