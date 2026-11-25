@@ -35,6 +35,8 @@
 #include <ghoti.io/security/chacha20_poly1305.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/overlap.h"
+
 #include <stdint.h>
 
 static uint32_t load32(const unsigned char p[4]) {
@@ -331,28 +333,6 @@ static int pt_len_ok(size_t n) {
 #endif
 }
 
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
-}
-
-static int ranges_overlap(const unsigned char * a, size_t an,
-    const unsigned char * b, size_t bn) {
-  if (an == 0 || bn == 0) {
-    return 0;
-  }
-  if (a <= b) {
-    return (size_t)(b - a) < an;
-  }
-  return (size_t)(a - b) < bn;
-}
-
 static void store_le64(unsigned char out[8], uint64_t n) {
   unsigned i;
 
@@ -445,9 +425,9 @@ GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
   src = (const unsigned char *)pt;
   dst = (unsigned char *)ct;
   tag_out = (unsigned char *)tag;
-  if (partial_overlap(src, dst, pt_len) ||
-      ranges_overlap(tag_out, GSEC_POLY1305_TAG_LEN, src, pt_len) ||
-      ranges_overlap(tag_out, GSEC_POLY1305_TAG_LEN, dst, pt_len)) {
+  if (gsec_partial_overlap(src, dst, pt_len) ||
+      gsec_ranges_overlap(tag_out, GSEC_POLY1305_TAG_LEN, src, pt_len) ||
+      gsec_ranges_overlap(tag_out, GSEC_POLY1305_TAG_LEN, dst, pt_len)) {
     return GSEC_ERR_INVALID;
   }
   result = crypt((const unsigned char *)key, (const unsigned char *)nonce,
@@ -483,7 +463,7 @@ GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
   }
   src = (const unsigned char *)ct;
   dst = (unsigned char *)pt;
-  if (partial_overlap(src, dst, ct_len)) {
+  if (gsec_partial_overlap(src, dst, ct_len)) {
     return GSEC_ERR_INVALID;
   }
   for (i = 0; i < 16u; i++) {

@@ -32,6 +32,8 @@
 #include <ghoti.io/security/aes_ctr.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/overlap.h"
+
 #define GSEC_AES_CTR_MAGIC 0x41435452u
 
 static int live(const GSEC_Aes_Ctr * ctx) {
@@ -58,17 +60,6 @@ static void increment(unsigned char counter[GSEC_AES_BLOCK_LEN], uint32_t direct
     counter[index] = (unsigned char)sum;
     carry = sum >> 8;
   }
-}
-
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
 }
 
 static GSEC_Result refill(GSEC_Aes_Ctr * ctx) {
@@ -124,7 +115,7 @@ GSEC_Result gsec_aes_ctr_update(GSEC_Aes_Ctr * ctx, const void * in, void * out,
   }
   src = (const unsigned char *)in;
   dst = (unsigned char *)out;
-  if (partial_overlap(src, dst, n)) {
+  if (gsec_partial_overlap(src, dst, n)) {
     return GSEC_ERR_INVALID;
   }
   while (n > 0) {

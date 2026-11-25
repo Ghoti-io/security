@@ -33,6 +33,8 @@
 #include <ghoti.io/security/aes_gcm.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/overlap.h"
+
 #include <stdint.h>
 
 static int key_len_ok(size_t n) {
@@ -175,28 +177,6 @@ static void inc32(unsigned char block[16]) {
   }
 }
 
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
-}
-
-static int ranges_overlap(const unsigned char * a, size_t an,
-    const unsigned char * b, size_t bn) {
-  if (an == 0 || bn == 0) {
-    return 0;
-  }
-  if (a <= b) {
-    return (size_t)(b - a) < an;
-  }
-  return (size_t)(a - b) < bn;
-}
-
 static GSEC_Result make_j0(unsigned char j0[16], const unsigned char h[16],
     const unsigned char * iv, size_t iv_len) {
   unsigned i;
@@ -269,9 +249,9 @@ GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
   src = (const unsigned char *)pt;
   dst = (unsigned char *)ct;
   tag_out = (unsigned char *)tag;
-  if (partial_overlap(src, dst, pt_len) ||
-      ranges_overlap(tag_out, tag_len, src, pt_len) ||
-      ranges_overlap(tag_out, tag_len, dst, pt_len)) {
+  if (gsec_partial_overlap(src, dst, pt_len) ||
+      gsec_ranges_overlap(tag_out, tag_len, src, pt_len) ||
+      gsec_ranges_overlap(tag_out, tag_len, dst, pt_len)) {
     return GSEC_ERR_INVALID;
   }
   gsec_wipe(&aes, sizeof aes);
@@ -377,7 +357,7 @@ GSEC_Result gsec_aes_gcm_decrypt(const void * key, size_t key_len,
   }
   src = (const unsigned char *)ct;
   dst = (unsigned char *)pt;
-  if (partial_overlap(src, dst, ct_len)) {
+  if (gsec_partial_overlap(src, dst, ct_len)) {
     return GSEC_ERR_INVALID;
   }
   for (i = 0; i < 16u; i++) {

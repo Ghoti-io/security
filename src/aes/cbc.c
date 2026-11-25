@@ -31,20 +31,11 @@
 #include <ghoti.io/security/aes_cbc.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/overlap.h"
+
 static int key_ok(size_t key_len) {
   return key_len == GSEC_AES128_KEY_LEN || key_len == GSEC_AES192_KEY_LEN ||
       key_len == GSEC_AES256_KEY_LEN;
-}
-
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
 }
 
 static void xor_block(unsigned char out[GSEC_AES_BLOCK_LEN],
@@ -70,7 +61,7 @@ static GSEC_Result check(const void * key, size_t key_len, const void * iv,
   if (in == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
-  if (partial_overlap((const unsigned char *)in, (unsigned char *)out, len)) {
+  if (gsec_partial_overlap(in, out, len)) {
     return GSEC_ERR_INVALID;
   }
   return GSEC_OK;

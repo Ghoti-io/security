@@ -31,16 +31,7 @@
 #include <ghoti.io/security/rc4.h>
 #include <ghoti.io/security/secret.h>
 
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
-}
+#include "../core/overlap.h"
 
 GSEC_Result gsec_rc4(const void * key, size_t key_len, const void * in,
     size_t len, void * out) {
@@ -63,7 +54,7 @@ GSEC_Result gsec_rc4(const void * key, size_t key_len, const void * in,
   }
   src = (const unsigned char *)in;
   dst = (unsigned char *)out;
-  if (partial_overlap(src, dst, len)) {
+  if (gsec_partial_overlap(src, dst, len)) {
     return GSEC_ERR_INVALID;
   }
   k = (const unsigned char *)key;

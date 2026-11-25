@@ -30,6 +30,8 @@
 #include <ghoti.io/security/rc2.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/overlap.h"
+
 #include <stdint.h>
 #include <string.h>
 
@@ -195,17 +197,6 @@ static void decrypt_block(uint16_t R[4], const uint16_t * K) {
   }
 }
 
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
-}
-
 GSEC_Result gsec_rc2_encrypt(const void * key, size_t key_len,
     uint32_t effective_bits, const void * in, void * out) {
   uint16_t K[64];
@@ -264,7 +255,7 @@ static GSEC_Result cbc(const void * key, size_t key_len, uint32_t effective_bits
   }
   src = (const unsigned char *)in;
   dst = (unsigned char *)out;
-  if (partial_overlap(src, dst, len)) {
+  if (gsec_partial_overlap(src, dst, len)) {
     return GSEC_ERR_INVALID;
   }
   memcpy(prev, iv, GSEC_RC2_BLOCK_LEN);

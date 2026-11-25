@@ -31,6 +31,8 @@
 #include <ghoti.io/security/des.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/overlap.h"
+
 #include <stdint.h>
 
 /* Bit positions are 1-based from the most significant bit, as FIPS 46-3
@@ -225,17 +227,6 @@ static void one_block(const unsigned char key[8], const unsigned char in[8],
   gsec_wipe(subkeys, sizeof subkeys);
 }
 
-static int partial_overlap(const unsigned char * a, const unsigned char * b,
-    size_t n) {
-  if (n == 0 || a == b) {
-    return 0;
-  }
-  if (a < b) {
-    return (size_t)(b - a) < n;
-  }
-  return (size_t)(a - b) < n;
-}
-
 GSEC_Result gsec_des_encrypt(const void * key, const void * in, void * out) {
   if (key == NULL || in == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
@@ -358,7 +349,7 @@ static GSEC_Result cbc(const void * key, size_t key_len, const void * iv,
   }
   src = (const unsigned char *)in;
   dst = (unsigned char *)out;
-  if (partial_overlap(src, dst, len)) {
+  if (gsec_partial_overlap(src, dst, len)) {
     return GSEC_ERR_INVALID;
   }
   for (i = 0; i < GSEC_DES_BLOCK_LEN; i++) {
