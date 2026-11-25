@@ -48,8 +48,11 @@ typedef struct {
   fe25519 t;
 } ge;
 
+/* Little-endian 32-bit limbs. Carries and borrows are bit 32 of a 64-bit
+ * value: a comparison of two 64-bit values is a branch on some 32-bit
+ * targets. */
 typedef struct {
-  uint64_t v[4];
+  uint32_t v[8];
 } sc;
 
 /* d = −121665/121666 mod p, and twice that. The addition formula uses 2d. */
@@ -79,12 +82,10 @@ static const int64_t FE_BY[16] = {
   26214, 26214, 26214, 26214, 26214, 26214, 26214, 26214
 };
 
-/* Group order, little-endian uint64 limbs. */
-static const uint64_t SC_L[4] = {
-  UINT64_C(0x5812631a5cf5d3ed),
-  UINT64_C(0x14def9dea2f79cd6),
-  UINT64_C(0x0000000000000000),
-  UINT64_C(0x1000000000000000)
+/* Group order. */
+static const uint32_t SC_L[8] = {
+  0x5cf5d3edu, 0x5812631au, 0xa2f79cd6u, 0x14def9deu,
+  0x00000000u, 0x00000000u, 0x00000000u, 0x10000000u
 };
 
 static const unsigned char SC_L_BYTES[32] = {
@@ -353,11 +354,11 @@ static int ge_decode(ge * p, const unsigned char s[32]) {
 }
 
 static void sc_shl1(sc * r, unsigned bit) {
-  uint64_t carry = bit;
+  uint32_t carry = bit;
   int i;
 
-  for (i = 0; i < 4; i++) {
-    uint64_t next = r->v[i] >> 63;
+  for (i = 0; i < 8; i++) {
+    uint32_t next = r->v[i] >> 31;
 
     r->v[i] = (r->v[i] << 1) | carry;
     carry = next;
@@ -365,24 +366,22 @@ static void sc_shl1(sc * r, unsigned bit) {
 }
 
 static void sc_csub_l(sc * r) {
-  uint64_t tmp[4];
+  uint32_t tmp[8];
   uint64_t borrow = 0;
-  uint64_t mask;
+  uint32_t mask;
   int i;
 
-  for (i = 0; i < 4; i++) {
-    uint64_t t = r->v[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > r->v[i]);
-    uint64_t d = t - SC_L[i];
-    uint64_t br2 = (uint64_t)(d > t);
+  for (i = 0; i < 8; i++) {
+    uint64_t d = (uint64_t)r->v[i] - SC_L[i] - borrow;
 
-    tmp[i] = d;
-    borrow = br1 | br2;
+    tmp[i] = (uint32_t)d;
+    borrow = (d >> 32) & 1u;
   }
-  mask = gsec_mask64(borrow ^ UINT64_C(1));
-  for (i = 0; i < 4; i++) {
+  mask = gsec_mask32((uint32_t)borrow ^ 1u);
+  for (i = 0; i < 8; i++) {
     r->v[i] ^= mask & (r->v[i] ^ tmp[i]);
   }
+  gsec_wipe(tmp, sizeof tmp);
 }
 
 static void sc_reduce(sc * o, const unsigned char wide[64]) {
@@ -399,43 +398,30 @@ static void sc_reduce(sc * o, const unsigned char wide[64]) {
 
 static void sc_load(sc * o, const unsigned char s[32]) {
   int i;
-  int b;
 
-  for (i = 0; i < 4; i++) {
-    uint64_t v = 0;
-
-    for (b = 0; b < 8; b++) {
-      v |= (uint64_t)s[i * 8 + b] << (8 * b);
-    }
-    o->v[i] = v;
+  for (i = 0; i < 8; i++) {
+    o->v[i] = (uint32_t)s[4 * i] | ((uint32_t)s[4 * i + 1] << 8) |
+        ((uint32_t)s[4 * i + 2] << 16) | ((uint32_t)s[4 * i + 3] << 24);
   }
 }
 
 static void sc_store(unsigned char out[32], const sc * a) {
   int i;
-  int b;
 
-  for (i = 0; i < 4; i++) {
-    for (b = 0; b < 8; b++) {
-      out[i * 8 + b] = (unsigned char)(a->v[i] >> (8 * b));
-    }
+  for (i = 0; i < 8; i++) {
+    out[4 * i] = (unsigned char)a->v[i];
+    out[4 * i + 1] = (unsigned char)(a->v[i] >> 8);
+    out[4 * i + 2] = (unsigned char)(a->v[i] >> 16);
+    out[4 * i + 3] = (unsigned char)(a->v[i] >> 24);
   }
 }
 
 static void sc_mul(sc * o, const sc * a, const sc * b) {
-  uint32_t aa[8];
-  uint32_t bb[8];
   uint32_t acc[16];
   unsigned char wide[64];
   int i;
   int j;
 
-  for (i = 0; i < 4; i++) {
-    aa[i * 2] = (uint32_t)a->v[i];
-    aa[i * 2 + 1] = (uint32_t)(a->v[i] >> 32);
-    bb[i * 2] = (uint32_t)b->v[i];
-    bb[i * 2 + 1] = (uint32_t)(b->v[i] >> 32);
-  }
   for (i = 0; i < 16; i++) {
     acc[i] = 0;
   }
@@ -443,7 +429,7 @@ static void sc_mul(sc * o, const sc * a, const sc * b) {
     uint64_t carry = 0;
 
     for (j = 0; j < 8; j++) {
-      uint64_t p = (uint64_t)aa[i] * (uint64_t)bb[j] + acc[i + j] + carry;
+      uint64_t p = (uint64_t)a->v[i] * (uint64_t)b->v[j] + acc[i + j] + carry;
 
       acc[i + j] = (uint32_t)p;
       carry = p >> 32;
@@ -457,24 +443,20 @@ static void sc_mul(sc * o, const sc * a, const sc * b) {
     wide[i * 4 + 3] = (unsigned char)(acc[i] >> 24);
   }
   sc_reduce(o, wide);
-  gsec_wipe(aa, sizeof aa);
-  gsec_wipe(bb, sizeof bb);
   gsec_wipe(acc, sizeof acc);
   gsec_wipe(wide, sizeof wide);
 }
 
+/* Both are below the order, so the sum is below twice it, which fits. */
 static void sc_add(sc * o, const sc * a, const sc * b) {
   uint64_t carry = 0;
   int i;
 
-  for (i = 0; i < 4; i++) {
-    uint64_t sum = a->v[i] + b->v[i];
-    uint64_t c1 = (uint64_t)(sum < a->v[i]);
-    uint64_t sum2 = sum + carry;
-    uint64_t c2 = (uint64_t)(sum2 < sum);
+  for (i = 0; i < 8; i++) {
+    uint64_t sum = (uint64_t)a->v[i] + b->v[i] + carry;
 
-    o->v[i] = sum2;
-    carry = c1 | c2;
+    o->v[i] = (uint32_t)sum;
+    carry = sum >> 32;
   }
   sc_csub_l(o);
 }

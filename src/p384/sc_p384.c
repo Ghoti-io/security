@@ -86,19 +86,16 @@ static void csub_m(uint32_t r[13], const uint32_t m[12]) {
   int i;
 
   for (i = 0; i < 12; i++) {
-    uint64_t t = (uint64_t)r[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > r[i]);
-    uint64_t d = t - m[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)r[i] - m[i] - borrow;
 
     tmp[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   {
     uint64_t t = (uint64_t)r[12] - borrow;
 
     tmp[12] = (uint32_t)t;
-    borrow = (uint64_t)(t > r[12]);
+    borrow = (t >> 32) & 1u;
   }
   mask = gsec_mask32((uint32_t)(borrow ^ 1u));
   for (i = 0; i < 13; i++) {
@@ -132,13 +129,10 @@ static void mul_mod(uint32_t o[12], const uint32_t a[12], const uint32_t b[12],
   borrow = 0;
   for (i = 0; i < 13; i++) {
     uint32_t xv = (i < 24) ? x[i] : 0;
-    uint64_t t = (uint64_t)xv - borrow;
-    uint64_t br1 = (uint64_t)(t > xv);
-    uint64_t d = t - qn[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)xv - qn[i] - borrow;
 
     diff[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   csub_m(diff, m);
   csub_m(diff, m);
@@ -181,12 +175,9 @@ uint32_t sc_p384_lt_n(const sc_p384 * a) {
   int i;
 
   for (i = 0; i < 12; i++) {
-    uint64_t t = (uint64_t)a->v[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > a->v[i]);
-    uint64_t d = t - N[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)a->v[i] - N[i] - borrow;
 
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   return (uint32_t)borrow;
 }
@@ -199,13 +190,10 @@ void sc_p384_reduce_bytes(sc_p384 * o, const unsigned char s[48]) {
 
   sc_p384_set_bytes(o, s);
   for (i = 0; i < 12; i++) {
-    uint64_t t = (uint64_t)o->v[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > o->v[i]);
-    uint64_t d = t - N[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)o->v[i] - N[i] - borrow;
 
     tmp.v[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   mask = gsec_mask32((uint32_t)(borrow ^ 1u));
   for (i = 0; i < 12; i++) {
@@ -242,13 +230,10 @@ void sc_p384_sub(sc_p384 * o, const sc_p384 * a, const sc_p384 * b) {
   int i;
 
   for (i = 0; i < 12; i++) {
-    uint64_t t = (uint64_t)a->v[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > a->v[i]);
-    uint64_t d = t - b->v[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)a->v[i] - b->v[i] - borrow;
 
     r[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   for (i = 0; i < 12; i++) {
     uint64_t s = (uint64_t)r[i] + (uint64_t)N[i] + carry;

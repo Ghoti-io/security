@@ -87,19 +87,16 @@ static void csub_p9(uint32_t r[9]) {
   int i;
 
   for (i = 0; i < 8; i++) {
-    uint64_t t = (uint64_t)r[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > r[i]);
-    uint64_t d = t - P[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)r[i] - P[i] - borrow;
 
     tmp[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   {
     uint64_t t = (uint64_t)r[8] - borrow;
 
     tmp[8] = (uint32_t)t;
-    borrow = (uint64_t)(t > r[8]);
+    borrow = (t >> 32) & 1u;
   }
   mask = gsec_mask32((uint32_t)(borrow ^ 1u));
   for (i = 0; i < 9; i++) {
@@ -247,13 +244,10 @@ void fe_p256_sub(fe_p256 * o, const fe_p256 * a, const fe_p256 * b) {
   int i;
 
   for (i = 0; i < 8; i++) {
-    uint64_t t = (uint64_t)a->v[i] - borrow;
-    uint64_t br1 = (uint64_t)(t > a->v[i]);
-    uint64_t d = t - b->v[i];
-    uint64_t br2 = (uint64_t)(d > t);
+    uint64_t d = (uint64_t)a->v[i] - b->v[i] - borrow;
 
     r[i] = (uint32_t)d;
-    borrow = br1 | br2;
+    borrow = (d >> 32) & 1u;
   }
   for (i = 0; i < 8; i++) {
     uint64_t s = (uint64_t)r[i] + (uint64_t)P[i] + carry;

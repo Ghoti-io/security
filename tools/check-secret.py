@@ -36,6 +36,10 @@ PATTERNS = [
     # src/core/mask.h is where one is made, behind a barrier.
     ("naked mask", re.compile(
         r"\(uint(?:8|16|32|64)_t\)0 - |& \(0u - |\bmask\w* = [^;]*\b0u - ")),
+    # A carry taken by comparing two wide values. GCC writes that as a branch
+    # on 32-bit PowerPC; bit 32 of the difference is the same answer.
+    ("compared carry", re.compile(
+        r"\(uint(?:32|64)_t\)\(\w+ [<>] [\w>.\[\]-]+\)")),
 ]
 
 # The file a pattern is the subject of rather than a defect in.
@@ -44,7 +48,8 @@ EXEMPT = {("naked mask", "src/core/mask.h")}
 PLANT = "memcmp(a, b, n); bcmp(a, b, n); timingsafe_bcmp(a, b, n);\n" \
         "gcu_random_mt32_next(s); fopen(\"/dev/urandom\", \"r\");\n" \
         "RAND_bytes(p, n); printf(\"%s\", key); fprintf(stderr, \"x\");\n" \
-        "mask = 0u - bit;\n"
+        "mask = 0u - bit;\n" \
+        "borrow = (uint64_t)(d > r->v[i]);\n"
 
 
 def hits(text):
