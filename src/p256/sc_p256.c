@@ -22,8 +22,14 @@
  * @file
  *
  * Arithmetic modulo the P-256 group order. A 512-bit product is reduced
- * with Barrett and two subtractions of the order. Both bounds were
- * measured: the remainder is never negative, and two subtractions suffice.
+ * with Barrett.
+ *
+ * With k = 256, the constant is floor(2^2k / n) without its top bit, 2^k. For
+ * an x below 2^2k, the quotient taken is below the true one by at most two:
+ * the constant is short of 2^2k / n by less than one, which costs x / 2^2k < 1,
+ * and the two halves of the product are shifted apart, which drops a carry of
+ * at most one. So the remainder is never negative, is below 3n, and two
+ * subtractions of n suffice.
  */
 
 #include "sc_p256.h"

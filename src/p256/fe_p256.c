@@ -21,9 +21,17 @@
 /**
  * @file
  *
- * Arithmetic modulo the NIST P-256 prime. A product is reduced with the
- * Solinas identity and a fixed number of subtractions of the prime. A
- * negative carry is multiplied by 2^32: shifting it would be undefined.
+ * Arithmetic modulo the NIST P-256 prime. A negative carry is multiplied by
+ * 2^32: shifting it would be undefined.
+ *
+ * A product is reduced with the Solinas identity. It is a sum of the sixteen
+ * words of the product, each times a signed constant, so its extremes over
+ * every 512-bit input are reached with each word at 0 or at 2^32 - 1. The
+ * least is -4p + 2^224 * 9.3e-10, and the greatest is 5p + 2^224 * 5. After
+ * 4p is added the value is therefore not negative and below 9 * 2^256, so its
+ * ninth limb is at most 8. 2^256 is 2^224 - 2^192 - 2^96 + 1 modulo p, and
+ * replacing the ninth limb with that many copies of it leaves a value below
+ * 2^256 + 2^227, which is below 2p: one conditional subtraction finishes it.
  */
 
 #include "fe_p256.h"
@@ -115,6 +123,7 @@ static void carry_signed(int64_t w[12]) {
 void fe_p256_mul(fe_p256 * o, const fe_p256 * a, const fe_p256 * b) {
   uint32_t c[16];
   int64_t w[12];
+  int64_t top;
   uint32_t r[9];
   uint64_t carry;
   int i;
@@ -190,12 +199,17 @@ void fe_p256_mul(fe_p256 * o, const fe_p256 * a, const fe_p256 * b) {
     w[i] += P4[i];
   }
   carry_signed(w);
+  top = w[8];
+  w[8] = 0;
+  w[0] += top;
+  w[3] -= top;
+  w[6] -= top;
+  w[7] += top;
+  carry_signed(w);
   for (i = 0; i < 9; i++) {
     r[i] = (uint32_t)w[i];
   }
-  for (i = 0; i < 8; i++) {
-    csub_p9(r);
-  }
+  csub_p9(r);
   for (i = 0; i < 8; i++) {
     o->v[i] = r[i];
   }

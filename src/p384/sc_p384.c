@@ -22,8 +22,14 @@
  * @file
  *
  * Arithmetic modulo the P-384 group order. A 768-bit product is reduced
- * with Barrett. floor(2^768 / n) is 2^384 plus the twelve-limb constant
- * below, and two subtractions of the order bring the remainder into range.
+ * with Barrett.
+ *
+ * With k = 384, the constant is floor(2^2k / n) without its top bit, 2^k. For
+ * an x below 2^2k, the quotient taken is below the true one by at most two:
+ * the constant is short of 2^2k / n by less than one, which costs x / 2^2k < 1,
+ * and the two halves of the product are shifted apart, which drops a carry of
+ * at most one. So the remainder is never negative, is below 3n, and two
+ * subtractions of n suffice.
  */
 
 #include "sc_p384.h"

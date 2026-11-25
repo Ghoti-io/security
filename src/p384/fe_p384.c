@@ -23,7 +23,8 @@
  *
  * Arithmetic modulo the NIST P-384 prime. A 768-bit product is reduced
  * with Barrett. floor(2^768 / p) is 2^384 plus the twelve-limb constant
- * below, and two subtractions of the prime bring the remainder into range.
+ * below, and two subtractions of the prime bring the remainder into range:
+ * sc_p384.c has the argument, which does not depend on the modulus.
  */
 
 #include "fe_p384.h"
