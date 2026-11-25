@@ -114,7 +114,10 @@ GSEC_Result rsa_load_public(bn * mod, const unsigned char ** exp,
   if (n_len == 0 || e_len == 0) {
     return GSEC_ERR_INVALID;
   }
-  if (n_len > GSEC_RSA_MODULUS_MAX || e_len > GSEC_RSA_MODULUS_MAX) {
+  /* The public exponentiation costs a squaring for every bit of the exponent,
+   * and the peer chose it. A modulus-length exponent made one verification
+   * cost what a private operation does. */
+  if (n_len > GSEC_RSA_MODULUS_MAX || e_len > GSEC_RSA_EXPONENT_MAX) {
     return GSEC_ERR_LIMIT;
   }
   if ((np[n_len - 1u] & 1u) == 0 || (ep[e_len - 1u] & 1u) == 0) {

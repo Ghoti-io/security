@@ -84,13 +84,22 @@ extern "C" {
 #define GSEC_RSA_MODULUS_MAX 512u
 
 /**
+ * Largest public exponent, in bytes, after leading zeros are removed. The
+ * work of a verification is proportional to this length and the peer picks
+ * it, so a longer one is ::GSEC_ERR_LIMIT. Keys in use have an exponent of
+ * 65537 or 3.
+ */
+#define GSEC_RSA_EXPONENT_MAX 8u
+
+/**
  * @brief Verify an RSASSA-PKCS1-v1_5 signature.
  *
  * @param hash ::GSEC_RSA_MD5, ::GSEC_RSA_SHA1, ::GSEC_RSA_SHA256,
  *   ::GSEC_RSA_SHA384, or ::GSEC_RSA_SHA512.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
- * @param e Public exponent, big-endian. It must be odd and at least 3.
+ * @param e Public exponent, big-endian. It must be odd, at least 3, and at
+ *   most ::GSEC_RSA_EXPONENT_MAX bytes.
  * @param e_len Length of @p e.
  * @param msg Message. NULL only when @p msg_len is 0.
  * @param msg_len Message length in bytes.
@@ -115,7 +124,8 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_verify(uint32_t hash, const void * n,
  * @param mgf_hash The MGF1 hash. The same set.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
- * @param e Public exponent, big-endian. It must be odd and at least 3.
+ * @param e Public exponent, big-endian. It must be odd, at least 3, and at
+ *   most ::GSEC_RSA_EXPONENT_MAX bytes.
  * @param e_len Length of @p e.
  * @param msg Message. NULL only when @p msg_len is 0.
  * @param msg_len Message length in bytes.
@@ -140,7 +150,8 @@ GSEC_API GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
  *   ::gsec_rsa_pkcs1_v15_verify, including MD5 and SHA-1.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
- * @param e Public exponent, big-endian. It must be odd and at least 3.
+ * @param e Public exponent, big-endian. It must be odd, at least 3, and at
+ *   most ::GSEC_RSA_EXPONENT_MAX bytes.
  *   Blinding raises the random factor to this exponent.
  * @param e_len Length of @p e.
  * @param d Private exponent, big-endian. A leading 0x00 is ignored. The

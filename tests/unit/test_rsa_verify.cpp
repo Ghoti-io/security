@@ -11,6 +11,7 @@
 
 #include "test_helpers.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -274,6 +275,36 @@ TEST(RsaVerify, RejectsABadKeyAndAShortSignature) {
   EXPECT_EQ(gsec_rsa_pkcs1_v15_verify(GSEC_RSA_SHA256, cases[0].n.data(),
       cases[0].n.size(), cases[0].e.data(), cases[0].e.size(), nullptr, 0,
       cases[0].sig.data(), 1), GSEC_ERR_MISMATCH);
+}
+
+TEST(RsaVerify, TheExponentIsCapped) {
+  /* The cap is on the exponent's value, not on the buffer: leading zeros do
+   * not count. At the cap the key is used, and the answer is about the
+   * signature; one byte past it, the key is refused. */
+  std::string error;
+  std::vector<Case> cases;
+  ASSERT_TRUE(parse_file(load_file("rsa_pkcs1.vec"), &cases, &error)) << error;
+  const Case & item = cases[0];
+  std::vector<unsigned char> e(GSEC_RSA_EXPONENT_MAX, 0xffu);
+  EXPECT_EQ(gsec_rsa_pkcs1_v15_verify(item.hash, item.n.data(), item.n.size(),
+      e.data(), e.size(), nullptr, 0, item.sig.data(), item.sig.size()),
+      GSEC_ERR_MISMATCH);
+  EXPECT_EQ(gsec_rsa_pss_verify(item.hash, item.hash, item.n.data(),
+      item.n.size(), e.data(), e.size(), nullptr, 0, item.sig.data(),
+      item.sig.size(), 0), GSEC_ERR_MISMATCH);
+  e.insert(e.begin(), 0x01u);
+  EXPECT_EQ(gsec_rsa_pkcs1_v15_verify(item.hash, item.n.data(), item.n.size(),
+      e.data(), e.size(), nullptr, 0, item.sig.data(), item.sig.size()),
+      GSEC_ERR_LIMIT);
+  EXPECT_EQ(gsec_rsa_pss_verify(item.hash, item.hash, item.n.data(),
+      item.n.size(), e.data(), e.size(), nullptr, 0, item.sig.data(),
+      item.sig.size(), 0), GSEC_ERR_LIMIT);
+  std::vector<unsigned char> padded(64u + item.e.size(), 0x00u);
+  std::copy(item.e.begin(), item.e.end(), padded.begin() + 64);
+  EXPECT_EQ(gsec_rsa_pkcs1_v15_verify(item.hash, item.n.data(), item.n.size(),
+      padded.data(), padded.size(), item.msg.empty() ? nullptr :
+      item.msg.data(), item.msg.size(), item.sig.data(), item.sig.size()),
+      GSEC_OK);
 }
 
 TEST(RsaVerify, NullArgumentsAreInvalid) {

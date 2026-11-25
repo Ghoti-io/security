@@ -25,6 +25,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   }
   n_len = size / 3;
   e_len = size / 3;
+  if (e_len > GSEC_RSA_EXPONENT_MAX) {
+    e_len = GSEC_RSA_EXPONENT_MAX;
+  }
   sig_len = size - n_len - e_len;
   result = gsec_rsa_pkcs1_v15_verify(GSEC_RSA_SHA256, data, n_len,
       data + n_len, e_len, data, sig_len, data, sig_len);
