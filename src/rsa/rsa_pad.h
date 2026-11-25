@@ -30,6 +30,8 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include "../core/internal_names.h"
+
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/sha512.h>
 

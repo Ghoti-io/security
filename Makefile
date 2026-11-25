@@ -596,7 +596,7 @@ $(CT_ARCHIVE): $(CT_OBJECTS)
 
 $(CT_OBJ)/clean.o: tools/ct/clean.c $(CT_FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
-	$(CC) $(CT_CFLAGS) $(INCLUDE) -c $< -o $@
+	$(CC) $(CT_CFLAGS) $(INCLUDE) -c $< -MMD -MP -MF $(@:.o=.d) -o $@
 
 $(CT_APP)/clean: $(CT_OBJ)/clean.o $(CT_ARCHIVE) | $(CT_FLAGS_STAMP)
 	@mkdir -p $(@D)
@@ -629,13 +629,19 @@ endif
 # Symbols
 ####################################################################
 
-check-symbols: $(APP_DIR)/$(TARGET) ## Fail if any exported symbol lacks the version namespace
+check-symbols: $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET) ## Fail if any exported symbol lacks the version namespace
 ifeq ($(OS_NAME), Linux)
 	@leaked=$$(nm -D --defined-only $(APP_DIR)/$(TARGET) \
 		| awk '$$2 ~ /^[TDBR]$$/ {print $$3}' \
 		| grep -v '^$(LIBVER_SYMBOL)_' | grep -v '^_' || true); \
 	if [ -n "$$leaked" ]; then \
 		printf '### Exported symbols missing the $(LIBVER_SYMBOL)_ namespace ###\n%s\n' "$$leaked" >&2; \
+		exit 1; \
+	fi
+	@leaked=$$(nm -g --defined-only $(APP_DIR)/$(STATIC_TARGET) 2>/dev/null \
+		| awk 'NF == 3 {print $$3}' | grep -v '^$(LIBVER_SYMBOL)_' || true); \
+	if [ -n "$$leaked" ]; then \
+		printf '### Archive symbols missing the $(LIBVER_SYMBOL)_ namespace ###\n%s\n' "$$leaked" >&2; \
 		exit 1; \
 	fi
 	@unexported=$$(find include -name '*.h' -exec awk '/^#if DOXYGEN/{d=1} d==0 && /^[a-z_][A-Za-z0-9_ ]*\**[[:space:]]*gsec_[a-z0-9_]+[[:space:]]*\(/{print FILENAME": "$$0} /^#endif/{d=0}' {} + \
@@ -885,6 +891,7 @@ fuzz-run-$2: $$(FUZZ_APP_DIR)/$1 ## Run the $2 fuzzer for $$(FUZZ_TIME) seconds
 endef
 
 $(eval $(call fuzz-rule,fuzz_des,des))
+$(eval $(call fuzz-rule,fuzz_rc2,rc2))
 $(eval $(call fuzz-rule,fuzz_rc4,rc4))
 $(eval $(call fuzz-rule,fuzz_scrypt,scrypt))
 $(eval $(call fuzz-rule,fuzz_bcrypt,bcrypt))
@@ -913,7 +920,7 @@ $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 

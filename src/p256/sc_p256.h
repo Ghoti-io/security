@@ -30,6 +30,8 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include "../core/internal_names.h"
+
 #include <stdint.h>
 
 typedef struct {

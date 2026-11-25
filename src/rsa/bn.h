@@ -35,6 +35,8 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include "../core/internal_names.h"
+
 #include <stddef.h>
 #include <stdint.h>
 

@@ -31,6 +31,8 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include "../core/internal_names.h"
+
 #include "fe_p384.h"
 
 typedef struct {

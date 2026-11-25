@@ -1,0 +1,139 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * Maps every internal name that has external linkage into the version
+ * namespace. The shared library hides them. The static archive cannot: a
+ * program that links it beside other code with a bn_cmp or an fe25519_mul
+ * would get a duplicate, or the wrong one.
+ *
+ * Every internal header includes this first. `make check-symbols` fails on a
+ * name in the archive that is not in the namespace.
+ */
+
+#ifndef GHOTI_IO_GSEC_CORE_INTERNAL_NAMES_H
+#define GHOTI_IO_GSEC_CORE_INTERNAL_NAMES_H
+
+#include <ghoti.io/security/macros.h>
+
+/// @cond HIDDEN_SYMBOLS
+
+#define aes_decrypt_batch GHOTIIO_SECURITY(aes_decrypt_batch)
+#define aes_encrypt_batch GHOTIIO_SECURITY(aes_encrypt_batch)
+#define aes_live GHOTIIO_SECURITY(aes_live)
+#define bn_below GHOTIIO_SECURITY(bn_below)
+#define bn_cmp GHOTIIO_SECURITY(bn_cmp)
+#define bn_fold GHOTIIO_SECURITY(bn_fold)
+#define bn_from_be GHOTIIO_SECURITY(bn_from_be)
+#define bn_limbs_for GHOTIIO_SECURITY(bn_limbs_for)
+#define bn_modexp GHOTIIO_SECURITY(bn_modexp)
+#define bn_modexp_ct GHOTIIO_SECURITY(bn_modexp_ct)
+#define bn_modinv_ct GHOTIIO_SECURITY(bn_modinv_ct)
+#define bn_modmul GHOTIIO_SECURITY(bn_modmul)
+#define bn_mont_init GHOTIIO_SECURITY(bn_mont_init)
+#define bn_nonzero GHOTIIO_SECURITY(bn_nonzero)
+#define bn_same GHOTIIO_SECURITY(bn_same)
+#define bn_to_be GHOTIIO_SECURITY(bn_to_be)
+#define fe25519_add GHOTIIO_SECURITY(fe25519_add)
+#define fe25519_cmov GHOTIIO_SECURITY(fe25519_cmov)
+#define fe25519_cswap GHOTIIO_SECURITY(fe25519_cswap)
+#define fe25519_from_bytes GHOTIIO_SECURITY(fe25519_from_bytes)
+#define fe25519_invert GHOTIIO_SECURITY(fe25519_invert)
+#define fe25519_mul GHOTIIO_SECURITY(fe25519_mul)
+#define fe25519_sq GHOTIIO_SECURITY(fe25519_sq)
+#define fe25519_sub GHOTIIO_SECURITY(fe25519_sub)
+#define fe25519_to_bytes GHOTIIO_SECURITY(fe25519_to_bytes)
+#define FE_P256_A GHOTIIO_SECURITY(FE_P256_A)
+#define fe_p256_add GHOTIIO_SECURITY(fe_p256_add)
+#define FE_P256_B GHOTIIO_SECURITY(FE_P256_B)
+#define FE_P256_B3 GHOTIIO_SECURITY(FE_P256_B3)
+#define fe_p256_cmov GHOTIIO_SECURITY(fe_p256_cmov)
+#define fe_p256_from_bytes GHOTIIO_SECURITY(fe_p256_from_bytes)
+#define fe_p256_inv GHOTIIO_SECURITY(fe_p256_inv)
+#define fe_p256_mul GHOTIIO_SECURITY(fe_p256_mul)
+#define fe_p256_set_u32 GHOTIIO_SECURITY(fe_p256_set_u32)
+#define fe_p256_sub GHOTIIO_SECURITY(fe_p256_sub)
+#define fe_p256_to_bytes GHOTIIO_SECURITY(fe_p256_to_bytes)
+#define FE_P384_A GHOTIIO_SECURITY(FE_P384_A)
+#define fe_p384_add GHOTIIO_SECURITY(fe_p384_add)
+#define FE_P384_B GHOTIIO_SECURITY(FE_P384_B)
+#define FE_P384_B3 GHOTIIO_SECURITY(FE_P384_B3)
+#define fe_p384_cmov GHOTIIO_SECURITY(fe_p384_cmov)
+#define fe_p384_from_bytes GHOTIIO_SECURITY(fe_p384_from_bytes)
+#define fe_p384_inv GHOTIIO_SECURITY(fe_p384_inv)
+#define fe_p384_mul GHOTIIO_SECURITY(fe_p384_mul)
+#define fe_p384_set_u32 GHOTIIO_SECURITY(fe_p384_set_u32)
+#define fe_p384_sub GHOTIIO_SECURITY(fe_p384_sub)
+#define fe_p384_to_bytes GHOTIIO_SECURITY(fe_p384_to_bytes)
+#define ghash_absorb GHOTIIO_SECURITY(ghash_absorb)
+#define ghash_key GHOTIIO_SECURITY(ghash_key)
+#define ghash_lengths GHOTIIO_SECURITY(ghash_lengths)
+#define ghash_store GHOTIIO_SECURITY(ghash_store)
+#define p256_point_add GHOTIIO_SECURITY(p256_point_add)
+#define p256_point_affine GHOTIIO_SECURITY(p256_point_affine)
+#define p256_point_base GHOTIIO_SECURITY(p256_point_base)
+#define p256_point_decode GHOTIIO_SECURITY(p256_point_decode)
+#define p256_scalarmult GHOTIIO_SECURITY(p256_scalarmult)
+#define p256_scalarmult_base GHOTIIO_SECURITY(p256_scalarmult_base)
+#define p256_scalarmult_proj GHOTIIO_SECURITY(p256_scalarmult_proj)
+#define p384_point_add GHOTIIO_SECURITY(p384_point_add)
+#define p384_point_affine GHOTIIO_SECURITY(p384_point_affine)
+#define p384_point_base GHOTIIO_SECURITY(p384_point_base)
+#define p384_point_decode GHOTIIO_SECURITY(p384_point_decode)
+#define p384_scalarmult GHOTIIO_SECURITY(p384_scalarmult)
+#define p384_scalarmult_base GHOTIIO_SECURITY(p384_scalarmult_base)
+#define p384_scalarmult_proj GHOTIIO_SECURITY(p384_scalarmult_proj)
+#define rfc6979_bits2int GHOTIIO_SECURITY(rfc6979_bits2int)
+#define rfc6979_digest_len GHOTIIO_SECURITY(rfc6979_digest_len)
+#define rfc6979_init GHOTIIO_SECURITY(rfc6979_init)
+#define rfc6979_next GHOTIIO_SECURITY(rfc6979_next)
+#define rfc6979_reject GHOTIIO_SECURITY(rfc6979_reject)
+#define rsa_blinded GHOTIIO_SECURITY(rsa_blinded)
+#define rsa_em_shape GHOTIIO_SECURITY(rsa_em_shape)
+#define rsa_hash_one GHOTIIO_SECURITY(rsa_hash_one)
+#define rsa_load_private GHOTIIO_SECURITY(rsa_load_private)
+#define rsa_load_public GHOTIIO_SECURITY(rsa_load_public)
+#define rsa_mgf1 GHOTIIO_SECURITY(rsa_mgf1)
+#define sc_p256_add GHOTIIO_SECURITY(sc_p256_add)
+#define sc_p256_cmov GHOTIIO_SECURITY(sc_p256_cmov)
+#define sc_p256_gt_half GHOTIIO_SECURITY(sc_p256_gt_half)
+#define sc_p256_inv GHOTIIO_SECURITY(sc_p256_inv)
+#define sc_p256_lt_n GHOTIIO_SECURITY(sc_p256_lt_n)
+#define sc_p256_mul GHOTIIO_SECURITY(sc_p256_mul)
+#define sc_p256_reduce_bytes GHOTIIO_SECURITY(sc_p256_reduce_bytes)
+#define sc_p256_set_bytes GHOTIIO_SECURITY(sc_p256_set_bytes)
+#define sc_p256_sub GHOTIIO_SECURITY(sc_p256_sub)
+#define sc_p256_to_bytes GHOTIIO_SECURITY(sc_p256_to_bytes)
+#define sc_p384_add GHOTIIO_SECURITY(sc_p384_add)
+#define sc_p384_cmov GHOTIIO_SECURITY(sc_p384_cmov)
+#define sc_p384_gt_half GHOTIIO_SECURITY(sc_p384_gt_half)
+#define sc_p384_inv GHOTIIO_SECURITY(sc_p384_inv)
+#define sc_p384_lt_n GHOTIIO_SECURITY(sc_p384_lt_n)
+#define sc_p384_mul GHOTIIO_SECURITY(sc_p384_mul)
+#define sc_p384_reduce_bytes GHOTIIO_SECURITY(sc_p384_reduce_bytes)
+#define sc_p384_set_bytes GHOTIIO_SECURITY(sc_p384_set_bytes)
+#define sc_p384_sub GHOTIIO_SECURITY(sc_p384_sub)
+#define sc_p384_to_bytes GHOTIIO_SECURITY(sc_p384_to_bytes)
+
+/// @endcond
+
+#endif /* GHOTI_IO_GSEC_CORE_INTERNAL_NAMES_H */

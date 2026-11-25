@@ -31,6 +31,8 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include "../core/internal_names.h"
+
 #include <stdint.h>
 
 typedef int64_t fe25519[16];
