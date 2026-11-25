@@ -164,7 +164,7 @@ int main(int argc, char ** argv) {
 
   if (argc < 2) {
     fprintf(stderr,
-        "usage: ecdsa_p256 public hexscalar | ecdsa_p256 sign hexscalar [hexmsg|-] | ecdsa_p256 verify hexpub [hexmsg|-] hexsig\n");
+        "usage: ecdsa_p256 public hexscalar | ecdsa_p256 sign hexscalar [hexmsg|-] | ecdsa_p256 verify|verify-sha512 hexpub [hexmsg|-] hexsig\n");
     return 2;
   }
   command = argv[1];
@@ -211,7 +211,8 @@ int main(int argc, char ** argv) {
     gsec_wipe(sig, sizeof sig);
     return 0;
   }
-  if (strcmp(command, "verify") == 0) {
+  if (strcmp(command, "verify") == 0 ||
+      strcmp(command, "verify-sha512") == 0) {
     if (argc != 4 && argc != 5) {
       return 2;
     }
@@ -242,7 +243,16 @@ int main(int argc, char ** argv) {
       gsec_wipe(sig, sizeof sig);
       return message_rc;
     }
-    result = gsec_ecdsa_p256_verify(key, message, mn, sig);
+    if (strcmp(command, "verify") == 0) {
+      result = gsec_ecdsa_p256_verify(key, message, mn, sig);
+    } else {
+      unsigned char digest[GSEC_SHA512_DIGEST_LEN];
+
+      result = gsec_sha512(message, mn, digest);
+      if (result == GSEC_OK) {
+        result = gsec_ecdsa_p256_verify_digest(key, digest, sizeof digest, sig);
+      }
+    }
     gsec_wipe(key, sizeof key);
     gsec_wipe(sig, sizeof sig);
     gsec_wipe(message, mn);
@@ -250,6 +260,6 @@ int main(int argc, char ** argv) {
     return result == GSEC_OK ? 0 : 1;
   }
   fprintf(stderr,
-      "usage: ecdsa_p256 public hexscalar | ecdsa_p256 sign hexscalar [hexmsg|-] | ecdsa_p256 verify hexpub [hexmsg|-] hexsig\n");
+      "usage: ecdsa_p256 public hexscalar | ecdsa_p256 sign hexscalar [hexmsg|-] | ecdsa_p256 verify|verify-sha512 hexpub [hexmsg|-] hexsig\n");
   return 2;
 }

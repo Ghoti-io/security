@@ -45,6 +45,36 @@ WYCHEPROOF_ECDH_P256 = "/opt/wycheproof/testvectors_v1/ecdh_secp256r1_ecpoint_te
 WYCHEPROOF_ECDSA_P256 = "/opt/wycheproof/testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json"
 WYCHEPROOF_ECDSA_P384 = "/opt/wycheproof/testvectors_v1/ecdsa_secp384r1_sha384_p1363_test.json"
 WYCHEPROOF_ECDH_P384 = "/opt/wycheproof/testvectors_v1/ecdh_secp384r1_ecpoint_test.json"
+# Files of cases this library computes, and how many of each to expect.
+HMAC_FILES = (
+    ("hmac_sha1_test.json", "sha1", 170),
+    ("hmac_sha256_test.json", "sha256", 174),
+    ("hmac_sha384_test.json", "sha384", 174),
+    ("hmac_sha512_test.json", "sha512", 174),
+)
+HKDF_FILES = (
+    ("hkdf_sha1_test.json", "sha1", 87),
+    ("hkdf_sha256_test.json", "sha256", 86),
+    ("hkdf_sha384_test.json", "sha384", 83),
+    ("hkdf_sha512_test.json", "sha512", 83),
+)
+PBKDF2_FILES = (
+    ("pbkdf2_hmacsha1_test.json", "sha1", 64),
+    ("pbkdf2_hmacsha256_test.json", "sha256", 60),
+    ("pbkdf2_hmacsha384_test.json", "sha384", 58),
+    ("pbkdf2_hmacsha512_test.json", "sha512", 58),
+)
+RSAES_FILES = (
+    ("rsa_pkcs1_2048_test.json", 67),
+    ("rsa_pkcs1_3072_test.json", 67),
+    ("rsa_pkcs1_4096_test.json", 67),
+)
+# The pairing the curve's own function does not hash with.
+ECDSA_DIGEST_FILES = (
+    ("ecdsa_secp256r1_sha512_p1363_test.json", "GSEC_ECDSA_P256_BIN", 64, 332),
+    ("ecdsa_secp384r1_sha512_p1363_test.json", "GSEC_ECDSA_P384_BIN", 96, 318),
+)
+
 OAEP_FILES = (
     "rsa_oaep_2048_sha1_mgf1sha1_test.json",
     "rsa_oaep_2048_sha256_mgf1sha1_test.json",
@@ -297,6 +327,10 @@ def main():
     print("wycheproof ecdsa_secp384r1_sha384_p1363_test.json %s" % got)
     pinned = [("ecdh_secp384r1_ecpoint_test.json", WYCHEPROOF_ECDH_P384)]
     pinned += [(name, "/opt/wycheproof/testvectors_v1/" + name) for name in OAEP_FILES]
+    for table in (HMAC_FILES, HKDF_FILES, PBKDF2_FILES, RSAES_FILES,
+            ECDSA_DIGEST_FILES):
+        pinned += [(row[0], "/opt/wycheproof/testvectors_v1/" + row[0])
+                   for row in table]
     for filename, path in pinned:
         if check_wycheproof_file(path, "testvectors_v1/" + filename) != 0:
             return 1
@@ -2054,6 +2088,195 @@ def diff_rc4_vec(binary):
 
 
 def diff_rc4_done():
+    return diff_wycheproof_macs()
+
+
+def enough(name, checked, minimum):
+    if checked < minimum:
+        sys.stderr.write("%s checked %s of %s\n" % (name, checked, minimum))
+        return False
+    print("%s %s" % (name, checked))
+    return True
+
+
+def diff_wycheproof_macs():
+    """HMAC, HKDF, and PBKDF2 against the pinned files.
+
+    An invalid HMAC case is a tag that is wrong, so the computed tag must not
+    be it. An invalid HKDF case asks for too much, so there is no output.
+    """
+    hmac = os.environ["GSEC_HMAC_BIN"]
+    for name, alg, minimum in HMAC_FILES:
+        data = load_wycheproof(name)
+        if data is None:
+            return 1
+        checked = 0
+        digest = {"sha1": 40, "sha256": 64, "sha384": 96, "sha512": 128}[alg]
+        for group in data["testGroups"]:
+            for case in group["tests"]:
+                checked += 1
+                got = library_hmac(hmac, alg, case["key"] or "-",
+                    bytes.fromhex(case["msg"]), None, digest)
+                same = got[:len(case["tag"])] == case["tag"]
+                if same != (case["result"] == "valid"):
+                    sys.stderr.write("hmac %s tc %s is %s\n" % (
+                        name, case["tcId"], got))
+                    return 1
+        if not enough(name, checked, minimum):
+            return 1
+    hkdf = os.environ["GSEC_HKDF_BIN"]
+    for name, alg, minimum in HKDF_FILES:
+        data = load_wycheproof(name)
+        if data is None:
+            return 1
+        checked = 0
+        refused = 0
+        for group in data["testGroups"]:
+            for case in group["tests"]:
+                checked += 1
+                if case["result"] != "valid":
+                    proc = subprocess.run([hkdf, alg, case["ikm"],
+                        case["salt"] or "-", case["info"] or "-",
+                        str(case["size"])], capture_output=True)
+                    if proc.returncode == 0 or proc.stdout.strip():
+                        sys.stderr.write("hkdf %s tc %s was accepted\n" % (
+                            name, case["tcId"]))
+                        return 1
+                    refused += 1
+                    continue
+                got = library_hkdf(hkdf, alg, case["ikm"] or "-",
+                    case["salt"], case["info"], case["size"])
+                if got != case["okm"]:
+                    sys.stderr.write("hkdf %s tc %s is %s\n" % (
+                        name, case["tcId"], got))
+                    return 1
+        if refused == 0:
+            sys.stderr.write("hkdf %s refused nothing\n" % name)
+            return 1
+        if not enough(name, checked, minimum):
+            return 1
+    pbkdf2 = os.environ["GSEC_PBKDF2_BIN"]
+    for name, alg, minimum in PBKDF2_FILES:
+        data = load_wycheproof(name)
+        if data is None:
+            return 1
+        checked = 0
+        for group in data["testGroups"]:
+            for case in group["tests"]:
+                checked += 1
+                got = library_pbkdf2(pbkdf2, alg, case["password"],
+                    case["salt"], case["iterationCount"], case["dkLen"])
+                if case["result"] != "valid" or got != case["dk"]:
+                    sys.stderr.write("pbkdf2 %s tc %s is %s\n" % (
+                        name, case["tcId"], got))
+                    return 1
+        if not enough(name, checked, minimum):
+            return 1
+    return diff_wycheproof_rsaes()
+
+
+def diff_wycheproof_rsaes():
+    """PKCS#1 v1.5 decryption, where a bad padding is the subject.
+
+    A valid case must give its message. An invalid one has a substitute
+    message, and OpenSSL's is the same construction, so the two must agree.
+    """
+    binary = os.environ["GSEC_RSA_CRYPT_BIN"]
+    scratch = tempfile.mkdtemp(prefix="gsec-rsaes-")
+    substituted = 0
+    refused_length = 0
+    try:
+        key_path = os.path.join(scratch, "key.der")
+        ct_path = os.path.join(scratch, "ct")
+        for name, minimum in RSAES_FILES:
+            data = load_wycheproof(name)
+            if data is None:
+                return 1
+            checked = 0
+            for group in data["testGroups"]:
+                private = group["privateKey"]
+                with open(key_path, "wb") as handle:
+                    handle.write(bytes.fromhex(group["privateKeyPkcs8"]))
+                for case in group["tests"]:
+                    checked += 1
+                    got = subprocess.run([binary, "decrypt-pkcs1",
+                        private["modulus"], private["publicExponent"],
+                        private["privateExponent"], case["ct"]],
+                        capture_output=True, text=True)
+                    if case["result"] == "valid":
+                        if got.returncode != 0 or \
+                                got.stdout.strip() != case["msg"]:
+                            sys.stderr.write("rsaes %s tc %s is %s\n" % (
+                                name, case["tcId"], got.stdout.strip()))
+                            return 1
+                        continue
+                    modulus_len = len(private["modulus"].lstrip("0")) + 1 >> 1
+                    if len(case["ct"]) // 2 != modulus_len:
+                        # RFC 8017 7.2.2 step 1: a ciphertext that is not the
+                        # modulus length is a decryption error, and the length
+                        # is public. OpenSSL pads it on the left and answers
+                        # with a substitute instead, so it is not the judge.
+                        if got.returncode == 0:
+                            sys.stderr.write("rsaes %s tc %s, %s bytes, was "
+                                "decrypted\n" % (name, case["tcId"],
+                                len(case["ct"]) // 2))
+                            return 1
+                        refused_length += 1
+                        continue
+                    with open(ct_path, "wb") as handle:
+                        handle.write(bytes.fromhex(case["ct"]))
+                    ref = subprocess.run(oracle_env.command("openssl", [
+                        "openssl", "pkeyutl", "-decrypt", "-keyform", "DER",
+                        "-inkey", key_path, "-in", ct_path, "-pkeyopt",
+                        "rsa_padding_mode:pkcs1"], scratch=scratch),
+                        capture_output=True)
+                    if (ref.returncode == 0) != (got.returncode == 0) or (
+                            ref.returncode == 0 and
+                            got.stdout.strip() != ref.stdout.hex()):
+                        sys.stderr.write(
+                            "rsaes %s tc %s is %s %s, openssl says %s %s\n" % (
+                            name, case["tcId"], got.returncode,
+                            got.stdout.strip(), ref.returncode,
+                            ref.stdout.hex()))
+                        return 1
+                    substituted += 1 if ref.returncode == 0 else 0
+            if not enough(name, checked, minimum):
+                return 1
+    finally:
+        shutil.rmtree(scratch)
+    if substituted < 20:
+        sys.stderr.write("rsaes compared %s substitutes\n" % substituted)
+        return 1
+    if refused_length == 0:
+        sys.stderr.write("rsaes refused no ciphertext of the wrong length\n")
+        return 1
+    print("rsaes substitutes %s, wrong lengths refused %s" % (substituted,
+        refused_length))
+    return diff_wycheproof_ecdsa_digest()
+
+
+def diff_wycheproof_ecdsa_digest():
+    for name, variable, length, minimum in ECDSA_DIGEST_FILES:
+        binary = os.environ[variable]
+        data = load_wycheproof(name)
+        if data is None:
+            return 1
+        checked = 0
+        for group in data["testGroups"]:
+            if group["sha"] != "SHA-512":
+                sys.stderr.write("%s group hash is %s\n" % (name, group["sha"]))
+                return 1
+            for case in group["tests"]:
+                checked += 1
+                proc = subprocess.run([binary, "verify-sha512",
+                    group["publicKey"]["uncompressed"], case["msg"] or "-",
+                    case["sig"] or "-"], capture_output=True)
+                if (proc.returncode == 0) != (case["result"] == "valid"):
+                    sys.stderr.write("ecdsa %s tc %s exited %s\n" % (
+                        name, case["tcId"], proc.returncode))
+                    return 1
+        if not enough(name, checked, minimum):
+            return 1
     return finish()
 
 

@@ -185,6 +185,31 @@ length across the four-block boundary.
 AES-NI, PCLMULQDQ and the ARMv8 cryptographic extensions are not used. They
 would be faster again, behind a run-time dispatch that tests every arm.
 
+### What Ed25519 verification accepts
+
+Verification refuses an encoding that is not canonical: a y at or above the
+field prime, an S at or above the group order, and the point with x = 0 and the
+sign bit set. It accepts a public key or an R of small order, as RFC 8032
+does, and it checks the equation without multiplying by the cofactor. That is
+deliberate. RFC 8032 permits either equation, the unmultiplied one is the
+stricter and is what most implementations check, and refusing a small-order key
+would refuse signatures other libraries accept. A protocol that needs a
+signature to bind one key - a key-ownership proof, say - hashes the key into the
+message, which is what `k` already does here. Two verifiers that must agree on
+every input, as a consensus protocol's must, have to be the same verifier.
+
+### Where the representations come from
+
+Every implementation in this library is its own. Three of them use a published
+representation, and the files say so: the sixteen-limb form of the field modulo
+2^255 - 19 is the one in TweetNaCl (Bernstein, van Gastel, Janssen, Lange,
+Schwabe, Smetsers; public domain), Poly1305's five 26-bit limbs are those of
+poly1305-donna (Moon; public domain), and P-256 and P-384 add points by the
+complete formulas of Renes, Costello and Batina (EUROCRYPT 2016, algorithm 1).
+The substitute message for a bad RSA padding is the IRTF's
+draft-irtf-cfrg-rsa-guidance. The carry, selection, reduction and wiping code
+around them, and every adaptation of them, is written here.
+
 ## 3. Entropy and wipe stay here
 
 The kernel call and the explicit zero stay in this library. CUtil has the

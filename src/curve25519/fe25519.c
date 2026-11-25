@@ -25,6 +25,9 @@
  * A product is accumulated in a temporary, so the output may alias an
  * input. A negative carry is multiplied by 2^16: shifting it would be
  * undefined.
+ *
+ * The representation, sixteen signed limbs of sixteen bits, is the one in
+ * TweetNaCl, which is in the public domain.
  */
 
 #include "fe25519.h"

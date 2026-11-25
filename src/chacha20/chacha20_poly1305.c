@@ -28,6 +28,9 @@
  *
  * Counter 0 produces the Poly1305 key. Encryption starts at counter 1.
  * That is RFC 8439, and it is not the same counter as AES-CTR.
+ *
+ * Poly1305's representation, five limbs of 26 bits, is the one in
+ * poly1305-donna, which is in the public domain.
  */
 
 #include <ghoti.io/security/macros.h>

@@ -25,11 +25,11 @@
  *
  * This is cutil's `GCU_Allocator` under a local name. One definition
  * across the suite means an allocator written for any library works with all
- * of them. A `NULL` allocator argument means the default.
+ * of them.
  *
- * Nothing this library returns to the caller is allocated with `malloc`
- * directly. Phase 0 does not allocate at all; the type is here so later
- * primitives do not grow a second allocator.
+ * No function here takes one. Argon2 and scrypt are the only calls that
+ * allocate, they use ::gsec_allocator_default, and they free everything
+ * before they return.
  */
 
 #ifndef GHOTI_IO_GSEC_ALLOCATOR_H

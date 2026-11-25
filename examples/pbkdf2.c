@@ -110,6 +110,7 @@ int main(int argc, char ** argv) {
   unsigned char password[MAX_FIELD];
   unsigned char salt[MAX_FIELD];
   unsigned char dk[MAX_OUT];
+  GSEC_Limits limits;
   size_t password_len = 0;
   size_t salt_len = 0;
   size_t out_len = 0;
@@ -139,9 +140,13 @@ int main(int argc, char ** argv) {
     return 2;
   }
   out_len = (size_t)value;
+  /* The default cap is for a count that came out of a file. This one is the
+   * user's own. */
+  gsec_limits_default(&limits);
+  limits.max_pbkdf2_iterations = UINT32_MAX;
   result = gsec_pbkdf2(hash, password_len == 0 ? NULL : password, password_len,
       salt_len == 0 ? NULL : salt, salt_len, iterations,
-      out_len == 0 ? NULL : dk, out_len, NULL);
+      out_len == 0 ? NULL : dk, out_len, &limits);
   gsec_wipe(password, sizeof password);
   gsec_wipe(salt, sizeof salt);
   if (result != GSEC_OK) {
