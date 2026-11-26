@@ -35,7 +35,7 @@ PATTERNS = [
     # A mask made in the open, which a compiler may turn back into a choice.
     # src/core/mask.h is where one is made, behind a barrier.
     ("naked mask", re.compile(
-        r"\(uint(?:8|16|32|64)_t\)0 - |& \(0u - |\bmask\w* = [^;]*\b0u - ")),
+        r"\(\w+\)0u? - |\bmask\w* = [^;]*\b0u? - |return 0u? - ")),
     # A carry taken by comparing two wide values. GCC writes that as a branch
     # on 32-bit PowerPC; bit 32 of the difference is the same answer.
     ("compared carry", re.compile(
@@ -45,11 +45,22 @@ PATTERNS = [
 # The file a pattern is the subject of rather than a defect in.
 EXEMPT = {("naked mask", "src/core/mask.h")}
 
-PLANT = "memcmp(a, b, n); bcmp(a, b, n); timingsafe_bcmp(a, b, n);\n" \
-        "gcu_random_mt32_next(s); fopen(\"/dev/urandom\", \"r\");\n" \
-        "RAND_bytes(p, n); printf(\"%s\", key); fprintf(stderr, \"x\");\n" \
-        "mask = 0u - bit;\n" \
-        "borrow = (uint64_t)(d > r->v[i]);\n"
+# Each planted line, with the pattern that must catch it. Every line is checked
+# on its own, so a shape one pattern was widened to cover is seen to be caught
+# and is not hidden behind another line that the pattern already matched.
+PLANT = [
+    ("memcmp", "memcmp(a, b, n);"),
+    ("bcmp", "bcmp(a, b, n);"),
+    ("timingsafe_bcmp", "timingsafe_bcmp(a, b, n);"),
+    ("mt", "gcu_random_mt32_next(s);"),
+    ("urandom", 'fopen("/dev/urandom", "r");'),
+    ("RAND_bytes", "RAND_bytes(p, n);"),
+    ("printf", 'printf("%s", key); fprintf(stderr, "x");'),
+    ("naked mask", "mask = 0u - bit;"),
+    ("naked mask", "return (bn_limb)0 - (bn_limb)(bit & 1u);"),
+    ("naked mask", "return 0u - (word >> 31);"),
+    ("compared carry", "borrow = (uint64_t)(d > r->v[i]);"),
+]
 
 
 def hits(text):
@@ -61,11 +72,13 @@ def hits(text):
 
 
 def main():
-    planted = set(hits(PLANT))
-    missing = [name for name, _ in PATTERNS if name not in planted]
-    if missing:
-        print("check-secret: the plant was not matched by %s, so this gate "
-              "is measuring nothing" % ", ".join(missing), file=sys.stderr)
+    missing = [line for name, line in PLANT if name not in hits(line)]
+    unplanted = [name for name, _ in PATTERNS
+                 if name not in {n for n, _ in PLANT}]
+    if missing or unplanted:
+        print("check-secret: planted lines not caught: %s; patterns with no "
+              "plant: %s. This gate would be measuring nothing" %
+              (missing, unplanted), file=sys.stderr)
         return 1
     problems = []
     for path in sorted(SRC.rglob("*.c")) + sorted(SRC.rglob("*.h")):
