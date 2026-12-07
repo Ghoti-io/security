@@ -244,7 +244,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
-	check-depfiles check-analyzer check-foundation check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror
+	check-depfiles check-analyzer check-foundation check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -361,7 +361,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing
+.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build
 .PHONY: check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
@@ -834,6 +834,21 @@ $(foreach pair,$(TEST_PAIRS),\
 	$(eval $(call asan-test-executable-rule,$(word 1,$(subst |, ,$(pair))),$(word 2,$(subst |, ,$(pair))))))
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
+
+# The ASan+UBSan tree is built with its own flags (-O1 and the
+# instrumentation), and with -Werror a warning that only those flags raise
+# fails test-asan while `make test` passes; that went unseen until someone ran
+# test-asan, because nothing else built the tree. So `make test` builds every
+# ASan+UBSan test program, the sanitized library objects, the test objects and
+# the links, without running them: running is test-asan's job. Linux only,
+# where the sanitizer is part of the toolchain.
+check-sanitizer-build: ## Fail if the ASan+UBSan test programs stop building
+ifeq ($(OS_NAME), Linux)
+check-sanitizer-build: $(ASAN_TEST_EXECUTABLES)
+	@printf 'The ASan+UBSan test programs build.\n'
+else
+	@printf 'check-sanitizer-build: skipped (Linux only)\n'
+endif
 ASAN_RUNTIME := $(shell $(CC) -print-file-name=libasan.so 2>/dev/null)
 
 test-asan: $(ASAN_TEST_EXECUTABLES) ## Build with ASan+UBSan and run the tests
