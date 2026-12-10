@@ -247,14 +247,18 @@ stored, FIPS 197's round keys and their InvMixColumns, H in both byte orders,
 and J0; `make test` runs it at `-O2` and `make test-debug` at `-O0`.
 
 `tests/unit/test_aes_dispatch.cpp` holds the dispatcher to the processor read
-a second way, so one that settles for the portable code on a capable host
-fails, and checks the decision on facts no host has: VEX without OSXSAVE, AES
-without PMULL. It compares each path's schedule with FIPS 197's appendix A,
-and every mode on every path with the portable code at every key size and at
-lengths from empty to past the eight-block group, unaligned and in place. Each
-AES test suite runs once per implementation, and one the host cannot run is
-reported as skipped, never passed. `GSEC_AES_PORTABLE_ONLY` at build time
-leaves the instruction paths out.
+a second way, with its own CPUID and XGETBV, so one that settles for the
+portable code on a capable host fails, and checks the decision on facts no
+host has: VEX without OSXSAVE, AES without PMULL. A build with VEX encodings
+(`EXTRA_CFLAGS` and `EXTRA_CXXFLAGS` both `-mavx2`) is what exercises the XCR0
+half on a real processor. It compares each path's schedule with FIPS 197's
+appendix A, and every mode on every path with the portable code at every key
+size and at lengths from empty to past the eight-block group and either side
+of 128 blocks, unaligned, and in place for every mode in both directions. Each
+AES test suite runs once per implementation, the committed vectors included
+(CBC's has SP 800-38A's AES-192 case), and one the host cannot run is reported
+as skipped, never passed. `GSEC_AES_PORTABLE_ONLY` at build time leaves the
+instruction paths out.
 
 `make bench` prints the AES rows once per implementation the host can run.
 These were measured with GCC 16.2.0 at `-O2` on a 32-thread x86-64 build host

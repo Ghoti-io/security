@@ -173,26 +173,34 @@ unsigned expected_on_this_host(std::string * said) {
   *said = std::string("CPUID says AESNI ") + (aes ? "yes" : "no") +
       ", PCLMULQDQ " + (pclmul ? "yes" : "no") + ", SSSE3 " +
       (ssse3 ? "yes" : "no");
-#if defined(AES_HAVE_X86)
-  bool vex = aes_x86_vex() != 0;
+  /* Whether the compiler was allowed VEX encodings is read from this
+   * file's own flags (EXTRA_CXXFLAGS, which a VEX build sets to match
+   * EXTRA_CFLAGS), not from the library, so a library that misreports it is
+   * caught. */
+#if defined(__AVX__)
+  bool vex = true;
 #else
   bool vex = false;
 #endif
-  if (vex) {
-    /* A VEX build also needs the OS to have enabled the AVX state. */
-    bool osxsave = ((c >> 27) & 1u) != 0;
-    uint64_t xcr0 = 0;
-    if (osxsave) {
-      uint32_t lo = 0;
-      uint32_t hi = 0;
-      __asm__ __volatile__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0u));
-      xcr0 = (static_cast<uint64_t>(hi) << 32) | lo;
-    }
-    *said += osxsave && (xcr0 & 6u) == 6u ? ", AVX state enabled" :
-        ", AVX state NOT enabled";
-    if (!osxsave || (xcr0 & 6u) != 6u) {
-      return AES_IMPL_PORTABLE;
-    }
+  bool osxsave = ((c >> 27) & 1u) != 0;
+  uint64_t xcr0 = 0;
+  if (osxsave) {
+    uint32_t lo = 0;
+    uint32_t hi = 0;
+    __asm__ __volatile__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0u));
+    xcr0 = (static_cast<uint64_t>(hi) << 32) | lo;
+  }
+  bool avx_state = osxsave && (xcr0 & 6u) == 6u;
+  *said += std::string(", OSXSAVE ") + (osxsave ? "yes" : "no") +
+      ", XCR0 SSE and AVX state " + (avx_state ? "enabled" : "NOT enabled") +
+      (vex ? ", built for VEX" : ", built for legacy SSE");
+#if defined(AES_HAVE_X86)
+  EXPECT_EQ(aes_x86_vex() != 0, vex) << "the library and this test were "
+      "built for different encodings: give EXTRA_CXXFLAGS the -m flags "
+      "EXTRA_CFLAGS has";
+#endif
+  if (vex && !avx_state) {
+    return AES_IMPL_PORTABLE;
   }
   return aes && pclmul && ssse3 ? AES_IMPL_X86 : AES_IMPL_PORTABLE;
 #elif defined(__aarch64__) && defined(__AARCH64EL__) && defined(__linux__)
@@ -694,12 +702,16 @@ TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
 using AesDifferential = gsectest::GsecAesImpl;
 
 /* Every mode, key size and length class, on buffers at every alignment and in
- * place, against the portable code run on the same inputs. */
+ * place, against the portable code run on the same inputs. The lengths reach
+ * past one eight-block group, past CTR's eight-block run, and to either side
+ * of 128 blocks. Each mode in place must give what it gives out of place on
+ * the same path, and out of place must give what the portable code gives. */
 TEST_P(AesDifferential, EveryModeMatchesThePortableCode) {
   const unsigned impl = GetParam();
   Random random;
   static const size_t lengths[] = {0, 1, 15, 16, 17, 31, 32, 48, 63, 64, 65,
-      127, 128, 129, 143, 144, 255, 256, 257, 1000};
+      127, 128, 129, 143, 144, 255, 256, 257, 1000, 127 * 16, 128 * 16,
+      128 * 16 + 1, 129 * 16};
   for (size_t key_len : {16u, 24u, 32u}) {
     Bytes key = random(key_len);
     for (size_t n : lengths) {
@@ -741,12 +753,31 @@ TEST_P(AesDifferential, EveryModeMatchesThePortableCode) {
           ASSERT_EQ(gsec_aes_ctr(key.data(), key.size(), ctr.data(),
               GSEC_AES_CTR_BE, pin, n ? o : nullptr, n), GSEC_OK);
           ctr_out->assign(o, o + n);
-          /* GCM in place, at the offset. */
+          /* GCM in place, at the offset, both ways. */
           std::copy(pt.begin(), pt.end(), o);
           ASSERT_EQ(gsec_aes_gcm_encrypt(key.data(), key.size(), iv.data(),
               iv.size(), ptr(aad), aad.size(), n ? o : nullptr, n,
               n ? o : nullptr, tag, 16), GSEC_OK);
           in_place->assign(o, o + n);
+          ASSERT_EQ(gsec_aes_gcm_decrypt(key.data(), key.size(), iv.data(),
+              iv.size(), ptr(aad), aad.size(), n ? o : nullptr, n,
+              n ? o : nullptr, tag, 16), GSEC_OK);
+          ASSERT_EQ(Bytes(o, o + n), pt) << "GCM decrypt in place";
+          /* CTR in place. */
+          std::copy(pt.begin(), pt.end(), o);
+          ASSERT_EQ(gsec_aes_ctr(key.data(), key.size(), ctr.data(),
+              GSEC_AES_CTR_BE, n ? o : nullptr, n ? o : nullptr, n), GSEC_OK);
+          ASSERT_EQ(Bytes(o, o + n), *ctr_out) << "CTR in place";
+          /* CBC in place, both ways. */
+          std::copy(pt.begin(), pt.begin() + whole, o);
+          ASSERT_EQ(gsec_aes_cbc_encrypt(key.data(), key.size(), ctr.data(),
+              whole ? o : nullptr, whole, whole ? o : nullptr), GSEC_OK);
+          ASSERT_EQ(Bytes(o, o + whole), *cbc_ct) << "CBC encrypt in place";
+          /* The input the out-of-place decryption read. */
+          std::copy(in, in + whole, o);
+          ASSERT_EQ(gsec_aes_cbc_decrypt(key.data(), key.size(), ctr.data(),
+              whole ? o : nullptr, whole, whole ? o : nullptr), GSEC_OK);
+          ASSERT_EQ(Bytes(o, o + whole), *cbc_pt) << "CBC decrypt in place";
         };
         Bytes w[6];
         Bytes g[6];
