@@ -365,8 +365,8 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
-.PHONY: fuzz fuzz-clean
-.PHONY: oracle-build oracle-version check-oracle
+.PHONY: fuzz fuzz-clean fuzz-replay-aes
+.PHONY: oracle-build oracle-version check-oracle check-oracle-aes
 
 watch: ## Watch sources and rebuild
 	@while true; do \
@@ -626,7 +626,7 @@ ifeq ($(OS_NAME), Linux)
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/clean 2>&1); \
 	rc=$$?; \
 	if [ $$rc -ne 0 ]; then \
-		printf 'check-ct: gsec_equal or gsec_wipe was reported:\n%s\n' "$$out" >&2; \
+		printf 'check-ct: memcheck reported a branch or an address that depends on a secret in the clean run:\n%s\n' "$$out" >&2; \
 		exit 1; \
 	fi; \
 	if ! printf '%s\n' "$$out" | grep -q '^ct-aes: portable checked'; then \
@@ -932,7 +932,8 @@ $(FUZZ_OBJ_DIR)/%.o: src/%.c $(FUZZ_FLAGS_STAMP) | $(LIBVER_GEN)
 define fuzz-rule
 fuzz-$2: $$(FUZZ_APP_DIR)/$1 ## Build the $2 fuzzer
 
-$$(FUZZ_APP_DIR)/$1: tests/fuzz/$1.cpp $$(FUZZ_OBJECTS) $$(FUZZ_FLAGS_STAMP) | $(LIBVER_GEN)
+$$(FUZZ_APP_DIR)/$1: tests/fuzz/$1.cpp $$(wildcard tests/fuzz/*.h) $$(FUZZ_OBJECTS) \
+		$$(FUZZ_FLAGS_STAMP) | $(LIBVER_GEN)
 	@if [ -z "$$(FUZZ_CC_OK)" ]; then \
 		echo "fuzzing requires $$(FUZZ_CXX)"; \
 		exit 1; \
@@ -981,6 +982,36 @@ FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 
+# The committed AES corpora, each input run once on every AES implementation,
+# numbered from 0 until the harness says there are no more (exit 3), so one
+# added later is in the sweep. One this host cannot run exits 77 and is
+# reported as skipped, never as passed.
+FUZZ_AES := aes aes_cbc aes_ctr aes_gcm
+
+fuzz-replay-aes: $(addprefix $(FUZZ_APP_DIR)/fuzz_,$(FUZZ_AES)) ## Replay the AES corpora once on each AES implementation
+	@for f in $(FUZZ_AES); do \
+		n=$$(find $(FUZZ_CORPUS)/$$f -type f | wc -l); \
+		i=0; \
+		while :; do \
+			out=$$(LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FUZZ_APP_DIR)/fuzz_$$f \
+				$(FUZZ_CORPUS)/$$f -runs=0 -ignore_remaining_args=1 \
+				aes_impl=$$i 2>&1); \
+			rc=$$?; \
+			name=$$(printf '%s\n' "$$out" | sed -n 's/^aes_impl: \([^ ]*\).*/\1/p' | head -1); \
+			if [ $$rc -eq 3 ]; then break; fi; \
+			if [ $$rc -eq 77 ]; then \
+				printf 'fuzz-replay-aes: %s on %s skipped, not run on this host\n' "$$f" "$$name"; \
+			elif [ $$rc -ne 0 ]; then \
+				printf '%s\n' "$$out" >&2; \
+				printf 'fuzz-replay-aes: %s on %s failed\n' "$$f" "$$name" >&2; \
+				exit 1; \
+			else \
+				printf 'fuzz-replay-aes: %s on %s, %s inputs\n' "$$f" "$$name" "$$n"; \
+			fi; \
+			i=$$((i + 1)); \
+		done; \
+	done
+
 fuzz-clean: ## Remove the fuzz build
 	-@rm -rf $(FUZZ_DIR)
 
@@ -994,6 +1025,51 @@ fuzz-clean: ## Remove the fuzz build
 
 ORACLE := tools/oracle
 ORACLE_RUN := python3 $(ORACLE)/oracle_run.py
+
+# The AES examples again, each with its main renamed and linked to
+# tools/oracle/aes_impl_main.c, which forces the AES implementation numbered
+# GSEC_ORACLE_AES_IMPL first. check-oracle-aes runs the oracle's AES block,
+# CTR, GCM (all of Wycheproof's aes_gcm_test.json) and CBC sections once per
+# implementation, numbered from 0 until the probe says there are no more, and
+# reports one this host cannot run as skipped.
+ORACLE_AES := aes aes_cbc aes_ctr aes_gcm
+ORACLE_AES_DIR := $(APP_DIR)/oracle-aes
+ORACLE_AES_BINS := $(addprefix $(ORACLE_AES_DIR)/,$(addsuffix $(EXE_EXTENSION),$(ORACLE_AES)))
+
+$(ORACLE_AES_DIR)/%$(EXE_EXTENSION): examples/%.c $(ORACLE)/aes_impl_main.c \
+		$(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -Dmain=example_main -c $< -o $@.example.o
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/aes_impl_main.c $@.example.o \
+		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
+
+check-oracle-aes: $(ORACLE_AES_BINS) ## Hold every AES implementation to OpenSSL and Wycheproof
+	@i=0; \
+	while :; do \
+		name=$$(GSEC_ORACLE_AES_IMPL=$$i $(ORACLE_AES_DIR)/aes$(EXE_EXTENSION) --aes-impl-probe); \
+		rc=$$?; \
+		if [ $$rc -eq 3 ]; then break; fi; \
+		if [ $$rc -eq 77 ]; then \
+			printf 'check-oracle-aes: %s skipped, not run on this host\n' "$$name"; \
+		elif [ $$rc -ne 0 ]; then \
+			exit 1; \
+		else \
+			GSEC_ORACLE_AES_IMPL=$$i GSEC_ORACLE_AES_ONLY=1 GHOTI_ORACLE_REQUIRED=1 \
+				GSEC_AES_BIN="$(ORACLE_AES_DIR)/aes$(EXE_EXTENSION)" \
+				GSEC_AES_CBC_BIN="$(ORACLE_AES_DIR)/aes_cbc$(EXE_EXTENSION)" \
+				GSEC_AES_CTR_BIN="$(ORACLE_AES_DIR)/aes_ctr$(EXE_EXTENSION)" \
+				GSEC_AES_GCM_BIN="$(ORACLE_AES_DIR)/aes_gcm$(EXE_EXTENSION)" \
+				$(ORACLE_RUN) openssl,wycheproof -- python3 $(ORACLE)/openssl_kat.py \
+				> $(ORACLE_AES_DIR)/$$name.log 2>&1; \
+			rc=$$?; \
+			sed 's/^/check-oracle-aes: '"$$name"': /' $(ORACLE_AES_DIR)/$$name.log; \
+			if [ $$rc -ne 0 ]; then \
+				printf 'check-oracle-aes: %s disagrees with the oracle\n' "$$name" >&2; \
+				exit 1; \
+			fi; \
+		fi; \
+		i=$$((i + 1)); \
+	done
 
 oracle-build: ## Build the pinned openssl and Wycheproof image
 	docker build -t localhost/ghoti-security-oracle-openssl:3.5.7 \

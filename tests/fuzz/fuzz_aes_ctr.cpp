@@ -15,6 +15,8 @@
 #include <ghoti.io/security/aes_ctr.h>
 #include <ghoti.io/security/secret.h>
 
+#include "aes_impl_arg.h"
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   unsigned char key[GSEC_AES256_KEY_LEN];
   unsigned char counter[GSEC_AES_BLOCK_LEN];

@@ -38,6 +38,11 @@ import oracle_env
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHA256_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 WYCHEPROOF_FILE = "/opt/wycheproof/testvectors_v1/aes_gcm_test.json"
+# make check-oracle-aes sets this, and the AES binaries to examples forced
+# onto one AES implementation: only the AES block, CTR, GCM and CBC sections
+# run, once per implementation, and each must still be reached.
+AES_ONLY = os.environ.get("GSEC_ORACLE_AES_ONLY") == "1"
+AES_SECTIONS = ("aes_encrypt", "aes_decrypt", "aes_ctr", "aes_gcm", "aes_cbc")
 WYCHEPROOF_CHACHA = "/opt/wycheproof/testvectors_v1/chacha20_poly1305_test.json"
 WYCHEPROOF_X25519 = "/opt/wycheproof/testvectors_v1/x25519_test.json"
 WYCHEPROOF_ED25519 = "/opt/wycheproof/testvectors_v1/ed25519_test.json"
@@ -232,6 +237,8 @@ def main():
             "wycheproof aes_gcm_test.json is %s, CORPUS says %s\n" % (got, want))
         return 1
     print("wycheproof aes_gcm_test.json %s" % got)
+    if AES_ONLY:
+        return diff_aes()
 
     wy = subprocess.run(
         oracle_env.command("wycheproof", ["sha256sum", WYCHEPROOF_CHACHA]),
@@ -908,6 +915,8 @@ def diff_gcm():
         sys.stderr.write("aes-gcm checked %s wycheproof cases\n" % checked)
         return 1
     print("aes-gcm wycheproof %s" % checked)
+    if AES_ONLY:
+        return diff_cbc()
     return diff_chacha()
 
 
@@ -1573,7 +1582,18 @@ def diff_cbc():
             sys.stderr.write("aes-cbc %s decrypt is %s\n" % (bits, back))
             return 1
         print("aes-cbc %s %s" % (bits, want if want else "(empty)"))
+    if AES_ONLY:
+        return finish_aes()
     return diff_des()
+
+
+def finish_aes():
+    missing = [name for name in AES_SECTIONS if name not in SEEN]
+    if missing:
+        sys.stderr.write("aes oracle sections not reached: %s\n" % missing)
+        return 1
+    print("aes sections %s" % " ".join(AES_SECTIONS))
+    return 0
 
 
 def openssl_des(mode, key_hex, iv_hex, message):

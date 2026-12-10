@@ -257,8 +257,11 @@ size and at lengths from empty to past the eight-block group and either side
 of 128 blocks, unaligned, and in place for every mode in both directions. Each
 AES test suite runs once per implementation, the committed vectors included
 (CBC's has SP 800-38A's AES-192 case), and one the host cannot run is reported
-as skipped, never passed. `GSEC_AES_PORTABLE_ONLY` at build time leaves the
-instruction paths out.
+as skipped, never passed. `make check-oracle-aes` holds each implementation
+the host can run to OpenSSL and to all of Wycheproof's `aes_gcm_test.json`,
+through the examples linked with a main that forces it, and `make
+fuzz-replay-aes` replays the committed AES corpora once on each.
+`GSEC_AES_PORTABLE_ONLY` at build time leaves the instruction paths out.
 
 `make bench` prints the AES rows once per implementation the host can run.
 These were measured with GCC 16.2.0 at `-O2` on a 32-thread x86-64 build host
