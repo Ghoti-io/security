@@ -960,6 +960,8 @@ $(eval $(call fuzz-rule,fuzz_aes_ctr,aes_ctr))
 $(eval $(call fuzz-rule,fuzz_aes_gcm,aes_gcm))
 $(eval $(call fuzz-rule,fuzz_chacha20_poly1305,chacha20_poly1305))
 $(eval $(call fuzz-rule,fuzz_x25519,x25519))
+$(eval $(call fuzz-rule,fuzz_mlkem768_decaps,mlkem768_decaps))
+$(eval $(call fuzz-rule,fuzz_mlkem768_ek,mlkem768_ek))
 $(eval $(call fuzz-rule,fuzz_ed25519,ed25519))
 $(eval $(call fuzz-rule,fuzz_ecdh_p256,ecdh_p256))
 $(eval $(call fuzz-rule,fuzz_ecdh_p384,ecdh_p384))
@@ -978,7 +980,7 @@ $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 

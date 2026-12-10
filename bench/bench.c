@@ -255,6 +255,21 @@ int main(int argc, char ** argv) {
   RATE("ecdsa p256 verify", gsec_ecdsa_p256_verify(pub, input, 32, sig));
   RATE("ecdh p384", gsec_ecdh_p384_public(key, pub));
   RATE("ecdsa p384 sign", gsec_ecdsa_p384_sign(key, input, 32, sig));
+  {
+    static unsigned char ek[GSEC_MLKEM768_EK_LEN];
+    static unsigned char dk[GSEC_MLKEM768_DK_LEN];
+    static unsigned char ct[GSEC_MLKEM768_CT_LEN];
+    unsigned char ss[GSEC_MLKEM768_SS_LEN];
+
+    RATE("mlkem768 keygen", gsec_mlkem768_keygen(ek, dk));
+    need(gsec_mlkem768_keygen(ek, dk), "mlkem768 keygen");
+    RATE("mlkem768 encaps", gsec_mlkem768_encaps(ek, sizeof ek, ct, ss));
+    need(gsec_mlkem768_encaps(ek, sizeof ek, ct, ss), "mlkem768 encaps");
+    RATE("mlkem768 decaps", gsec_mlkem768_decaps(dk, sizeof dk, ct,
+        sizeof ct, ss));
+    gsec_wipe(dk, sizeof dk);
+    gsec_wipe(ss, sizeof ss);
+  }
   RATE("pbkdf2-sha256 10000, 8-byte pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, key,
       8, nonce, 16, 10000, tag, 32, NULL));
   RATE("pbkdf2-sha256 1000, 1 KiB pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, input,

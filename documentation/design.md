@@ -365,6 +365,20 @@ the release build did not. `tests/unit/test_mlkem768.cpp` runs each call on a
 stack it painted first and looks for s, sigma, m, r, K and the rejection key
 on it afterwards.
 
+`make bench` prints a row for each of the three calls. Measured with GCC 16.2.0
+at `-O2` on a 32-thread x86-64 build host shared with other work (load average
+1.4 to 2.1), operations per second, the median of three runs; X25519 (one
+scalar multiplication, `gsec_x25519_public`) on the same runs for scale. Key
+generation and encapsulation include the kernel generator call, all three the
+8 KiB scrub, and encapsulation and decapsulation the section 7 checks.
+
+```
+mlkem768 keygen        15950 /s     62.7 us
+mlkem768 encaps        15390 /s     65.0 us
+mlkem768 decaps        12520 /s     79.9 us
+x25519                  3003 /s    333.0 us
+```
+
 A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
 key), is wiped by its caller after that use. The combination of this shared
 secret with X25519's is the TLS library's, not this one's. ML-KEM-512 and
@@ -422,6 +436,26 @@ one for each implemented algorithm, plus equal and wipe. `fuzz_wipe`
 traps if a byte of the wiped region is not zero. `fuzz_sha256` traps if a
 one-shot digest and a streaming digest of the same bytes differ. `make test`
 does not run the fuzzers.
+
+The two ML-KEM-768 harnesses are the exception: `make test` replays their
+seeds, each one whole, at every truncation length and with one bit flipped
+every 41 bytes, through the same function the fuzzer calls, built without
+libFuzzer (`tests/unit/test_fuzz_mlkem768.cpp`). `fuzz_mlkem768_decaps`
+makes a key pair and an honest ciphertext from d, z and m in its input and
+reads the rest as a difference XORed into that ciphertext. It traps unless the
+honest ciphertext gives the encapsulated key, a 1088-byte ciphertext gives
+`GSEC_OK` with the same key twice (the honest key when the difference is zero,
+J(z || c) otherwise), and any other length gives `GSEC_ERR_INVALID` with the
+output wiped. A changed ciphertext that re-encrypted to itself would also be
+accepted, and finding one is the problem the scheme rests on.
+`fuzz_mlkem768_ek` reads its input as an encapsulation key, decodes its
+coefficients itself, and traps unless encapsulation refuses it with
+`GSEC_ERR_CORRUPT` exactly when a coefficient is at least q, refuses every
+other length with `GSEC_ERR_INVALID`, wipes both outputs on either refusal,
+and, for a key it accepts, gives the ciphertext the deterministic
+encapsulation gives for the same m. Their seeds are an
+honest and a rejected ciphertext under keyGen vector 26's seeds, and a valid
+and an over-modulus key from the ACVP encapsulation-key-check set.
 
 Each harness has one hand-built seed, named `*.seed` and derived from the
 vectors. `make fuzz-run-<name>` hands that
