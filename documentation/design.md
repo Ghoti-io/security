@@ -188,10 +188,15 @@ On x86-64, AES-NI with PCLMULQDQ and SSSE3; on Linux arm64, the ARMv8
 cryptographic extensions' AES and PMULL. Init asks the processor once, through
 CPUID or the kernel's hardware capabilities, and records in the context which
 implementation it chose, so a schedule is only ever read by the code that
-wrote it. A processor with one half and not the other (AES without the
-carry-less multiply) gets the portable code: one implementation serves a whole
-context, cipher and GHASH alike. The portable code stays, on every target, and
-is what the instruction paths are tested against.
+wrote it. Every call on a context compares the implementation it names with
+that one answer, and refuses one this processor cannot run with
+`GSEC_ERR_INVALID`: a context copied from another process, or one whose memory
+was overwritten, could otherwise execute an instruction the processor does not
+have, and that ends the process. A processor with one half and not the other
+(AES without the carry-less multiply) gets the portable code: one
+implementation serves a whole context, cipher and GHASH alike. The portable
+code stays, on every target, and is what the instruction paths are tested
+against.
 
 The OS-support half of the decision follows the encoding. The x86 path is
 built with legacy SSE encodings, which need only CR4.OSFXSR, and an x86-64

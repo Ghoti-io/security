@@ -194,6 +194,18 @@ unsigned aes_impl_current(void) {
   return f >= 0 && (uint32_t)f < AES_IMPL_COUNT ? (unsigned)f : detected;
 }
 
+void aes_impl_redetect(const AesCpuFacts * facts) {
+  AesCpuFacts here;
+
+  ensure_detected();
+  if (facts == NULL) {
+    aes_impl_read_facts(&here);
+    facts = &here;
+  }
+  detected = aes_impl_decide(facts);
+  gcu_atomic_int_store(&forced, (int32_t)AES_IMPL_COUNT);
+}
+
 int aes_impl_force(unsigned impl) {
   ensure_detected();
   if (impl == AES_IMPL_AUTO) {

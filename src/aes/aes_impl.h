@@ -143,6 +143,16 @@ unsigned aes_impl_current(void);
 int aes_impl_force(unsigned impl);
 
 /**
+ * For tests: decide again, from @p facts, or from the processor when @p facts
+ * is NULL, and clear any forced choice. The answer is what
+ * aes_impl_usable() and every call on an existing context consult from then
+ * on, so a test can show that a context initialized for an implementation the
+ * facts no longer allow is refused rather than run. Only while no other
+ * thread is in the AES code.
+ */
+void aes_impl_redetect(const AesCpuFacts * facts);
+
+/**
  * Overwrite the stack below the caller's frame, where the calls it just made
  * kept their locals.
  *

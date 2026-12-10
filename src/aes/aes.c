@@ -266,10 +266,15 @@ static void store_state(unsigned char out[AES_BATCH_LEN], uint64_t q[8]) {
   }
 }
 
+/* A context names the code that wrote its schedule, and that code has to be
+ * able to run here: a context copied from another process, or one whose
+ * memory was overwritten, could name instructions this processor does not
+ * have, and executing one would end the process. The answer was read from
+ * the processor once; this only compares with it. */
 int aes_live(const GSEC_Aes * ctx) {
   return ctx->magic == GSEC_AES_MAGIC &&
       (ctx->nrounds == 10u || ctx->nrounds == 12u || ctx->nrounds == 14u) &&
-      aes_impl_built(ctx->impl);
+      (ctx->impl == AES_IMPL_PORTABLE || aes_impl_usable(ctx->impl, NULL));
 }
 
 static void portable_encrypt_batch(const GSEC_Aes * ctx,

@@ -53,6 +53,7 @@
 #define aes_impl_force GHOTIIO_SECURITY(aes_impl_force)
 #define aes_impl_name GHOTIIO_SECURITY(aes_impl_name)
 #define aes_impl_read_facts GHOTIIO_SECURITY(aes_impl_read_facts)
+#define aes_impl_redetect GHOTIIO_SECURITY(aes_impl_redetect)
 #define aes_impl_usable GHOTIIO_SECURITY(aes_impl_usable)
 #define aes_live GHOTIIO_SECURITY(aes_live)
 #define aes_scrub_stack GHOTIIO_SECURITY(aes_scrub_stack)

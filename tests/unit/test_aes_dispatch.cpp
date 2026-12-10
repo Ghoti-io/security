@@ -291,6 +291,81 @@ TEST(AesDispatch, ForcingWhatCannotRunChangesNothing) {
   EXPECT_EQ(aes_impl_current(), before);
 }
 
+/* A context names the code that wrote its schedule. One that names
+ * instructions the processor does not offer is refused, not run: running it
+ * would end the process with an illegal instruction. The facts are changed
+ * under a live context, which on this host still has the instructions, so a
+ * check that is missing shows as a call that succeeds rather than as a
+ * crash. */
+TEST(AesDispatch, AContextForInstructionsTheHostLacksIsRefused) {
+  const unsigned impl = aes_impl_current();
+  if (impl == AES_IMPL_PORTABLE) {
+    GTEST_SKIP() << "this host runs the portable code, so no context here "
+        "names an instruction path";
+  }
+  const unsigned char key[16] = {1, 2, 3};
+  const unsigned char iv[12] = {4, 5, 6};
+  unsigned char block[16] = {7};
+  unsigned char tag[16];
+  GSEC_Aes aes;
+  GSEC_Aes_Gcm gcm;
+  GSEC_Aes_Ctr ctr;
+  ASSERT_EQ(gsec_aes_encrypt_init(&aes, key, sizeof key), GSEC_OK);
+  ASSERT_EQ(gsec_aes_gcm_init(&gcm, key, sizeof key), GSEC_OK);
+  ASSERT_EQ(gsec_aes_ctr_init(&ctr, key, sizeof key, iv, GSEC_AES_CTR_BE),
+      GSEC_OK);
+  ASSERT_EQ(aes.impl, impl);
+
+  AesCpuFacts none{};
+  aes_impl_redetect(&none);
+  EXPECT_FALSE(aes_impl_usable(impl, nullptr));
+  EXPECT_EQ(aes_impl_current(), AES_IMPL_PORTABLE);
+  EXPECT_EQ(gsec_aes_encrypt_block(&aes, block, block), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_aes_decrypt_block(&aes, block, block), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_aes_gcm_seal(&gcm, iv, sizeof iv, nullptr, 0, block,
+      sizeof block, block, tag, sizeof tag), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_aes_gcm_open(&gcm, iv, sizeof iv, nullptr, 0, block,
+      sizeof block, block, tag, sizeof tag), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_aes_ctr_update(&ctr, block, block, sizeof block),
+      GSEC_ERR_INVALID);
+  /* What init chooses now runs. */
+  GSEC_Aes now;
+  ASSERT_EQ(gsec_aes_encrypt_init(&now, key, sizeof key), GSEC_OK);
+  EXPECT_EQ(now.impl, AES_IMPL_PORTABLE);
+  EXPECT_EQ(gsec_aes_encrypt_block(&now, block, block), GSEC_OK);
+
+  aes_impl_redetect(nullptr);
+  EXPECT_EQ(aes_impl_current(), impl);
+  EXPECT_EQ(gsec_aes_encrypt_block(&aes, block, block), GSEC_OK);
+  /* CTR wipes a context it finds it cannot run, so that one stays refused. */
+  EXPECT_EQ(gsec_aes_ctr_update(&ctr, block, block, sizeof block),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_aes_gcm_seal(&gcm, iv, sizeof iv, nullptr, 0, block,
+      sizeof block, block, tag, sizeof tag), GSEC_OK);
+  gsec_aes_encrypt_wipe(&aes);
+  gsec_aes_encrypt_wipe(&now);
+  gsec_aes_gcm_wipe(&gcm);
+  gsec_aes_ctr_wipe(&ctr);
+}
+
+/* A context naming an implementation this build does not contain, or no
+ * implementation at all, is refused. */
+TEST(AesDispatch, AContextNamingNoImplementationHereIsRefused) {
+  const unsigned char key[16] = {1, 2, 3};
+  unsigned char block[16] = {7};
+  for (unsigned impl = 0; impl <= AES_IMPL_COUNT; impl++) {
+    if (aes_impl_usable(impl, nullptr)) {
+      continue;
+    }
+    GSEC_Aes aes;
+    ASSERT_EQ(gsec_aes_encrypt_init(&aes, key, sizeof key), GSEC_OK);
+    aes.impl = impl;
+    EXPECT_EQ(gsec_aes_encrypt_block(&aes, block, block), GSEC_ERR_INVALID)
+        << aes_impl_name(impl);
+    gsec_aes_encrypt_wipe(&aes);
+  }
+}
+
 /* The decision on facts no host has: the operating system's half of it is
  * otherwise tested only on a host where the operating system says no. */
 TEST(AesDispatch, TheDecisionNeedsTheOperatingSystemWhereTheEncodingDoes) {
