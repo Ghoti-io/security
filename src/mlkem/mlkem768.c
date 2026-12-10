@@ -571,6 +571,19 @@ static void wipe_out(void * p, size_t n) {
   }
 }
 
+/* The bytes an input may occupy: the length the caller gave, or the length
+ * the parameter set fixes when that is longer, so a refusal for a wrong
+ * length still knows where the caller's real key or ciphertext could be. */
+static size_t input_span(size_t given, size_t fixed) {
+  return given > fixed ? given : fixed;
+}
+
+/* 1 when the output [out, out + n) shares a byte with the input. A null on
+ * either side shares nothing. */
+static int touches(const void * out, size_t n, const void * in, size_t in_n) {
+  return out != NULL && in != NULL && gsec_ranges_overlap(out, n, in, in_n);
+}
+
 GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
   unsigned char dz[64];
   GSEC_Result result;
@@ -595,41 +608,68 @@ GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
   return GSEC_OK;
 }
 
+/* An output that overlaps an input is refused before anything is written,
+ * and the refusal wipes only the outputs that overlap no input: a wipe
+ * through an alias would destroy the caller's key. Once past the first
+ * check no output overlaps an input, so every later failure wipes both. */
 GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
     void * ss) {
+  /* The key checked is the key used (section 7.2): the caller's memory is
+   * read once, into this copy, and both the check and the encryption read
+   * the copy. */
+  unsigned char key[GSEC_MLKEM768_EK_LEN];
   unsigned char m[32];
+  size_t ek_span = input_span(ek_len, GSEC_MLKEM768_EK_LEN);
+  int ct_in = touches(ct, GSEC_MLKEM768_CT_LEN, ek, ek_span);
+  int ss_in = touches(ss, GSEC_MLKEM768_SS_LEN, ek, ek_span);
   GSEC_Result result;
 
-  if (ek == NULL || ct == NULL || ss == NULL ||
+  if (ek == NULL || ct == NULL || ss == NULL || ct_in || ss_in ||
       gsec_ranges_overlap(ct, GSEC_MLKEM768_CT_LEN, ss, GSEC_MLKEM768_SS_LEN) ||
       ek_len != GSEC_MLKEM768_EK_LEN) {
-    wipe_out(ct, GSEC_MLKEM768_CT_LEN);
-    wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+    if (!ct_in) {
+      wipe_out(ct, GSEC_MLKEM768_CT_LEN);
+    }
+    if (!ss_in) {
+      wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+    }
     return GSEC_ERR_INVALID;
   }
-  if (!mlkem768_check_ek((const unsigned char *)ek)) {
+  memcpy(key, ek, sizeof key);
+  if (!mlkem768_check_ek(key)) {
+    gsec_wipe(key, sizeof key);
     gsec_wipe(ct, GSEC_MLKEM768_CT_LEN);
     gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
     return GSEC_ERR_CORRUPT;
   }
   result = gsec_random_bytes(m, sizeof m, NULL);
   if (result != GSEC_OK) {
+    gsec_wipe(key, sizeof key);
     gsec_wipe(m, sizeof m);
     gsec_wipe(ct, GSEC_MLKEM768_CT_LEN);
     gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
     return result;
   }
-  mlkem768_encaps_internal((const unsigned char *)ek, m, (unsigned char *)ss,
-      (unsigned char *)ct);
+  mlkem768_encaps_internal(key, m, (unsigned char *)ss, (unsigned char *)ct);
+  gsec_wipe(key, sizeof key);
   gsec_wipe(m, sizeof m);
   return GSEC_OK;
 }
 
+/* The same rule: ss overlapping the key or the ciphertext is refused, and
+ * then ss is left as it is, because it is the caller's key or ciphertext. */
 GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
     const void * ct, size_t ct_len, void * ss) {
-  if (dk == NULL || ct == NULL || ss == NULL ||
+  int ss_in = touches(ss, GSEC_MLKEM768_SS_LEN, dk,
+      input_span(dk_len, GSEC_MLKEM768_DK_LEN)) ||
+      touches(ss, GSEC_MLKEM768_SS_LEN, ct,
+      input_span(ct_len, GSEC_MLKEM768_CT_LEN));
+
+  if (dk == NULL || ct == NULL || ss == NULL || ss_in ||
       ct_len != GSEC_MLKEM768_CT_LEN || dk_len != GSEC_MLKEM768_DK_LEN) {
-    wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+    if (!ss_in) {
+      wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+    }
     return GSEC_ERR_INVALID;
   }
   if (!mlkem768_check_dk((const unsigned char *)dk)) {

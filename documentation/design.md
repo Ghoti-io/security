@@ -153,8 +153,8 @@ crash rather than a silent corruption.
 | `gsec_bcrypt`, `gsec_bcrypt_2a`, `gsec_bcrypt_2x` | `$2b$`, which is also `$2y$`; the other two check a `$2a$` and a `$2x$` hash. The salt is the caller's 16 bytes and the cost is log2 of the round count. A password past 72 bytes is `GSEC_ERR_INVALID` rather than silently truncated. The output is the 24-byte ciphertext, not a modular-crypt string. The key schedule indexes from the password, so this is not in the gate. |
 | `gsec_argon2`, `gsec_argon2_version`, `gsec_argon2_phc`, `gsec_argon2_phc_verify` | RFC 9106 at version 0x13, with Argon2id the type for a new store. `gsec_argon2_version` also takes 0x10 to check an old hash, and a PHC string with no version is read as that version. The salt is at least 8 bytes, and the cost parameters are public. Argon2d, and Argon2id after the first half of the first pass, index from the password, so none of the three is in the gate. |
 | `gsec_mlkem768_keygen` | FIPS 203 ML-KEM-768 key generation, with d and z from the kernel generator. The encapsulation key is 1184 bytes and the decapsulation key 2400. Outputs that overlap are `GSEC_ERR_INVALID`; a generator failure is `GSEC_ERR_IO`. Both outputs are wiped on any failure. |
-| `gsec_mlkem768_encaps` | Encapsulation to a peer's key, with m from the kernel generator: a 1088-byte ciphertext and a 32-byte shared secret. A key of the wrong length is `GSEC_ERR_INVALID`, and one with a coefficient not below q (the modulus check of section 7.2) is `GSEC_ERR_CORRUPT`. Both outputs are wiped on any failure. They may overlap the key, not each other. |
-| `gsec_mlkem768_decaps` | Decapsulation. A key or ciphertext of the wrong length is `GSEC_ERR_INVALID`; a key whose stored hash is not the hash of its encapsulation key (section 7.3) is `GSEC_ERR_CORRUPT`. A ciphertext that does not re-encrypt is not an error: the result is the implicit-rejection key J(z ‖ c), chosen by a mask, so neither the return value nor the time says which. The output is wiped on failure and may overlap either input. |
+| `gsec_mlkem768_encaps` | Encapsulation to a peer's key, with m from the kernel generator: a 1088-byte ciphertext and a 32-byte shared secret. A key of the wrong length is `GSEC_ERR_INVALID`, and one with a coefficient not below q (the modulus check of section 7.2) is `GSEC_ERR_CORRUPT`. Neither output may overlap the key or the other output (`GSEC_ERR_INVALID`, and the key is left as it was); both are wiped on any other failure. The key is copied once, and the copy is what is checked and used. |
+| `gsec_mlkem768_decaps` | Decapsulation. A key or ciphertext of the wrong length is `GSEC_ERR_INVALID`; a key whose stored hash is not the hash of its encapsulation key (section 7.3) is `GSEC_ERR_CORRUPT`. A ciphertext that does not re-encrypt is not an error: the result is the implicit-rejection key J(z ‖ c), chosen by a mask, so neither the return value nor the time says which. The output may not overlap either input (`GSEC_ERR_INVALID`, and the input is left as it was); it is wiped on any other failure. |
 | `gsec_allocator_default` | cutil's default allocator. |
 | `gsec_limits_default` | Fills the default caps. NULL is ignored. |
 | `gsec_result_string` | Static string, including for a value outside the enum. |
@@ -378,6 +378,27 @@ mlkem768 encaps        15390 /s     65.0 us
 mlkem768 decaps        12520 /s     79.9 us
 x25519                  3003 /s    333.0 us
 ```
+
+No output of the three calls may share a byte with an input or with the
+other output. Until 2026-12-10 an output was allowed to overlap an input,
+and that combined badly with the rule that a failed call wipes its outputs:
+a shared secret placed over z inside the decapsulation key, given a
+ciphertext of the wrong length, zeroed z, which made every later rejection
+key J(0 || c) and so public (algorithm 18 makes z secret, and section 3.2
+says why it must stay so); placed over the encryption key s it made every
+later ciphertext fail silently; and encapsulation zeroed the caller's
+encapsulation key on a refusal. Now an overlap is refused before anything is
+written, and the refusal wipes only an output that overlaps no input, so no
+failure writes to a byte the caller gave as input. A wrong length does not
+hide an overlap: the input is taken to span the longer of the length given
+and the length the parameter set fixes. Keeping any of the old permissions
+would mean a failure that leaves an output unwiped, which is the other half
+of the same contract, so none was kept.
+
+Encapsulation copies the caller's key once, checks the copy, and encrypts to
+the copy, so the key used is the key section 7.2 checked even if the
+caller's memory changes during the call (the test changes it from inside the
+draw of m, the one moment between check and use it can reach).
 
 A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
 key), is wiped by its caller after that use. The combination of this shared

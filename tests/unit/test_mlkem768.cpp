@@ -494,66 +494,103 @@ TEST(Mlkem768, WrongLengthsAndNullsAreInvalid) {
   EXPECT_TRUE(all_zero(ek.data(), kEk));
 }
 
-/* The header's aliasing rules. Outputs may overlap inputs, and the answer is
- * the one separate buffers give; outputs may not overlap each other. */
-TEST(Mlkem768, AliasingIsAsDocumented) {
+/* The header's aliasing rule: no output may share a byte with an input or
+ * with the other output. Each shape is refused with GSEC_ERR_INVALID, leaves
+ * every input byte as it was, and wipes only the outputs that overlap no
+ * input. Each shape is tried on each way the call can fail: an otherwise
+ * good call, a wrong length, a key the section 7 check refuses, and a null.
+ * Afterwards the key pair still works, so nothing secret was changed. */
+TEST(Mlkem768, OverlapsAreRefusedAndInputsKept) {
   Fixture f(6);
-  /* Encapsulation writing over its own key: ct at the start of ek, and ss
-   * at the end. The internal function with the same m gives what to
-   * compare. */
+  /* Encapsulation: ct and ss placed over ek. ek sits at the start of a
+   * buffer long enough to hold an output that starts inside it. */
   {
-    Bytes buf(kEk + kCt);
-    std::copy(f.ek.begin(), f.ek.end(), buf.begin());
-    Bytes ss(kSs);
-    ASSERT_EQ(gsec_mlkem768_encaps(buf.data(), kEk, buf.data(), ss.data()),
-        GSEC_OK);
-    Bytes ct(buf.begin(), buf.begin() + kCt);
-    Bytes check(kSs);
-    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
-        check.data()), GSEC_OK);
-    EXPECT_EQ(ss, check);
-  }
-  {
+    Bytes bad_ek = f.ek;
+    bad_ek[0] = 0xff;
+    bad_ek[1] |= 0x0f;  /* the first coefficient is 4095 */
+    for (const Bytes * key : {&f.ek, &bad_ek}) {
+      for (size_t len : {kEk, kEk - 1, kEk + 1, size_t(0)}) {
+        for (size_t at : {size_t(0), size_t(1), kEk / 2, kEk - kSs, kEk - 1}) {
+          for (int which = 0; which < 2; which++) {
+            SCOPED_TRACE("ek " + std::string(key == &f.ek ? "good" : "bad") +
+                ", ek_len " + std::to_string(len) + ", " +
+                (which == 0 ? "ct" : "ss") + " at ek+" + std::to_string(at));
+            Bytes buf(kEk + kCt + kSs, 0xee);
+            std::copy(key->begin(), key->end(), buf.begin());
+            Bytes other(which == 0 ? kSs : kCt, 0xee);
+            unsigned char * in_ek = buf.data() + at;
+            unsigned char * ct = which == 0 ? in_ek : other.data();
+            unsigned char * ss = which == 0 ? other.data() : in_ek;
+            EXPECT_EQ(gsec_mlkem768_encaps(buf.data(), len, ct, ss),
+                GSEC_ERR_INVALID);
+            EXPECT_TRUE(std::equal(key->begin(), key->end(), buf.begin()))
+                << "the caller's ek was changed";
+            EXPECT_TRUE(all_zero(other.data(), other.size()))
+                << "the output that overlaps nothing was not wiped";
+          }
+        }
+      }
+    }
+    /* A null beside an overlapping output: the overlap still governs. */
     Bytes buf = f.ek;
-    Bytes ct(kCt);
-    ASSERT_EQ(gsec_mlkem768_encaps(buf.data(), kEk, ct.data(),
-        buf.data() + kEk - kSs), GSEC_OK);
-    Bytes ss(buf.end() - kSs, buf.end());
-    Bytes check(kSs);
-    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
-        check.data()), GSEC_OK);
-    EXPECT_EQ(ss, check);
+    EXPECT_EQ(gsec_mlkem768_encaps(buf.data(), kEk, buf.data(), nullptr),
+        GSEC_ERR_INVALID);
+    EXPECT_EQ(buf, f.ek);
+    EXPECT_EQ(gsec_mlkem768_encaps(buf.data(), kEk, nullptr, buf.data() + 9),
+        GSEC_ERR_INVALID);
+    EXPECT_EQ(buf, f.ek);
   }
-  /* Decapsulation into its own ciphertext, and into its own key. */
+  /* Decapsulation: ss placed over dk (in dk_PKE, the embedded ek, its hash
+   * and z) and over ct. */
   {
-    Bytes ct = f.ct;
-    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
-        ct.data() + 100), GSEC_OK);
-    EXPECT_TRUE(std::equal(f.key.begin(), f.key.end(), ct.begin() + 100));
+    Bytes stale = f.dk;
+    stale[1152] ^= 1;  /* fails the hash check */
+    const size_t dk_at[] = {0, 1, 1151, 1152, 2336, 2368, kDk - kSs,
+        kDk - 1};
+    for (const Bytes * key : {&f.dk, &stale}) {
+      for (size_t dk_len : {kDk, kDk - 1, kDk + 1}) {
+        for (size_t ct_len : {kCt, kCt - 1, size_t(0)}) {
+          for (size_t at : dk_at) {
+            SCOPED_TRACE("dk " + std::string(key == &f.dk ? "good" : "stale") +
+                ", dk_len " + std::to_string(dk_len) + ", ct_len " +
+                std::to_string(ct_len) + ", ss at dk+" + std::to_string(at));
+            Bytes buf(kDk + kSs, 0xee);
+            std::copy(key->begin(), key->end(), buf.begin());
+            EXPECT_EQ(gsec_mlkem768_decaps(buf.data(), dk_len, f.ct.data(),
+                ct_len, buf.data() + at), GSEC_ERR_INVALID);
+            EXPECT_TRUE(std::equal(key->begin(), key->end(), buf.begin()))
+                << "the caller's dk was changed";
+          }
+          for (size_t at : {size_t(0), size_t(100), kCt - kSs, kCt - 1}) {
+            SCOPED_TRACE("ss at ct+" + std::to_string(at) + ", ct_len " +
+                std::to_string(ct_len));
+            Bytes buf(kCt + kSs, 0xee);
+            std::copy(f.ct.begin(), f.ct.end(), buf.begin());
+            EXPECT_EQ(gsec_mlkem768_decaps(key->data(), dk_len, buf.data(),
+                ct_len, buf.data() + at), GSEC_ERR_INVALID);
+            EXPECT_TRUE(std::equal(f.ct.begin(), f.ct.end(), buf.begin()))
+                << "the caller's ct was changed";
+          }
+        }
+      }
+    }
+    Bytes buf = f.dk;
+    EXPECT_EQ(gsec_mlkem768_decaps(buf.data(), kDk, nullptr, kCt,
+        buf.data() + 2368), GSEC_ERR_INVALID);
+    EXPECT_EQ(buf, f.dk);
   }
-  {
-    Bytes dk = f.dk;
-    ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
-        dk.data() + 2368), GSEC_OK);
-    EXPECT_TRUE(std::equal(f.key.begin(), f.key.end(), dk.begin() + 2368));
-  }
-  /* The same for a rejected ciphertext, whose key is J(z || c): z and c are
-   * both read before the result is written over them. */
-  {
-    Bytes ct = f.ct;
-    ct[0] ^= 1;
-    Bytes want = j_hash(Bytes(f.dk.end() - 32, f.dk.end()), ct);
-    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
-        ct.data()), GSEC_OK);
-    EXPECT_TRUE(std::equal(want.begin(), want.end(), ct.begin()));
-    Bytes dk = f.dk;
-    ct = f.ct;
-    ct[0] ^= 1;
-    ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, ct.data(), kCt,
-        dk.data() + kDk - 32), GSEC_OK);
-    EXPECT_TRUE(std::equal(want.begin(), want.end(), dk.end() - 32));
-  }
-  /* Overlapping outputs. */
+  /* The key pair was never changed: it still decapsulates, and a rejected
+   * ciphertext still gives J(z || c) with the real z. */
+  Bytes ss(kSs);
+  ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, f.ct.data(), kCt,
+      ss.data()), GSEC_OK);
+  EXPECT_EQ(ss, f.key);
+  Bytes flipped = f.ct;
+  flipped[0] ^= 1;
+  ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, flipped.data(), kCt,
+      ss.data()), GSEC_OK);
+  EXPECT_EQ(ss, j_hash(Bytes(f.dk.end() - 32, f.dk.end()), flipped));
+  /* Outputs overlapping each other. */
   {
     Bytes buf(kEk + kDk, 0xee);
     EXPECT_EQ(gsec_mlkem768_keygen(buf.data(), buf.data() + kEk - 1),
@@ -572,6 +609,20 @@ TEST(Mlkem768, AliasingIsAsDocumented) {
     EXPECT_EQ(gsec_mlkem768_encaps(f.ek.data(), kEk, buf.data(),
         buf.data() + kCt), GSEC_OK);
   }
+  /* Adjacent but not overlapping is accepted, on both sides of each input. */
+  {
+    Bytes buf(kCt + kEk + kSs);
+    std::copy(f.ek.begin(), f.ek.end(), buf.begin() + kCt);
+    EXPECT_EQ(gsec_mlkem768_encaps(buf.data() + kCt, kEk, buf.data(),
+        buf.data() + kCt + kEk), GSEC_OK);
+    Bytes dbuf(kSs + kDk + kSs);
+    std::copy(f.dk.begin(), f.dk.end(), dbuf.begin() + kSs);
+    EXPECT_EQ(gsec_mlkem768_decaps(dbuf.data() + kSs, kDk, f.ct.data(), kCt,
+        dbuf.data()), GSEC_OK);
+    EXPECT_EQ(gsec_mlkem768_decaps(dbuf.data() + kSs, kDk, f.ct.data(), kCt,
+        dbuf.data() + kSs + kDk), GSEC_OK);
+    EXPECT_TRUE(std::equal(f.key.begin(), f.key.end(), dbuf.begin()));
+  }
 }
 
 #if defined(__linux__)
@@ -580,14 +631,69 @@ TEST(Mlkem768, AliasingIsAsDocumented) {
  * the system call unless a test has asked it to fail. */
 namespace {
 bool g_fail_random = false;
+/* Bytes to hand out instead of the kernel's, for a test that must know
+ * what the call drew. */
+const unsigned char * g_supply = nullptr;
+size_t g_supply_left = 0;
+/* Run once, inside the next draw: the moment between encapsulation's key
+ * check and its use of the key. */
+void (*g_during_draw)() = nullptr;
 }  /* namespace */
 
 extern "C" ssize_t getrandom(void * buf, size_t n, unsigned flags) {
+  if (g_during_draw != nullptr) {
+    void (*hook)() = g_during_draw;
+    g_during_draw = nullptr;
+    hook();
+  }
   if (g_fail_random) {
     errno = EIO;
     return -1;
   }
+  if (g_supply != nullptr) {
+    size_t k = std::min(n, g_supply_left);
+    std::memcpy(buf, g_supply, k);
+    g_supply += k;
+    g_supply_left -= k;
+    if (g_supply_left == 0) {
+      g_supply = nullptr;
+    }
+    return static_cast<ssize_t>(k);
+  }
   return static_cast<ssize_t>(syscall(SYS_getrandom, buf, n, flags));
+}
+
+namespace {
+unsigned char * g_caller_ek = nullptr;
+void corrupt_caller_ek() {
+  /* The first coefficient becomes 4095, which the modulus check refuses,
+   * and a byte of rho changes, which changes the matrix. */
+  g_caller_ek[0] = 0xff;
+  g_caller_ek[1] |= 0x0f;
+  g_caller_ek[kEk - 1] ^= 0x80;
+}
+}  /* namespace */
+
+/* Section 7.2 holds for the key that is used: the caller's key is changed
+ * during the draw of m, after the check, and the ciphertext is still the one
+ * the checked key gives. The draw is the one moment between check and use
+ * that a test can reach. */
+TEST(Mlkem768, TheKeyCheckedIsTheKeyUsed) {
+  Fixture f(9);
+  Bytes ek = f.ek;
+  Bytes ct(kCt);
+  Bytes ss(kSs);
+  g_caller_ek = ek.data();
+  g_during_draw = corrupt_caller_ek;
+  g_supply = f.m.data();
+  g_supply_left = f.m.size();
+  ASSERT_EQ(gsec_mlkem768_encaps(ek.data(), kEk, ct.data(), ss.data()),
+      GSEC_OK);
+  ASSERT_EQ(g_during_draw, nullptr) << "the hook did not run";
+  ASSERT_NE(ek, f.ek) << "the hook did not change the key";
+  EXPECT_EQ(ct, f.ct);
+  EXPECT_EQ(ss, f.key);
+  EXPECT_EQ(mlkem768_check_ek(ek.data()), 0);
 }
 
 TEST(Mlkem768, GeneratorFailureWipesEveryOutput) {

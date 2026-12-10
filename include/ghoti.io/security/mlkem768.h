@@ -42,10 +42,13 @@
  * hash of the ciphertext and the key's secret z, so the result does not tell
  * a peer whether the ciphertext was well formed.
  *
- * Every output is wiped when a call fails. An output may share memory with an
- * input, since nothing is written until every input has been read; two outputs
- * of one call may not share memory, and a call that is given overlapping
- * outputs returns ::GSEC_ERR_INVALID.
+ * No output may share a byte with an input or with another output of the same
+ * call. A call given such an overlap returns ::GSEC_ERR_INVALID before it
+ * writes anything, and then wipes only the outputs that overlap no input, so
+ * a refused call never changes a key or ciphertext it was given. For a
+ * length that is wrong, the input is taken to span the longer of the length
+ * given and the length the parameter set fixes. Every other failure wipes
+ * every output.
  *
  * A key pair used once, as TLS uses one, is wiped by the caller after that use
  * (::gsec_wipe on the decapsulation key). The decapsulation key and the shared
@@ -91,14 +94,15 @@ GSEC_API GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk);
  *
  * @param ek The peer's encapsulation key.
  * @param ek_len Its length; anything but ::GSEC_MLKEM768_EK_LEN fails.
- * @param ct Receives the ciphertext, ::GSEC_MLKEM768_CT_LEN bytes. May overlap
- *   @p ek.
- * @param ss Receives the shared secret, ::GSEC_MLKEM768_SS_LEN bytes. May
- *   overlap @p ek, not @p ct.
- * @return ::GSEC_OK; ::GSEC_ERR_INVALID for a null argument, overlapping
- *   outputs, or a wrong length; ::GSEC_ERR_CORRUPT when a coefficient of the
+ * @param ct Receives the ciphertext, ::GSEC_MLKEM768_CT_LEN bytes. Must not
+ *   overlap @p ek or @p ss.
+ * @param ss Receives the shared secret, ::GSEC_MLKEM768_SS_LEN bytes. Must
+ *   not overlap @p ek or @p ct.
+ * @return ::GSEC_OK; ::GSEC_ERR_INVALID for a null argument, an overlap, or a
+ *   wrong length; ::GSEC_ERR_CORRUPT when a coefficient of the
  *   key is not below q; or ::GSEC_ERR_IO when the kernel generator failed.
- *   @p ct and @p ss are wiped on failure.
+ *   @p ct and @p ss are wiped on failure, except one that overlaps @p ek.
+ *   The key is copied once, and the copy is both checked and used.
  */
 GSEC_API GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len,
     void * ct, void * ss);
@@ -111,12 +115,13 @@ GSEC_API GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len,
  * @param dk_len Its length; anything but ::GSEC_MLKEM768_DK_LEN fails.
  * @param ct The ciphertext.
  * @param ct_len Its length; anything but ::GSEC_MLKEM768_CT_LEN fails.
- * @param ss Receives the shared secret, ::GSEC_MLKEM768_SS_LEN bytes. May
- *   overlap @p dk or @p ct.
+ * @param ss Receives the shared secret, ::GSEC_MLKEM768_SS_LEN bytes. Must
+ *   not overlap @p dk or @p ct.
  * @return ::GSEC_OK, for a ciphertext that decrypts and for one that does not;
- *   ::GSEC_ERR_INVALID for a null argument or a wrong length; or
+ *   ::GSEC_ERR_INVALID for a null argument, an overlap, or a wrong length; or
  *   ::GSEC_ERR_CORRUPT when the key's stored hash is not the hash of its
- *   encapsulation key. @p ss is wiped on failure.
+ *   encapsulation key. @p ss is wiped on failure, except when it overlaps
+ *   @p dk or @p ct.
  */
 GSEC_API GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
     const void * ct, size_t ct_len, void * ss);
