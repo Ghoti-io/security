@@ -212,11 +212,18 @@ The algorithms in the tables above are implemented. Known-answer files are in
 2026-09-29, which is not a real Windows machine; the suite repository's
 `tools/xwin/` (https://github.com/Ghoti-io/suite) is how.
 
-`make test` is 120 tests and ten gates. `make test-asan`, `make test-valgrind`
-and `make check-oracle` are clean, and every fuzz harness runs without a trap -
+`make test` is 40 test programs, 233 tests and seventeen gates, measured at
+`4d99475` on 2026-12-10 with GCC 16.2.0: 216 tests passed and 17 skipped, the
+arm64 AES implementation's, which an x86-64 host cannot run. `make
+check-oracle` is clean at that commit, ML-KEM-768 included. `make test-asan`
+and `make test-valgrind` were clean before ML-KEM-768 and SHA-3 were added
+(2026-12-10), and every fuzz harness then in the library ran without a trap -
 which means something it did not mean before 2026-09-28, because the fuzz build
 now turns undefined behaviour into a failing run rather than a printed
-diagnostic and a zero exit.
+diagnostic and a zero exit. Owed: ML-KEM-768 and SHA-3 under `make
+test-asan` and `make test-valgrind`, and a fuzz campaign for the two ML-KEM-768
+harnesses, which have run only as `make test`'s seed replay and as short
+libFuzzer runs.
 
 The library was audited on 2026-09-28 by a reader who had not written it, and
 the findings were fixed in the fifteen commits from `6b268eb` to `c4112a7`.

@@ -12,10 +12,11 @@
 
     shake_squeeze_vec.py > tests/data/vectors/shake_squeeze.vec
 
-NIST's ACVP SHAKE sets ask for at most 512 bits of output, which is less than
-one block of either function (168 bytes for SHAKE128, 136 for SHAKE256), so
-they never reach a second permutation of the squeeze. ML-KEM's SampleNTT
-squeezes SHAKE128 a block at a time for as long as its rejection loop needs.
+NIST's ACVP SHAKE128 set asks for at most 512 bits of output, less than one
+168-byte block, so it never reaches a second permutation of the squeeze; the
+SHAKE256 set asks for up to 4096 bits, almost four of its 136-byte blocks,
+but only in one call. ML-KEM's SampleNTT squeezes SHAKE128 a block at a time
+for as long as its rejection loop needs.
 This file is a second source for that: outputs of one, two, several and a
 fraction of blocks, around each block edge, for messages around the rate,
 including the 34-byte rho || j || i that SampleNTT absorbs. The messages are

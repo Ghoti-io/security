@@ -145,8 +145,9 @@ TEST(Sha3, Shake256MatchesAcvp) {
   EXPECT_EQ(run_xof("shake256.vec", "shake256", shake256), 237u);
 }
 
-/* Outputs longer than a block, which no ACVP SHAKE case asks for (512 bits
- * at most), from a second source: Python's hashlib, by
+/* Outputs longer than a block, which no ACVP SHAKE128 case asks for (512
+ * bits at most; SHAKE256's go to 4096 bits, in one call), from a second
+ * source: Python's hashlib, by
  * tools/shake_squeeze_vec.py. Each is taken in one call, and through the
  * streaming sponge squeezed in pieces of 1, 7, rate - 1, rate and rate + 1
  * bytes, which is how SampleNTT reads SHAKE128: a block at a time, for as

@@ -332,10 +332,11 @@ branch, a table entry or a division's running time. The matrix A is sampled
 an entry at a time where it is used and never stored, which samples it as
 often as storing it would and keeps 4.5 KiB off the stack. SHA3-256,
 SHA3-512, SHAKE128 and SHAKE256 are one Keccak-f[1600] in `src/sha3/`,
-internal to the library, and judged by NIST's ACVP sets for all four. Those
-sets ask SHAKE for at most 512 bits, less than one block, so they never reach
-a second permutation of the squeeze, which SampleNTT reads a block at a time
-for as long as its loop runs. `shake_squeeze.vec` is the second source for
+internal to the library, and judged by NIST's ACVP sets for all four. The
+SHAKE128 set asks for at most 512 bits, less than one block, so it never
+reaches a second permutation of the squeeze, which SampleNTT reads a block at
+a time for as long as its loop runs; SHAKE256's goes to 4096 bits, but each in
+one call. `shake_squeeze.vec` is the second source for
 that: outputs of up to five blocks and three bytes from Python's hashlib,
 written by `tools/shake_squeeze_vec.py` and pinned in the vector manifest,
 compared both in one call and squeezed in pieces that straddle every block
