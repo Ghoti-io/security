@@ -184,12 +184,12 @@ length across the four-block boundary.
 
 ### The instruction paths
 
-On x86-64, AES-NI with PCLMULQDQ and SSSE3; on Linux arm64, the ARMv8
-cryptographic extensions' AES and PMULL. Init asks the processor once, through
-CPUID or the kernel's hardware capabilities, and records in the context which
-implementation it chose, so a schedule is only ever read by the code that
-wrote it. Every call on a context compares the implementation it names with
-that one answer, and refuses one this processor cannot run with
+On x86-64, AES-NI with PCLMULQDQ and SSSE3; on little-endian Linux arm64, the
+ARMv8 cryptographic extensions' AES and PMULL. Init asks the processor once,
+through CPUID or the kernel's hardware capabilities, and records in the
+context which implementation it chose, so a schedule is only ever read by the
+code that wrote it. Every call on a context compares the implementation it
+names with that one answer, and refuses one this processor cannot run with
 `GSEC_ERR_INVALID`: a context copied from another process, or one whose memory
 was overwritten, could otherwise execute an instruction the processor does not
 have, and that ends the process. A processor with one half and not the other
@@ -205,7 +205,9 @@ encodings (`-mavx` and above) also requires CPUID.OSXSAVE and XCR0 bits 1 and
 2, as the Intel SDM's table 2-21 says. On arm64 the kernel's `HWCAP_AES` and
 `HWCAP_PMULL` are the operating system's statement, and are all that is read.
 macOS and Windows on arm64 build the portable code; their own detection is
-planned, not done. 32-bit and big-endian targets build the portable code only.
+planned, not done. 32-bit and big-endian targets build the portable code only,
+big-endian arm64 included: the arm64 path takes its lane order from
+little-endian loads and has been run only little-endian.
 
 The key schedule is the portable one, expanded without tables, stored as FIPS
 197's bytes; the decryption keys for the equivalent inverse cipher are its

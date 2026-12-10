@@ -25,8 +25,8 @@
  *
  * The portable substitution is a fixed sequence of AND and XOR on bit planes.
  * Where the processor has AES instructions (AES-NI on x86-64, the ARMv8
- * Cryptographic Extension on Linux arm64), init chooses them at run time
- * instead, and the result is the same. On either path a key byte and a block byte are
+ * Cryptographic Extension on little-endian Linux arm64), init chooses them at
+ * run time instead, and the result is the same. On either path a key byte and a block byte are
  * not a branch condition and not a table index. The round number is public,
  * because it follows the key length.
  *

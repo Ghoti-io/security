@@ -28,7 +28,7 @@
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <cpuid.h>
 #endif
-#if defined(__aarch64__) && defined(__linux__)
+#if defined(__aarch64__) && defined(__AARCH64EL__) && defined(__linux__)
 #include <sys/auxv.h>
 #endif
 #if !defined(_WIN32)
@@ -195,7 +195,7 @@ unsigned expected_on_this_host(std::string * said) {
     }
   }
   return aes && pclmul && ssse3 ? AES_IMPL_X86 : AES_IMPL_PORTABLE;
-#elif defined(__aarch64__) && defined(__linux__)
+#elif defined(__aarch64__) && defined(__AARCH64EL__) && defined(__linux__)
   unsigned long caps = getauxval(AT_HWCAP);
   bool aes = (caps & (1ul << 3)) != 0;
   bool pmull = (caps & (1ul << 4)) != 0;
@@ -237,7 +237,7 @@ TEST(AesDispatch, ThisTargetBuildsItsInstructionPath) {
 #else
   EXPECT_FALSE(aes_impl_built(AES_IMPL_X86));
 #endif
-#if defined(__aarch64__) && defined(__linux__)
+#if defined(__aarch64__) && defined(__AARCH64EL__) && defined(__linux__)
   EXPECT_TRUE(aes_impl_built(AES_IMPL_ARM));
 #else
   EXPECT_FALSE(aes_impl_built(AES_IMPL_ARM));

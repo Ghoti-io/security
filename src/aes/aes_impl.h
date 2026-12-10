@@ -67,14 +67,20 @@
 #define AES_IMPL_AUTO 0xffffffffu
 
 /* Whether this build contains each instruction path. Only the target it
- * runs on can: the x86-64 path on x86-64, the arm64 path on arm64, both with
- * a compiler that knows the target attribute. GSEC_AES_PORTABLE_ONLY leaves
- * both out. */
+ * runs on can: the x86-64 path on x86-64, the arm64 path on little-endian
+ * arm64 Linux, both with a compiler that knows the target attribute.
+ * GSEC_AES_PORTABLE_ONLY leaves both out.
+ *
+ * The arm64 path moves blocks and GHASH words between memory and vector
+ * registers by lanes whose order it takes from a little-endian load, and it
+ * has been run only little-endian, so a big-endian arm64 build (aarch64_be,
+ * which has no __AARCH64EL__) gets the portable code. */
 #if !defined(GSEC_AES_PORTABLE_ONLY) && defined(__x86_64__) && \
     (defined(__GNUC__) || defined(__clang__))
 #define AES_HAVE_X86 1
 #endif
 #if !defined(GSEC_AES_PORTABLE_ONLY) && defined(__aarch64__) && \
+    defined(__AARCH64EL__) && \
     (defined(__GNUC__) || defined(__clang__)) && defined(__linux__)
 #define AES_HAVE_ARM 1
 #endif
