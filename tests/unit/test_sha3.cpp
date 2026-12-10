@@ -18,6 +18,7 @@ extern "C" {
 #include "../../src/sha3/sha3.h"
 }
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -142,6 +143,53 @@ TEST(Sha3, Shake128MatchesAcvp) {
 
 TEST(Sha3, Shake256MatchesAcvp) {
   EXPECT_EQ(run_xof("shake256.vec", "shake256", shake256), 237u);
+}
+
+/* Outputs longer than a block, which no ACVP SHAKE case asks for (512 bits
+ * at most), from a second source: Python's hashlib, by
+ * tools/shake_squeeze_vec.py. Each is taken in one call, and through the
+ * streaming sponge squeezed in pieces of 1, 7, rate - 1, rate and rate + 1
+ * bytes, which is how SampleNTT reads SHAKE128: a block at a time, for as
+ * long as it needs. */
+TEST(Sha3, MultiBlockSqueezeMatchesASecondSource) {
+  std::vector<VecCase> cases;
+  std::string error;
+  ASSERT_TRUE(gsectest::read_vec("shake_squeeze.vec", "shake_squeeze",
+      {"fn", "msg", "md", "outlen"}, {}, &cases, &error)) << error;
+  size_t ran = 0;
+  size_t past_two_blocks = 0;
+  for (const VecCase & c : cases) {
+    SCOPED_TRACE(c.name);
+    const std::string & fn = c.one("fn");
+    ASSERT_TRUE(fn == "shake128" || fn == "shake256") << fn;
+    size_t rate = fn == "shake128" ? SHAKE128_RATE : SHAKE256_RATE;
+    Bytes msg = gsectest::vec_bytes(c, "msg");
+    Bytes want = gsectest::vec_bytes(c, "md");
+    ASSERT_EQ(std::stoul(c.one("outlen")), want.size() * 8);
+    Bytes got(want.size());
+    (fn == "shake128" ? shake128 : shake256)(msg.data(), msg.size(),
+        got.data(), got.size());
+    EXPECT_EQ(got, want) << "one call";
+    for (size_t piece : {size_t(1), size_t(7), rate - 1, rate, rate + 1}) {
+      Sha3 s;
+      sha3_init(&s, rate, SHAKE_DOMAIN);
+      sha3_absorb(&s, msg.data(), msg.size());
+      sha3_finish(&s);
+      Bytes streamed(want.size());
+      for (size_t at = 0; at < streamed.size(); at += piece) {
+        sha3_squeeze(&s, streamed.data() + at,
+            std::min(piece, streamed.size() - at));
+      }
+      sha3_wipe(&s);
+      EXPECT_EQ(streamed, want) << "pieces of " << piece;
+    }
+    if (want.size() > 2 * rate) {
+      past_two_blocks++;
+    }
+    ran++;
+  }
+  EXPECT_EQ(ran, 72u);
+  EXPECT_EQ(past_two_blocks, 24u);
 }
 
 /* FIPS 202 algorithm 5, rc(t), and algorithm 6's RC[j] = rc(j + 7 ir) at bit
