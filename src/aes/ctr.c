@@ -79,6 +79,32 @@ static GSEC_Result refill(GSEC_Aes_Ctr * ctx) {
   return GSEC_OK;
 }
 
+/* Blocks of keystream taken at once when the stream is empty and the input
+ * is long: the eight an instruction path encrypts together. The keystream is
+ * the same either way, because it is the counter sequence encrypted. */
+#define RUN_BLOCKS 8u
+
+static GSEC_Result run(GSEC_Aes_Ctr * ctx, const unsigned char * src,
+    unsigned char * dst) {
+  unsigned char ks[RUN_BLOCKS * GSEC_AES_BLOCK_LEN];
+  size_t i;
+
+  if (!aes_live(&ctx->aes)) {
+    gsec_wipe(ctx, sizeof *ctx);
+    return GSEC_ERR_INVALID;
+  }
+  for (i = 0; i < sizeof ks; i += GSEC_AES_BLOCK_LEN) {
+    copy_bytes(ks + i, ctx->counter, GSEC_AES_BLOCK_LEN);
+    increment(ctx->counter, ctx->direction);
+  }
+  aes_encrypt_blocks(&ctx->aes, ks, ks, RUN_BLOCKS);
+  for (i = 0; i < sizeof ks; i++) {
+    dst[i] = (unsigned char)(src[i] ^ ks[i]);
+  }
+  gsec_wipe(ks, sizeof ks);
+  return GSEC_OK;
+}
+
 GSEC_Result gsec_aes_ctr_init(GSEC_Aes_Ctr * ctx, const void * key,
     size_t key_len, const void * counter, uint32_t direction) {
   GSEC_Result result;
@@ -128,6 +154,17 @@ GSEC_Result gsec_aes_ctr_update(GSEC_Aes_Ctr * ctx, const void * in, void * out,
     size_t i;
     GSEC_Result result;
 
+    if (ctx->offset == sizeof ctx->stream &&
+        n >= RUN_BLOCKS * GSEC_AES_BLOCK_LEN) {
+      result = run(ctx, src, dst);
+      if (result != GSEC_OK) {
+        return result;
+      }
+      src += RUN_BLOCKS * GSEC_AES_BLOCK_LEN;
+      dst += RUN_BLOCKS * GSEC_AES_BLOCK_LEN;
+      n -= RUN_BLOCKS * GSEC_AES_BLOCK_LEN;
+      continue;
+    }
     if (ctx->offset == sizeof ctx->stream) {
       result = refill(ctx);
       if (result != GSEC_OK) {

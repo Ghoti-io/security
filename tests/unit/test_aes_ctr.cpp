@@ -6,6 +6,7 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include "aes_impl_param.h"
 #include "test_helpers.h"
 
 #include <cstring>
@@ -171,7 +172,9 @@ std::string load_committed() {
 
 }  /* namespace */
 
-TEST(AesCtr, CommittedFileMatchesOneShotAndSlices) {
+using AesCtrOnEveryImpl = gsectest::GsecAesImpl;
+
+TEST_P(AesCtrOnEveryImpl, CommittedFileMatchesOneShotAndSlices) {
   std::string error;
   std::vector<Case> cases;
   ASSERT_TRUE(parse_file(load_committed(), &cases, &error)) << error;
@@ -210,7 +213,7 @@ TEST(AesCtr, ABadFileIsNotASkippedCase) {
   EXPECT_TRUE(cases.empty());
 }
 
-TEST(AesCtr, LittleEndianMatchesTheNextBlockAndOverlapIsInvalid) {
+TEST_P(AesCtrOnEveryImpl, LittleEndianMatchesTheNextBlockAndOverlapIsInvalid) {
   const unsigned char key[GSEC_AES128_KEY_LEN] = {1, 2, 3, 4};
   unsigned char counter[GSEC_AES_BLOCK_LEN];
   unsigned char pt[20];
@@ -248,6 +251,8 @@ TEST(AesCtr, LittleEndianMatchesTheNextBlockAndOverlapIsInvalid) {
   EXPECT_EQ(gsec_wipe(ct, sizeof ct), GSEC_OK);
   EXPECT_EQ(gsec_wipe(ks, sizeof ks), GSEC_OK);
 }
+
+GSEC_EVERY_AES_IMPL(AesCtrOnEveryImpl);
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

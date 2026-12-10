@@ -57,7 +57,7 @@ extern "C" {
 #endif
 
 /** Words of the prepared hash subkey in a ::GSEC_Aes_Gcm. */
-#define GSEC_AES_GCM_H_WORDS 6u
+#define GSEC_AES_GCM_H_WORDS 8u
 
 /**
  * @brief Caller-owned key for many messages.

@@ -34,6 +34,8 @@
 
 #include <ghoti.io/security/aes.h>
 
+#include <stddef.h>
+
 /** Blocks in a batch. */
 #define AES_BATCH_BLOCKS 4u
 
@@ -50,5 +52,22 @@ void aes_encrypt_batch(const GSEC_Aes * ctx,
 /** Decrypt four blocks. The context is live. out may be in. */
 void aes_decrypt_batch(const GSEC_Aes * ctx,
     const unsigned char in[AES_BATCH_LEN], unsigned char out[AES_BATCH_LEN]);
+
+/** Encrypt whole blocks with the context's implementation. out may be in. */
+void aes_encrypt_blocks(const GSEC_Aes * ctx, const unsigned char * in,
+    unsigned char * out, size_t blocks);
+
+/** Decrypt whole blocks with the context's implementation. out may be in. */
+void aes_decrypt_blocks(const GSEC_Aes * ctx, const unsigned char * in,
+    unsigned char * out, size_t blocks);
+
+/**
+ * GCM's counter mode on whole blocks: out is in XOR the encryption of the
+ * counter, and the counter's last four bytes count up as a big-endian
+ * integer, wrapping (SP 800-38D's inc32). The counter is left at the next
+ * block. out may be in.
+ */
+void aes_ctr32(const GSEC_Aes * ctx, unsigned char counter[GSEC_AES_BLOCK_LEN],
+    const unsigned char * in, unsigned char * out, size_t blocks);
 
 #endif /* GHOTI_IO_GSEC_AES_BATCH_H */

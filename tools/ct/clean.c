@@ -35,8 +35,119 @@
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
 
+#include <stdio.h>
 #include <string.h>
 #include <valgrind/memcheck.h>
+
+#include "../../src/aes/aes_impl.h"
+
+#define SECRET_LEN 8u
+
+/* Every AES call, on whichever implementation is forced. */
+static int aes_cases(unsigned char * secret) {
+  {
+    unsigned char block[GSEC_AES_BLOCK_LEN];
+    unsigned char out[GSEC_AES_BLOCK_LEN];
+    unsigned char key[GSEC_AES128_KEY_LEN];
+
+    memset(block, 0x5a, sizeof block);
+    memset(key, 0x3c, sizeof key);
+    gsec_poison(key, sizeof key);
+    gsec_poison(block, sizeof block);
+    if (gsec_aes_encrypt(key, sizeof key, block, out) != GSEC_OK) {
+      return 15;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(key, sizeof key);
+    gsec_wipe(block, sizeof block);
+  }
+  {
+    unsigned char counter[GSEC_AES_BLOCK_LEN];
+    unsigned char out[32];
+    unsigned char key[GSEC_AES128_KEY_LEN];
+
+    memset(counter, 1, sizeof counter);
+    memset(key, 0x3c, sizeof key);
+    gsec_poison(key, sizeof key);
+    gsec_poison(secret, SECRET_LEN);
+    if (gsec_aes_ctr(key, sizeof key, counter, GSEC_AES_CTR_BE, secret, out,
+        SECRET_LEN) != GSEC_OK) {
+      return 16;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(key, sizeof key);
+  }
+  {
+    unsigned char plain[GSEC_AES_BLOCK_LEN];
+    unsigned char iv[GSEC_AES_BLOCK_LEN];
+    unsigned char out[GSEC_AES_BLOCK_LEN];
+    unsigned char key[GSEC_AES128_KEY_LEN];
+
+    memset(plain, 0xa5, sizeof plain);
+    memset(iv, 1, sizeof iv);
+    memset(key, 0x3c, sizeof key);
+    gsec_poison(key, sizeof key);
+    gsec_poison(plain, sizeof plain);
+    if (gsec_aes_cbc_encrypt(key, sizeof key, iv, plain, sizeof plain, out) !=
+        GSEC_OK) {
+      return 25;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(plain, sizeof plain);
+    gsec_wipe(key, sizeof key);
+  }
+  {
+    unsigned char iv[12];
+    unsigned char tag[16];
+    unsigned char out[8];
+    unsigned char key[GSEC_AES128_KEY_LEN];
+
+    memset(iv, 2, sizeof iv);
+    memset(key, 0x3c, sizeof key);
+    gsec_poison(key, sizeof key);
+    gsec_poison(secret, SECRET_LEN);
+    if (gsec_aes_gcm_encrypt(key, sizeof key, iv, sizeof iv, secret,
+        SECRET_LEN, secret, SECRET_LEN, out, tag, sizeof tag) !=
+        GSEC_OK) {
+      return 17;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(tag, sizeof tag);
+    gsec_wipe(key, sizeof key);
+  }
+  {
+    GSEC_Aes_Gcm ctx;
+    unsigned char key[GSEC_AES256_KEY_LEN];
+    unsigned char data[100];
+    unsigned char tag[16];
+    static const unsigned char iv[16] = {1};
+
+    /* A prepared key, a nonce that is hashed, and more than a batch. */
+    memset(key, 0x3c, sizeof key);
+    memset(data, 0x5a, sizeof data);
+    gsec_poison(key, sizeof key);
+    gsec_poison(data, sizeof data);
+    if (gsec_aes_gcm_init(&ctx, key, sizeof key) != GSEC_OK ||
+        gsec_aes_gcm_seal(&ctx, iv, sizeof iv, data, 20, data, sizeof data,
+            data, tag, sizeof tag) != GSEC_OK) {
+      return 43;
+    }
+    /* What a peer would send, which is public. */
+    gsec_unpoison(tag, sizeof tag);
+    gsec_unpoison(data, sizeof data);
+    if (gsec_aes_gcm_open(&ctx, iv, sizeof iv, data, 20, data, sizeof data,
+            data, tag, sizeof tag) == GSEC_ERR_INVALID) {
+      return 44;
+    }
+    if (gsec_aes_decrypt(key, sizeof key, data, data) != GSEC_OK) {
+      return 45;
+    }
+    gsec_wipe(data, sizeof data);
+    gsec_wipe(key, sizeof key);
+    gsec_aes_gcm_wipe(&ctx);
+  }
+  return 0;
+}
 
 int main(void) {
   unsigned char a[8] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -122,75 +233,29 @@ int main(void) {
     }
     gsec_wipe(digest, sizeof digest);
   }
+  /* AES and GHASH on every implementation this host can run. The
+   * instruction paths are opaque to memcheck: it sees a poisoned key go in
+   * and a poisoned block come out, and reports a branch or an address
+   * computed from either around the instructions, but not what the
+   * processor does inside one. Their timing is the vendor's statement. */
   {
-    unsigned char block[GSEC_AES_BLOCK_LEN];
-    unsigned char out[GSEC_AES_BLOCK_LEN];
-    unsigned char key[GSEC_AES128_KEY_LEN];
+    unsigned impl;
 
-    memset(block, 0x5a, sizeof block);
-    memset(key, 0x3c, sizeof key);
-    gsec_poison(key, sizeof key);
-    gsec_poison(block, sizeof block);
-    if (gsec_aes_encrypt(key, sizeof key, block, out) != GSEC_OK) {
-      return 15;
-    }
-    gsec_wipe(out, sizeof out);
-    gsec_wipe(key, sizeof key);
-    gsec_wipe(block, sizeof block);
-  }
-  {
-    unsigned char counter[GSEC_AES_BLOCK_LEN];
-    unsigned char out[32];
-    unsigned char key[GSEC_AES128_KEY_LEN];
+    for (impl = 0; impl < AES_IMPL_COUNT; impl++) {
+      int code;
 
-    memset(counter, 1, sizeof counter);
-    memset(key, 0x3c, sizeof key);
-    gsec_poison(key, sizeof key);
-    gsec_poison(secret, sizeof secret);
-    if (gsec_aes_ctr(key, sizeof key, counter, GSEC_AES_CTR_BE, secret, out,
-        sizeof secret) != GSEC_OK) {
-      return 16;
+      if (!aes_impl_force(impl)) {
+        fprintf(stderr, "ct-aes: %s skipped, not run on this host\n",
+            aes_impl_name(impl));
+        continue;
+      }
+      code = aes_cases(secret);
+      aes_impl_force(AES_IMPL_AUTO);
+      if (code != 0) {
+        return 100 * (int)impl + code;
+      }
+      fprintf(stderr, "ct-aes: %s checked\n", aes_impl_name(impl));
     }
-    gsec_wipe(out, sizeof out);
-    gsec_wipe(key, sizeof key);
-  }
-  {
-    unsigned char plain[GSEC_AES_BLOCK_LEN];
-    unsigned char iv[GSEC_AES_BLOCK_LEN];
-    unsigned char out[GSEC_AES_BLOCK_LEN];
-    unsigned char key[GSEC_AES128_KEY_LEN];
-
-    memset(plain, 0xa5, sizeof plain);
-    memset(iv, 1, sizeof iv);
-    memset(key, 0x3c, sizeof key);
-    gsec_poison(key, sizeof key);
-    gsec_poison(plain, sizeof plain);
-    if (gsec_aes_cbc_encrypt(key, sizeof key, iv, plain, sizeof plain, out) !=
-        GSEC_OK) {
-      return 25;
-    }
-    gsec_wipe(out, sizeof out);
-    gsec_wipe(plain, sizeof plain);
-    gsec_wipe(key, sizeof key);
-  }
-  {
-    unsigned char iv[12];
-    unsigned char tag[16];
-    unsigned char out[8];
-    unsigned char key[GSEC_AES128_KEY_LEN];
-
-    memset(iv, 2, sizeof iv);
-    memset(key, 0x3c, sizeof key);
-    gsec_poison(key, sizeof key);
-    gsec_poison(secret, sizeof secret);
-    if (gsec_aes_gcm_encrypt(key, sizeof key, iv, sizeof iv, secret,
-        sizeof secret, secret, sizeof secret, out, tag, sizeof tag) !=
-        GSEC_OK) {
-      return 17;
-    }
-    gsec_wipe(out, sizeof out);
-    gsec_wipe(tag, sizeof tag);
-    gsec_wipe(key, sizeof key);
   }
   {
     unsigned char nonce[GSEC_CHACHA20_NONCE_LEN];
@@ -640,37 +705,6 @@ int main(void) {
       gsec_wipe(okm, sizeof okm);
     }
     gsec_wipe(key, sizeof key);
-  }
-  {
-    GSEC_Aes_Gcm ctx;
-    unsigned char key[GSEC_AES256_KEY_LEN];
-    unsigned char data[100];
-    unsigned char tag[16];
-    static const unsigned char iv[16] = {1};
-
-    /* A prepared key, a nonce that is hashed, and more than a batch. */
-    memset(key, 0x3c, sizeof key);
-    memset(data, 0x5a, sizeof data);
-    gsec_poison(key, sizeof key);
-    gsec_poison(data, sizeof data);
-    if (gsec_aes_gcm_init(&ctx, key, sizeof key) != GSEC_OK ||
-        gsec_aes_gcm_seal(&ctx, iv, sizeof iv, data, 20, data, sizeof data,
-            data, tag, sizeof tag) != GSEC_OK) {
-      return 43;
-    }
-    /* What a peer would send, which is public. */
-    gsec_unpoison(tag, sizeof tag);
-    gsec_unpoison(data, sizeof data);
-    if (gsec_aes_gcm_open(&ctx, iv, sizeof iv, data, 20, data, sizeof data,
-            data, tag, sizeof tag) == GSEC_ERR_INVALID) {
-      return 44;
-    }
-    if (gsec_aes_decrypt(key, sizeof key, data, data) != GSEC_OK) {
-      return 45;
-    }
-    gsec_wipe(data, sizeof data);
-    gsec_wipe(key, sizeof key);
-    gsec_aes_gcm_wipe(&ctx);
   }
   return 0;
 }

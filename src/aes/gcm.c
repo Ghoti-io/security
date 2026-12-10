@@ -25,6 +25,10 @@
  * for plaintext is inc32 of J0, which is not the CTR primitive in ctr.c: that
  * one increments all 16 bytes, and GCM must not. Opening computes the tag over
  * the ciphertext and compares it before any plaintext is produced.
+ *
+ * The block cipher and GHASH are the implementation the key was initialized
+ * with (aes_impl.h): whole blocks go through aes_ctr32 and ghash_absorb, which
+ * run it, and a partial last block through one more counter block.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -34,12 +38,16 @@
 
 #include "../core/overlap.h"
 #include "aes_batch.h"
+#include "aes_impl.h"
 #include "ghash.h"
 
 #include <stdint.h>
 #include <string.h>
 
 #define GSEC_AES_GCM_MAGIC 0x4147434du
+
+_Static_assert(GHASH_KEY_WORDS == GSEC_AES_GCM_H_WORDS,
+    "the prepared subkey in GSEC_Aes_Gcm holds what ghash_key writes");
 
 /* SP 800-38D approves 4 and 8 as well, but only for applications that cap
  * the number of forgery attempts and the message count, which a library
@@ -71,84 +79,46 @@ static int live(const GSEC_Aes_Gcm * ctx) {
   return ctx->magic == GSEC_AES_GCM_MAGIC && aes_live(&ctx->aes);
 }
 
-static void inc32(unsigned char block[16]) {
-  unsigned carry = 1u;
-  unsigned i;
-
-  for (i = 0; i < 4u; i++) {
-    unsigned index = 15u - i;
-    unsigned sum = (unsigned)block[index] + carry;
-
-    block[index] = (unsigned char)sum;
-    carry = sum >> 8;
-  }
-}
-
-/* The keystream, four blocks at a time. The first block of it encrypts J0,
- * which is the tag's mask and is never used on data. */
-struct stream {
-  const GSEC_Aes * aes;
-  unsigned char counter[16];
-  unsigned char block[AES_BATCH_LEN];
-  size_t used;
-};
-
-static void stream_fill(struct stream * s) {
-  unsigned i;
-
-  for (i = 0; i < AES_BATCH_LEN; i += 16u) {
-    memcpy(s->block + i, s->counter, 16);
-    inc32(s->counter);
-  }
-  aes_encrypt_batch(s->aes, s->block, s->block);
-  s->used = 0;
-}
-
-static void stream_open(struct stream * s, const GSEC_Aes_Gcm * ctx,
+/* J0, from the nonce: SP 800-38D algorithm 4, step 2. */
+static void initial_counter(unsigned char j0[16], const GSEC_Aes_Gcm * ctx,
     const unsigned char * iv, size_t iv_len) {
-  s->aes = &ctx->aes;
   if (iv_len == 12u) {
-    memcpy(s->counter, iv, 12);
-    s->counter[12] = 0;
-    s->counter[13] = 0;
-    s->counter[14] = 0;
-    s->counter[15] = 1;
+    memcpy(j0, iv, 12);
+    j0[12] = 0;
+    j0[13] = 0;
+    j0[14] = 0;
+    j0[15] = 1;
   } else {
     Ghash y = { 0, 0 };
 
-    ghash_absorb(&y, ctx->h, iv, iv_len);
-    ghash_lengths(&y, ctx->h, 0, iv_len);
-    ghash_store(s->counter, &y);
+    ghash_absorb(&y, ctx->h, ctx->aes.impl, iv, iv_len);
+    ghash_lengths(&y, ctx->h, ctx->aes.impl, 0, iv_len);
+    ghash_store(j0, &y);
     gsec_wipe(&y, sizeof y);
   }
-  stream_fill(s);
 }
 
-static void stream_mask(struct stream * s, unsigned char mask[16]) {
-  memcpy(mask, s->block, 16);
-  s->used = 16;
-}
+/* GCTR from inc32(J0), and the tag's mask, which is the encryption of J0.
+ * counter holds J0 on entry. */
+static void gctr(const GSEC_Aes_Gcm * ctx, unsigned char counter[16],
+    unsigned char mask[16], const unsigned char * in, unsigned char * out,
+    size_t n) {
+  unsigned char zero[16];
+  unsigned char last[16];
+  size_t whole = n / 16u;
+  size_t tail = n - whole * 16u;
 
-static void stream_xor(struct stream * s, const unsigned char * in,
-    unsigned char * out, size_t n) {
-  while (n > 0) {
-    size_t take = AES_BATCH_LEN - s->used;
-    size_t i;
-
-    if (take == 0) {
-      stream_fill(s);
-      take = AES_BATCH_LEN;
-    }
-    if (take > n) {
-      take = n;
-    }
-    for (i = 0; i < take; i++) {
-      out[i] = (unsigned char)(in[i] ^ s->block[s->used + i]);
-    }
-    s->used += take;
-    in += take;
-    out += take;
-    n -= take;
+  memset(zero, 0, sizeof zero);
+  aes_ctr32(&ctx->aes, counter, zero, mask, 1);
+  if (whole > 0) {
+    aes_ctr32(&ctx->aes, counter, in, out, whole);
+  }
+  if (tail > 0) {
+    memset(last, 0, sizeof last);
+    memcpy(last, in + whole * 16u, tail);
+    aes_ctr32(&ctx->aes, counter, last, last, 1);
+    memcpy(out + whole * 16u, last, tail);
+    gsec_wipe(last, sizeof last);
   }
 }
 
@@ -159,12 +129,12 @@ static void make_tag(unsigned char tag[16], const GSEC_Aes_Gcm * ctx,
   unsigned i;
 
   if (aad_len != 0) {
-    ghash_absorb(&y, ctx->h, aad, aad_len);
+    ghash_absorb(&y, ctx->h, ctx->aes.impl, aad, aad_len);
   }
   if (ct_len != 0) {
-    ghash_absorb(&y, ctx->h, ct, ct_len);
+    ghash_absorb(&y, ctx->h, ctx->aes.impl, ct, ct_len);
   }
-  ghash_lengths(&y, ctx->h, aad_len, ct_len);
+  ghash_lengths(&y, ctx->h, ctx->aes.impl, aad_len, ct_len);
   ghash_store(tag, &y);
   for (i = 0; i < 16u; i++) {
     tag[i] = (unsigned char)(tag[i] ^ mask[i]);
@@ -204,7 +174,7 @@ GSEC_Result gsec_aes_gcm_init(GSEC_Aes_Gcm * ctx, const void * key,
     gsec_wipe(ctx, sizeof *ctx);
     return result;
   }
-  ghash_key(ctx->h, h);
+  ghash_key(ctx->h, h, ctx->aes.impl);
   gsec_wipe(h, sizeof h);
   ctx->magic = GSEC_AES_GCM_MAGIC;
   return GSEC_OK;
@@ -213,7 +183,7 @@ GSEC_Result gsec_aes_gcm_init(GSEC_Aes_Gcm * ctx, const void * key,
 GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
     size_t iv_len, const void * aad, size_t aad_len, const void * pt,
     size_t pt_len, void * ct, void * tag, size_t tag_len) {
-  struct stream s;
+  unsigned char counter[16];
   unsigned char mask[16];
   unsigned char full[16];
   GSEC_Result result;
@@ -229,13 +199,13 @@ GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
       gsec_ranges_overlap(tag, tag_len, ct, pt_len)) {
     return GSEC_ERR_INVALID;
   }
-  stream_open(&s, ctx, (const unsigned char *)iv, iv_len);
-  stream_mask(&s, mask);
-  stream_xor(&s, (const unsigned char *)pt, (unsigned char *)ct, pt_len);
+  initial_counter(counter, ctx, (const unsigned char *)iv, iv_len);
+  gctr(ctx, counter, mask, (const unsigned char *)pt, (unsigned char *)ct,
+      pt_len);
   make_tag(full, ctx, mask, (const unsigned char *)aad, aad_len,
       (const unsigned char *)ct, pt_len);
   memcpy(tag, full, tag_len);
-  gsec_wipe(&s, sizeof s);
+  gsec_wipe(counter, sizeof counter);
   gsec_wipe(mask, sizeof mask);
   gsec_wipe(full, sizeof full);
   return GSEC_OK;
@@ -244,9 +214,11 @@ GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
 GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
     size_t iv_len, const void * aad, size_t aad_len, const void * ct,
     size_t ct_len, void * pt, const void * tag, size_t tag_len) {
-  struct stream s;
+  unsigned char counter[16];
+  unsigned char j0[16];
   unsigned char mask[16];
   unsigned char full[16];
+  unsigned char zero[16];
   GSEC_Result result;
 
   if (ctx == NULL || !live(ctx)) {
@@ -256,17 +228,23 @@ GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
   if (result != GSEC_OK) {
     return result;
   }
-  stream_open(&s, ctx, (const unsigned char *)iv, iv_len);
-  stream_mask(&s, mask);
+  /* The mask first, alone, so nothing is decrypted before the tag is
+   * compared. */
+  initial_counter(j0, ctx, (const unsigned char *)iv, iv_len);
+  memcpy(counter, j0, sizeof counter);
+  memset(zero, 0, sizeof zero);
+  aes_ctr32(&ctx->aes, counter, zero, mask, 1);
   make_tag(full, ctx, mask, (const unsigned char *)aad, aad_len,
       (const unsigned char *)ct, ct_len);
   result = gsec_equal(tag, full, tag_len);
   if (result == GSEC_OK) {
-    stream_xor(&s, (const unsigned char *)ct, (unsigned char *)pt, ct_len);
+    gctr(ctx, j0, mask, (const unsigned char *)ct, (unsigned char *)pt,
+        ct_len);
   } else if (ct_len != 0) {
     gsec_wipe(pt, ct_len);
   }
-  gsec_wipe(&s, sizeof s);
+  gsec_wipe(counter, sizeof counter);
+  gsec_wipe(j0, sizeof j0);
   gsec_wipe(mask, sizeof mask);
   gsec_wipe(full, sizeof full);
   return result;

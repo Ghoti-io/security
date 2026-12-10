@@ -32,6 +32,13 @@
  * of word m at bit 8k + m of q[i]. So byte k of a plane is row k & 3, column
  * k >> 2 or (k >> 2) + 2 by half, and the rows ShiftRows rotates are whole
  * bytes of a plane.
+ *
+ * That is the portable implementation. Init asks aes_impl.c which one the
+ * processor runs best and records it in the context. The instruction paths
+ * read FIPS 197's schedule as bytes, so for them init stores those bytes, and
+ * the InvMixColumns of each middle round key for decryption, in place of the
+ * bit planes. Every function below that reads a schedule reads the context's
+ * choice first.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -40,6 +47,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "aes_batch.h"
+#include "aes_impl.h"
 #include "aes_sbox.h"
 
 #include <stdint.h>
@@ -260,10 +268,11 @@ static void store_state(unsigned char out[AES_BATCH_LEN], uint64_t q[8]) {
 
 int aes_live(const GSEC_Aes * ctx) {
   return ctx->magic == GSEC_AES_MAGIC &&
-      (ctx->nrounds == 10u || ctx->nrounds == 12u || ctx->nrounds == 14u);
+      (ctx->nrounds == 10u || ctx->nrounds == 12u || ctx->nrounds == 14u) &&
+      aes_impl_built(ctx->impl);
 }
 
-void aes_encrypt_batch(const GSEC_Aes * ctx,
+static void portable_encrypt_batch(const GSEC_Aes * ctx,
     const unsigned char in[AES_BATCH_LEN], unsigned char out[AES_BATCH_LEN]) {
   uint64_t q[8];
   unsigned round;
@@ -283,7 +292,7 @@ void aes_encrypt_batch(const GSEC_Aes * ctx,
   gsec_wipe(q, sizeof q);
 }
 
-void aes_decrypt_batch(const GSEC_Aes * ctx,
+static void portable_decrypt_batch(const GSEC_Aes * ctx,
     const unsigned char in[AES_BATCH_LEN], unsigned char out[AES_BATCH_LEN]) {
   uint64_t q[8];
   unsigned round;
@@ -311,8 +320,189 @@ static void copy_bytes(unsigned char * dst, const unsigned char * src, size_t n)
   }
 }
 
-static void expand(GSEC_Aes * ctx, const unsigned char * key, unsigned nk,
+/* The portable code on whole blocks, through the four-block batch. A short
+ * last batch is padded with zeros and the padding is not written out. */
+static void portable_blocks(const GSEC_Aes * ctx, const unsigned char * in,
+    unsigned char * out, size_t blocks, int decrypt) {
+  unsigned char batch[AES_BATCH_LEN];
+
+  while (blocks > 0) {
+    size_t take = blocks < AES_BATCH_BLOCKS ? blocks : AES_BATCH_BLOCKS;
+    size_t len = take * GSEC_AES_BLOCK_LEN;
+    size_t i;
+
+    copy_bytes(batch, in, len);
+    for (i = len; i < sizeof batch; i++) {
+      batch[i] = 0;
+    }
+    if (decrypt) {
+      portable_decrypt_batch(ctx, batch, batch);
+    } else {
+      portable_encrypt_batch(ctx, batch, batch);
+    }
+    copy_bytes(out, batch, len);
+    in += len;
+    out += len;
+    blocks -= take;
+  }
+  gsec_wipe(batch, sizeof batch);
+}
+
+void aes_encrypt_blocks(const GSEC_Aes * ctx, const unsigned char * in,
+    unsigned char * out, size_t blocks) {
+  switch (ctx->impl) {
+#ifdef AES_HAVE_X86
+  case AES_IMPL_X86:
+    aes_x86_encrypt(ctx, in, out, blocks);
+    return;
+#endif
+#ifdef AES_HAVE_ARM
+  case AES_IMPL_ARM:
+    aes_arm_encrypt(ctx, in, out, blocks);
+    return;
+#endif
+  default:
+    portable_blocks(ctx, in, out, blocks, 0);
+    return;
+  }
+}
+
+void aes_decrypt_blocks(const GSEC_Aes * ctx, const unsigned char * in,
+    unsigned char * out, size_t blocks) {
+  switch (ctx->impl) {
+#ifdef AES_HAVE_X86
+  case AES_IMPL_X86:
+    aes_x86_decrypt(ctx, in, out, blocks);
+    return;
+#endif
+#ifdef AES_HAVE_ARM
+  case AES_IMPL_ARM:
+    aes_arm_decrypt(ctx, in, out, blocks);
+    return;
+#endif
+  default:
+    portable_blocks(ctx, in, out, blocks, 1);
+    return;
+  }
+}
+
+void aes_encrypt_batch(const GSEC_Aes * ctx,
+    const unsigned char in[AES_BATCH_LEN], unsigned char out[AES_BATCH_LEN]) {
+  aes_encrypt_blocks(ctx, in, out, AES_BATCH_BLOCKS);
+}
+
+void aes_decrypt_batch(const GSEC_Aes * ctx,
+    const unsigned char in[AES_BATCH_LEN], unsigned char out[AES_BATCH_LEN]) {
+  aes_decrypt_blocks(ctx, in, out, AES_BATCH_BLOCKS);
+}
+
+static void inc32(unsigned char block[GSEC_AES_BLOCK_LEN]) {
+  unsigned carry = 1u;
+  unsigned i;
+
+  for (i = 0; i < 4u; i++) {
+    unsigned index = GSEC_AES_BLOCK_LEN - 1u - i;
+    unsigned sum = (unsigned)block[index] + carry;
+
+    block[index] = (unsigned char)sum;
+    carry = sum >> 8;
+  }
+}
+
+void aes_ctr32(const GSEC_Aes * ctx, unsigned char counter[GSEC_AES_BLOCK_LEN],
+    const unsigned char * in, unsigned char * out, size_t blocks) {
+  unsigned char stream[AES_BATCH_LEN];
+
+  switch (ctx->impl) {
+#ifdef AES_HAVE_X86
+  case AES_IMPL_X86:
+    aes_x86_ctr32(ctx, counter, in, out, blocks);
+    return;
+#endif
+#ifdef AES_HAVE_ARM
+  case AES_IMPL_ARM:
+    aes_arm_ctr32(ctx, counter, in, out, blocks);
+    return;
+#endif
+  default:
+    break;
+  }
+  while (blocks > 0) {
+    size_t take = blocks < AES_BATCH_BLOCKS ? blocks : AES_BATCH_BLOCKS;
+    size_t len = take * GSEC_AES_BLOCK_LEN;
+    size_t i;
+
+    for (i = 0; i < len; i += GSEC_AES_BLOCK_LEN) {
+      copy_bytes(stream + i, counter, GSEC_AES_BLOCK_LEN);
+      inc32(counter);
+    }
+    portable_blocks(ctx, stream, stream, take, 0);
+    for (i = 0; i < len; i++) {
+      out[i] = (unsigned char)(in[i] ^ stream[i]);
+    }
+    in += len;
+    out += len;
+    blocks -= take;
+  }
+  gsec_wipe(stream, sizeof stream);
+}
+
+/* Doubling in GF(2^8), on four bytes at once. */
+static uint32_t xtime4(uint32_t w) {
+  return ((w & 0x7f7f7f7fu) << 1) ^ (((w >> 7) & 0x01010101u) * 0x1bu);
+}
+
+/* Byte r of the result is byte r + n of w, rows taken modulo four. n is 1,
+ * 2 or 3. */
+static uint32_t rot8(uint32_t w, unsigned n) {
+  return (w >> (8u * n)) | (w << (32u - 8u * n));
+}
+
+/* InvMixColumns on one column, held as four bytes of a word, row 0 lowest
+ * (FIPS 197 section 5.3.3): row r becomes 14 a[r] + 11 a[r+1] + 13 a[r+2] +
+ * 9 a[r+3]. */
+static uint32_t inv_mix_column(uint32_t a) {
+  uint32_t a2 = xtime4(a);
+  uint32_t a4 = xtime4(a2);
+  uint32_t a8 = xtime4(a4);
+  uint32_t a9 = a8 ^ a;
+  uint32_t a11 = a9 ^ a2;
+  uint32_t a13 = a9 ^ a4;
+  uint32_t a14 = a8 ^ a4 ^ a2;
+
+  return a14 ^ rot8(a11, 1) ^ rot8(a13, 2) ^ rot8(a9, 3);
+}
+
+/* The schedule the instruction paths read: FIPS 197's bytes for encryption,
+ * and InvMixColumns of each middle round key for the equivalent inverse
+ * cipher (FIPS 197 section 5.3.5). The first and last key are read from the
+ * encryption schedule. */
+static void store_bytes(GSEC_Aes * ctx, const unsigned char * bytes,
     unsigned nrounds) {
+  unsigned char * enc = (unsigned char *)ctx->round_key;
+  unsigned char * dec = (unsigned char *)ctx->inv_round_key;
+  unsigned round;
+  unsigned c;
+
+  copy_bytes(enc, bytes, 16u * (nrounds + 1u));
+  for (round = 1; round < nrounds; round++) {
+    for (c = 0; c < 4u; c++) {
+      const unsigned char * in = bytes + 16u * round + 4u * c;
+      uint32_t col = (uint32_t)in[0] | ((uint32_t)in[1] << 8) |
+          ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
+      unsigned char * out = dec + 16u * round + 4u * c;
+
+      col = inv_mix_column(col);
+      out[0] = (unsigned char)col;
+      out[1] = (unsigned char)(col >> 8);
+      out[2] = (unsigned char)(col >> 16);
+      out[3] = (unsigned char)(col >> 24);
+    }
+  }
+}
+
+static void expand(GSEC_Aes * ctx, const unsigned char * key, unsigned nk,
+    unsigned nrounds, unsigned impl) {
   unsigned char bytes[GSEC_AES_SCHEDULE_LEN];
   unsigned char temp[4];
   unsigned total = 4u * (nrounds + 1u);
@@ -338,12 +528,17 @@ static void expand(GSEC_Aes * ctx, const unsigned char * key, unsigned nk,
       bytes[i * 4u + b] = (unsigned char)(bytes[(i - nk) * 4u + b] ^ temp[b]);
     }
   }
-  for (i = 0; i <= nrounds; i++) {
-    pack_round_key(ctx->round_key + 2u * i, bytes + 16u * i);
+  if (impl == AES_IMPL_PORTABLE) {
+    for (i = 0; i <= nrounds; i++) {
+      pack_round_key(ctx->round_key + 2u * i, bytes + 16u * i);
+    }
+  } else {
+    store_bytes(ctx, bytes, nrounds);
   }
   gsec_wipe(temp, sizeof temp);
   gsec_wipe(bytes, sizeof bytes);
   ctx->nrounds = nrounds;
+  ctx->impl = impl;
   ctx->magic = GSEC_AES_MAGIC;
 }
 
@@ -378,43 +573,25 @@ GSEC_Result gsec_aes_encrypt_init(GSEC_Aes * ctx, const void * key,
   if (key == NULL || !key_shape(key_len, &nk, &nrounds)) {
     return GSEC_ERR_INVALID;
   }
-  expand(ctx, (const unsigned char *)key, nk, nrounds);
+  expand(ctx, (const unsigned char *)key, nk, nrounds, aes_impl_current());
   return GSEC_OK;
 }
 
 GSEC_Result gsec_aes_encrypt_block(const GSEC_Aes * ctx, const void * in,
     void * out) {
-  unsigned char batch[AES_BATCH_LEN];
-  size_t i;
-
   if (ctx == NULL || !aes_live(ctx) || in == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
-  copy_bytes(batch, (const unsigned char *)in, GSEC_AES_BLOCK_LEN);
-  for (i = GSEC_AES_BLOCK_LEN; i < sizeof batch; i++) {
-    batch[i] = 0;
-  }
-  aes_encrypt_batch(ctx, batch, batch);
-  copy_bytes((unsigned char *)out, batch, GSEC_AES_BLOCK_LEN);
-  gsec_wipe(batch, sizeof batch);
+  aes_encrypt_blocks(ctx, (const unsigned char *)in, (unsigned char *)out, 1);
   return GSEC_OK;
 }
 
 GSEC_Result gsec_aes_decrypt_block(const GSEC_Aes * ctx, const void * in,
     void * out) {
-  unsigned char batch[AES_BATCH_LEN];
-  size_t i;
-
   if (ctx == NULL || !aes_live(ctx) || in == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
-  copy_bytes(batch, (const unsigned char *)in, GSEC_AES_BLOCK_LEN);
-  for (i = GSEC_AES_BLOCK_LEN; i < sizeof batch; i++) {
-    batch[i] = 0;
-  }
-  aes_decrypt_batch(ctx, batch, batch);
-  copy_bytes((unsigned char *)out, batch, GSEC_AES_BLOCK_LEN);
-  gsec_wipe(batch, sizeof batch);
+  aes_decrypt_blocks(ctx, (const unsigned char *)in, (unsigned char *)out, 1);
   return GSEC_OK;
 }
 

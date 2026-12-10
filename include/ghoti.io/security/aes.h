@@ -23,9 +23,12 @@
  *
  * AES, as FIPS 197 specifies it, at 128, 192, and 256 bits.
  *
- * The substitution is a fixed sequence of AND and XOR on bit planes. A key
- * byte and a block byte are not a branch condition and not a table index.
- * The round number is public, because it follows the key length.
+ * The portable substitution is a fixed sequence of AND and XOR on bit planes.
+ * Where the processor has AES instructions (AES-NI on x86-64, the ARMv8
+ * Cryptographic Extension on Linux arm64), init chooses them at run time
+ * instead, and the result is the same. On either path a key byte and a block byte are
+ * not a branch condition and not a table index. The round number is public,
+ * because it follows the key length.
  *
  * ::gsec_aes_encrypt_init expands the key for both directions.
  * ::gsec_aes_encrypt_wipe destroys that schedule. The one-shot functions
@@ -72,7 +75,10 @@ extern "C" {
  */
 typedef struct GSEC_Aes {
   uint64_t round_key[GSEC_AES_SCHEDULE_LEN / 8u]; ///< Round keys. Secret.
+  /** Decryption round keys, for the instruction paths. Secret. */
+  uint64_t inv_round_key[GSEC_AES_SCHEDULE_LEN / 8u];
   unsigned nrounds;            ///< 10, 12, or 14. Public. Follows the key length.
+  uint32_t impl;               ///< Which implementation init chose. Public.
   uint32_t magic;              ///< Set by init, cleared by wipe.
 } GSEC_Aes;
 

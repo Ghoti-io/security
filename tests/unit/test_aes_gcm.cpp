@@ -9,6 +9,7 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include "aes_impl_param.h"
 #include "test_helpers.h"
 
 #include <cstring>
@@ -171,7 +172,9 @@ const unsigned char * or_null(const std::vector<unsigned char> & bytes) {
 
 }  /* namespace */
 
-TEST(AesGcm, CommittedFileMatchesEncryptAndDecrypt) {
+using AesGcmOnEveryImpl = gsectest::GsecAesImpl;
+
+TEST_P(AesGcmOnEveryImpl, CommittedFileMatchesEncryptAndDecrypt) {
   std::string error;
   std::vector<Case> cases;
   ASSERT_TRUE(parse_file(load_committed(), &cases, &error)) << error;
@@ -208,7 +211,7 @@ TEST(AesGcm, ABadFileIsNotASkippedCase) {
   EXPECT_TRUE(cases.empty());
 }
 
-TEST(AesGcm, AShortTagMatchesAndAWrongTagWipes) {
+TEST_P(AesGcmOnEveryImpl, AShortTagMatchesAndAWrongTagWipes) {
   const unsigned char key[16] = {0};
   const unsigned char iv[12] = {0};
   unsigned char pt[16];
@@ -271,6 +274,8 @@ TEST(AesGcm, ShortTagIsRefused) {
         pt, sizeof pt, ct, tag, n), GSEC_OK) << "tag_len " << n;
   }
 }
+
+GSEC_EVERY_AES_IMPL(AesGcmOnEveryImpl);
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

@@ -182,8 +182,80 @@ carries out by spreading each operand over every fourth bit.
 one byte and one bit at a time, and compares every mode with them at every
 length across the four-block boundary.
 
-AES-NI, PCLMULQDQ and the ARMv8 cryptographic extensions are not used. They
-would be faster again, behind a run-time dispatch that tests every arm.
+### The instruction paths
+
+On x86-64, AES-NI with PCLMULQDQ and SSSE3; on Linux arm64, the ARMv8
+cryptographic extensions' AES and PMULL. Init asks the processor once, through
+CPUID or the kernel's hardware capabilities, and records in the context which
+implementation it chose, so a schedule is only ever read by the code that
+wrote it. A processor with one half and not the other (AES without the
+carry-less multiply) gets the portable code: one implementation serves a whole
+context, cipher and GHASH alike. The portable code stays, on every target, and
+is what the instruction paths are tested against.
+
+The OS-support half of the decision follows the encoding. The x86 path is
+built with legacy SSE encodings, which need only CR4.OSFXSR, and an x86-64
+process cannot run without it. A build that lets the compiler emit VEX
+encodings (`-mavx` and above) also requires CPUID.OSXSAVE and XCR0 bits 1 and
+2, as the Intel SDM's table 2-21 says. On arm64 the kernel's `HWCAP_AES` and
+`HWCAP_PMULL` are the operating system's statement, and are all that is read.
+macOS and Windows on arm64 build the portable code; their own detection is
+planned, not done. 32-bit and big-endian targets build the portable code only.
+
+The key schedule is the portable one, expanded without tables, stored as FIPS
+197's bytes; the decryption keys for the equivalent inverse cipher are its
+InvMixColumns, computed in place. No key-assist instruction is used. GHASH
+works on the byte-reversed field element, so a carry-less product needs only a
+one-bit shift before the reduction, and the hash takes four blocks per
+reduction with H through H^4 kept in the GCM context. The cipher takes up to
+eight blocks at once. Nothing selects a branch, an address or a loop count
+from a key, a block or a counter. memcheck in `check-ct` sees around an
+instruction, not inside one: what AESENC or AESE does with its operands is the
+processor vendor's statement, and the gate runs every AES call once per
+implementation the host can run, and says which it could not.
+
+`tests/unit/test_aes_dispatch.cpp` holds the dispatcher to the processor read
+a second way, so one that settles for the portable code on a capable host
+fails, and checks the decision on facts no host has: VEX without OSXSAVE, AES
+without PMULL. It compares each path's schedule with FIPS 197's appendix A,
+and every mode on every path with the portable code at every key size and at
+lengths from empty to past the eight-block group, unaligned and in place. Each
+AES test suite runs once per implementation, and one the host cannot run is
+reported as skipped, never passed. `GSEC_AES_PORTABLE_ONLY` at build time
+leaves the instruction paths out.
+
+`make bench` prints the AES rows once per implementation the host can run.
+These were measured with GCC 16.2.0 at `-O2` on a 32-thread x86-64 build host
+with AES-NI, shared with other work (load average about 8), in megabytes per
+second. The "prepared" rows seal under a key initialized once, as TLS does;
+the one-shot rows include the key schedule, and for GCM the powers of H, on
+every call, which is most of the cost at 64 bytes. CBC encryption is one block
+after another by definition. CTR is slower than GCM's counter mode because
+its 128-bit counter is stepped and XORed a byte at a time around the eight
+blocks the instructions take at once.
+
+```
+                                64 B    1 KiB   16 KiB
+aes-128-gcm prepared seal
+  portable                        76      137      147
+  x86-aesni                      390     1631     1896
+aes-256-gcm prepared seal
+  portable                        59      110      112
+  x86-aesni                      344     1402     1611
+aes-128-gcm one-shot seal
+  portable                        36      124      145
+  x86-aesni                       82      827     1821
+aes-128-ctr one-shot
+  portable                        64      156      178
+  x86-aesni                       95      638      888
+aes-256-cbc encrypt one-shot
+  portable                        25       36       36
+  x86-aesni                       68      239      267
+aes-256-cbc decrypt one-shot
+  portable                        48      102      115
+  x86-aesni                       83      794     1660
+chacha20-poly1305 seal            129      243      266
+```
 
 ### What Ed25519 verification accepts
 
@@ -222,14 +294,13 @@ Twister under `src/`.
 
 The Windows branch calls `BCryptGenRandom` with
 `BCRYPT_USE_SYSTEM_PREFERRED_RNG` and links `bcrypt`. It is cross-compiled for
-win64 and run under wine by `suite/tools/xwin/run-security.sh` in the workspace,
-which also runs a control whose `BCryptGenRandom` call must fail. That covers
-the call, its `NTSTATUS`, the `ULONG` guard, the refusals that precede it, and
-`gsec_selftest`. It is not a statement about a real Windows machine: under
+win64 and run under wine, with a control whose `BCryptGenRandom` call must
+fail. That covers the call, its `NTSTATUS`, the `ULONG` guard, the refusals
+that precede it, and `gsec_selftest`. It is not a statement about a real Windows machine: under
 wine, `bcrypt.dll` is wine's own. What remains unrun is this Makefile's
 Windows branches and `GSEC_API`'s dllexport/dllimport switching, since the
-cross build links archives and so takes the `GSEC_STATIC` arm; both markers are
-in the Makefile, and the check list is `notes/suite/WINDOWS-TODO.md`.
+cross build links archives and so takes the `GSEC_STATIC` arm; both are
+marked in the Makefile.
 
 ## 4. The corpus and the oracle
 
@@ -258,8 +329,6 @@ there too; `tests/fuzz/corpus/.gitignore` tracks the seeds and ignores
 everything else.
 
 ## 5. Departures from the suite conventions
-
-Recorded in `CONVENTIONS.md` section 13.
 
 - No `GSEC_Stream`. A caller already holds the buffer. Streaming a hash is a design of that hash, not a hole in the skeleton.
 - No `_dump` of a secret. The suite's error object can name an offset in a file the caller handed in. A key is not that kind of input, and a working dump would be a disclosure primitive.

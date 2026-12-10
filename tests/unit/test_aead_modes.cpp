@@ -5,11 +5,14 @@
  * SP 800-38D one byte and one bit at a time. The library works on four blocks
  * of bit planes and multiplies GHASH with integers, so the two share no code
  * and no shape. The lengths walk across the four-block boundary, which a file
- * of known answers does not. The overlap rules of every mode are here too.
+ * of known answers does not, and past the eight blocks the instruction paths
+ * take at once. Each comparison runs on every implementation. The overlap
+ * rules of every mode are here too.
  *
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include "aes_impl_param.h"
 #include "test_helpers.h"
 
 #include <algorithm>
@@ -250,7 +253,9 @@ const size_t kKeys[] = {16, 24, 32};
 
 }  /* namespace */
 
-TEST(AesReference, EveryByteAndBothDirections) {
+using AesReference = gsectest::GsecAesImpl;
+
+TEST_P(AesReference, EveryByteAndBothDirections) {
   Random random;
   for (size_t key_len : kKeys) {
     Bytes key = random(key_len);
@@ -273,7 +278,7 @@ TEST(AesReference, EveryByteAndBothDirections) {
   }
 }
 
-TEST(AesReference, CtrAcrossBatchesAndWraps) {
+TEST_P(AesReference, CtrAcrossBatchesAndWraps) {
   Random random;
   for (size_t key_len : kKeys) {
     Bytes key = random(key_len);
@@ -315,7 +320,7 @@ TEST(AesReference, CtrAcrossBatchesAndWraps) {
   }
 }
 
-TEST(AesReference, CbcAcrossBatchesInPlaceAndNot) {
+TEST_P(AesReference, CbcAcrossBatchesInPlaceAndNot) {
   Random random;
   for (size_t key_len : kKeys) {
     Bytes key = random(key_len);
@@ -347,7 +352,7 @@ TEST(AesReference, CbcAcrossBatchesInPlaceAndNot) {
   }
 }
 
-TEST(AesReference, GcmOfEveryLengthAndNonceLength) {
+TEST_P(AesReference, GcmOfEveryLengthAndNonceLength) {
   Random random;
   for (size_t key_len : kKeys) {
     Bytes key = random(key_len);
@@ -476,6 +481,8 @@ TEST(ChaCha20Poly1305, AnOutputOverTheKeyDoesNotChangeIt) {
   EXPECT_EQ(std::memcmp(buf, want, sizeof buf), 0);
   EXPECT_EQ(std::memcmp(tag, want_tag, sizeof tag), 0);
 }
+
+GSEC_EVERY_AES_IMPL(AesReference);
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

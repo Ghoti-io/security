@@ -149,7 +149,7 @@ GSEC_Result gsec_aes_cbc_decrypt(const void * key, size_t key_len,
     for (; i < AES_BATCH_LEN; i++) {
       cipher[i] = 0;
     }
-    aes_decrypt_batch(&ctx, cipher, plain);
+    aes_decrypt_blocks(&ctx, cipher, plain, take / GSEC_AES_BLOCK_LEN);
     /* Each block is combined with the one before it, from the copy: the
      * output may be the input. */
     xor_block(dst + off, plain, prev);

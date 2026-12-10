@@ -25,12 +25,17 @@
  * figures: they are this machine's. Each row runs for at least
  * BENCH_SECONDS and prints a rate. `make bench` builds and runs it, and
  * `make bench BENCH_ARGS=gcm` prints only the rows whose name holds `gcm`.
+ *
+ * The AES rows run once for each AES implementation this host can run, named
+ * in brackets, and say which ones it cannot. Init would choose only one.
  */
 
 /* clock_gettime is POSIX, and -std=c17 hides it. */
 #define _POSIX_C_SOURCE 200809L
 
 #include <ghoti.io/security/security.h>
+
+#include "../src/aes/aes_impl.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -58,6 +63,8 @@ static const char * filter;
 static int wanted(const char * name) {
   return filter == NULL || strstr(name, filter) != NULL;
 }
+
+static GSEC_Aes_Gcm gcm_key;
 
 static void need(GSEC_Result result, const char * name) {
   if (result != GSEC_OK) {
@@ -87,7 +94,7 @@ static void need(GSEC_Result result, const char * name) {
 
 #define BYTES(NAME, N, BODY)                                                  \
   do {                                                                        \
-    char label[64];                                                           \
+    char label[96];                                                           \
                                                                               \
     snprintf(label, sizeof label, "%s/%lu", (NAME), (unsigned long)(N));      \
     if (wanted(label)) {                                                      \
@@ -162,6 +169,56 @@ static void rsa_rows(const char * path) {
       e_len, input, 32, sig, n_len, sizeof salt));
 }
 
+/* What TLS does with a record: seal under a key prepared once. */
+static GSEC_Result gcm_prepared(size_t n) {
+  return gsec_aes_gcm_seal(&gcm_key, nonce, 12, NULL, 0, input, n, output,
+      tag, 16);
+}
+
+static void aes_rows(const size_t * sizes, size_t count) {
+  unsigned impl;
+  size_t i;
+
+  for (impl = 0; impl < AES_IMPL_COUNT; impl++) {
+    char name[64];
+    const char * why = NULL;
+    const char * tagname = aes_impl_name(impl);
+
+    if (!aes_impl_usable(impl, &why) || !aes_impl_force(impl)) {
+      snprintf(name, sizeof name, "[%s] aes", tagname);
+      if (wanted(name)) {
+        printf("[%s] not run here: %s\n", tagname, why);
+      }
+      continue;
+    }
+    for (i = 0; i < count; i++) {
+      size_t n = sizes[i];
+
+      snprintf(name, sizeof name, "[%s] aes-128-gcm seal", tagname);
+      BYTES(name, n, gsec_aes_gcm_encrypt(key, 16, nonce, 12, NULL, 0, input,
+          n, output, tag, 16));
+      snprintf(name, sizeof name, "[%s] aes-256-gcm seal", tagname);
+      BYTES(name, n, gsec_aes_gcm_encrypt(key, 32, nonce, 12, NULL, 0, input,
+          n, output, tag, 16));
+      need(gsec_aes_gcm_init(&gcm_key, key, 16), "gcm init");
+      snprintf(name, sizeof name, "[%s] aes-128-gcm prepared seal", tagname);
+      BYTES(name, n, gcm_prepared(n));
+      need(gsec_aes_gcm_init(&gcm_key, key, 32), "gcm init");
+      snprintf(name, sizeof name, "[%s] aes-256-gcm prepared seal", tagname);
+      BYTES(name, n, gcm_prepared(n));
+      gsec_aes_gcm_wipe(&gcm_key);
+      snprintf(name, sizeof name, "[%s] aes-128-ctr", tagname);
+      BYTES(name, n, gsec_aes_ctr(key, 16, nonce, GSEC_AES_CTR_BE, input,
+          output, n));
+      snprintf(name, sizeof name, "[%s] aes-256-cbc encrypt", tagname);
+      BYTES(name, n, gsec_aes_cbc_encrypt(key, 32, nonce, input, n, output));
+      snprintf(name, sizeof name, "[%s] aes-256-cbc decrypt", tagname);
+      BYTES(name, n, gsec_aes_cbc_decrypt(key, 32, nonce, input, n, output));
+    }
+  }
+  aes_impl_force(AES_IMPL_AUTO);
+}
+
 int main(int argc, char ** argv) {
   static const size_t sizes[] = { 64, 1024, 16384 };
   unsigned char pub[96];
@@ -175,19 +232,12 @@ int main(int argc, char ** argv) {
   for (i = 0; i < sizeof key; i++) {
     key[i] = (unsigned char)(i * 7u + 1u);
   }
+  aes_rows(sizes, sizeof sizes / sizeof sizes[0]);
   for (i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
     size_t n = sizes[i];
 
-    BYTES("aes-128-gcm seal", n, gsec_aes_gcm_encrypt(key, 16, nonce, 12, NULL,
-        0, input, n, output, tag, 16));
-    BYTES("aes-256-gcm seal", n, gsec_aes_gcm_encrypt(key, 32, nonce, 12, NULL,
-        0, input, n, output, tag, 16));
     BYTES("chacha20-poly1305 seal", n, gsec_chacha20_poly1305_encrypt(key,
         nonce, NULL, 0, input, n, output, tag));
-    BYTES("aes-128-ctr", n, gsec_aes_ctr(key, 16, nonce, GSEC_AES_CTR_BE,
-        input, output, n));
-    BYTES("aes-256-cbc decrypt", n, gsec_aes_cbc_decrypt(key, 32, nonce, input,
-        n, output));
     BYTES("sha256", n, gsec_sha256(input, n, tag));
     BYTES("sha512", n, gsec_sha512(input, n, tag));
     BYTES("hmac-sha256", n, gsec_hmac(GSEC_HMAC_SHA256, key, 32, input, n,

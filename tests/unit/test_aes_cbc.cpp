@@ -6,6 +6,7 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include "aes_impl_param.h"
 #include "test_helpers.h"
 
 #include <cstring>
@@ -149,7 +150,9 @@ std::string load_committed() {
 
 }  /* namespace */
 
-TEST(AesCbc, CommittedFileRoundTrips) {
+using AesCbcOnEveryImpl = gsectest::GsecAesImpl;
+
+TEST_P(AesCbcOnEveryImpl, CommittedFileRoundTrips) {
   std::string error;
   std::vector<Case> cases;
   ASSERT_TRUE(parse_file(load_committed(), &cases, &error)) << error;
@@ -209,6 +212,8 @@ TEST(AesCbc, RejectsABadCall) {
   ASSERT_EQ(gsec_aes_cbc_decrypt(key, 16, iv, out, 16, out), GSEC_OK);
   EXPECT_EQ(gsec_equal(out, block, 16), GSEC_OK);
 }
+
+GSEC_EVERY_AES_IMPL(AesCbcOnEveryImpl);
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

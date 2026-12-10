@@ -34,8 +34,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/** Words ghash_key fills. */
-#define GHASH_KEY_WORDS 6u
+/**
+ * Words ghash_key fills. The portable code uses six; the instruction paths
+ * use eight, H to H^4.
+ */
+#define GHASH_KEY_WORDS 8u
 
 /** The running value, as the two halves of a block. */
 typedef struct Ghash {
@@ -43,16 +46,20 @@ typedef struct Ghash {
   uint64_t lo;
 } Ghash;
 
-/** Prepare a multiplier from the hash subkey. */
-void ghash_key(uint64_t key[GHASH_KEY_WORDS], const unsigned char h[16]);
+/**
+ * Prepare a multiplier from the hash subkey, for implementation @p impl
+ * (aes_impl.h). The same @p impl reads it.
+ */
+void ghash_key(uint64_t key[GHASH_KEY_WORDS], const unsigned char h[16],
+    unsigned impl);
 
 /** Absorb n bytes, with the last block padded with zeros. */
 void ghash_absorb(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
-    const unsigned char * data, size_t n);
+    unsigned impl, const unsigned char * data, size_t n);
 
 /** Absorb the length block: two byte counts, written as bit counts. */
 void ghash_lengths(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
-    uint64_t aad_len, uint64_t data_len);
+    unsigned impl, uint64_t aad_len, uint64_t data_len);
 
 /** The value, as a block. */
 void ghash_store(unsigned char out[16], const Ghash * y);

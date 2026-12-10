@@ -566,6 +566,9 @@ analyze: ## GCC's -fanalyzer over src/, slower than check-analyzer
 # memcheck must be silent. `leak` branches on a byte it marked undefined;
 # memcheck must report it. A silent leak means the gate is measuring nothing,
 # and that fails the build. Both programs refuse to run outside Valgrind.
+# `clean` runs its AES calls once under each AES implementation the host can
+# run and prints the ones it cannot; memcheck sees around an AES instruction,
+# not inside it.
 
 CT_DIR := $(BUILD_DIR)/ct
 CT_OBJ := $(CT_DIR)/objects
@@ -612,7 +615,12 @@ ifeq ($(OS_NAME), Linux)
 	if [ $$rc -ne 0 ]; then \
 		printf 'check-ct: gsec_equal or gsec_wipe was reported:\n%s\n' "$$out" >&2; \
 		exit 1; \
-	fi
+	fi; \
+	if ! printf '%s\n' "$$out" | grep -q '^ct-aes: portable checked'; then \
+		printf 'check-ct: the AES cases did not run:\n%s\n' "$$out" >&2; \
+		exit 1; \
+	fi; \
+	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/leak 2>&1); \
 	rc=$$?; \
 	if [ $$rc -eq 0 ]; then \

@@ -34,9 +34,13 @@
  * GCM numbers the bits of a block from its first byte's top bit, so a block
  * loaded big-endian is the polynomial reversed. The product of two reversed
  * operands is the reversed product one bit short, which is the shift below.
+ *
+ * That is the portable multiply. The instruction paths in aes_x86.c and
+ * aes_arm.c take whole blocks and the running value in the same two words.
  */
 
 #include "ghash.h"
+#include "aes_impl.h"
 
 #include <ghoti.io/security/secret.h>
 
@@ -93,13 +97,35 @@ static inline uint64_t reverse(uint64_t x) {
   return (x >> 32) | (x << 32);
 }
 
-void ghash_key(uint64_t key[GHASH_KEY_WORDS], const unsigned char h[16]) {
-  key[0] = load_be64(h);
-  key[1] = load_be64(h + 8);
-  key[2] = key[0] ^ key[1];
-  key[3] = reverse(key[0]);
-  key[4] = reverse(key[1]);
-  key[5] = key[3] ^ key[4];
+void ghash_key(uint64_t key[GHASH_KEY_WORDS], const unsigned char h[16],
+    unsigned impl) {
+  uint64_t words[2];
+
+  words[0] = load_be64(h);
+  words[1] = load_be64(h + 8);
+  switch (impl) {
+#ifdef AES_HAVE_X86
+  case AES_IMPL_X86:
+    aes_x86_ghash_key(key, words);
+    break;
+#endif
+#ifdef AES_HAVE_ARM
+  case AES_IMPL_ARM:
+    aes_arm_ghash_key(key, words);
+    break;
+#endif
+  default:
+    key[0] = words[0];
+    key[1] = words[1];
+    key[2] = key[0] ^ key[1];
+    key[3] = reverse(key[0]);
+    key[4] = reverse(key[1]);
+    key[5] = key[3] ^ key[4];
+    key[6] = 0;
+    key[7] = 0;
+    break;
+  }
+  gsec_wipe(words, sizeof words);
 }
 
 /* y = (y + block) * h. */
@@ -135,12 +161,53 @@ static void step(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
   y->lo = v2;
 }
 
-void ghash_absorb(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
-    const unsigned char * data, size_t n) {
-  size_t off;
+/* Whole blocks. */
+static void blocks(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
+    unsigned impl, const unsigned char * data, size_t count) {
+  size_t i;
 
-  for (off = 0; n - off >= 16u; off += 16u) {
-    step(y, key, data + off);
+  switch (impl) {
+#ifdef AES_HAVE_X86
+  case AES_IMPL_X86: {
+    uint64_t v[2];
+
+    v[0] = y->hi;
+    v[1] = y->lo;
+    aes_x86_ghash(v, key, data, count);
+    y->hi = v[0];
+    y->lo = v[1];
+    gsec_wipe(v, sizeof v);
+    return;
+  }
+#endif
+#ifdef AES_HAVE_ARM
+  case AES_IMPL_ARM: {
+    uint64_t v[2];
+
+    v[0] = y->hi;
+    v[1] = y->lo;
+    aes_arm_ghash(v, key, data, count);
+    y->hi = v[0];
+    y->lo = v[1];
+    gsec_wipe(v, sizeof v);
+    return;
+  }
+#endif
+  default:
+    break;
+  }
+  for (i = 0; i < count; i++) {
+    step(y, key, data + 16u * i);
+  }
+}
+
+void ghash_absorb(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
+    unsigned impl, const unsigned char * data, size_t n) {
+  size_t whole = n / 16u;
+  size_t off = whole * 16u;
+
+  if (whole > 0) {
+    blocks(y, key, impl, data, whole);
   }
   if (off < n) {
     unsigned char block[16];
@@ -149,18 +216,18 @@ void ghash_absorb(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
     for (i = 0; i < 16u; i++) {
       block[i] = i < n - off ? data[off + i] : 0;
     }
-    step(y, key, block);
+    blocks(y, key, impl, block, 1);
     gsec_wipe(block, sizeof block);
   }
 }
 
 void ghash_lengths(Ghash * y, const uint64_t key[GHASH_KEY_WORDS],
-    uint64_t aad_len, uint64_t data_len) {
+    unsigned impl, uint64_t aad_len, uint64_t data_len) {
   unsigned char block[16];
 
   store_be64(block, aad_len << 3);
   store_be64(block + 8, data_len << 3);
-  step(y, key, block);
+  blocks(y, key, impl, block, 1);
 }
 
 void ghash_store(unsigned char out[16], const Ghash * y) {

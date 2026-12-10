@@ -1,11 +1,13 @@
 /**
  * @file
  *
- * AES against the committed file, and the contract around the schedule.
+ * AES against the committed file, and the contract around the schedule, on
+ * every implementation (aes_impl_param.h).
  *
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include "aes_impl_param.h"
 #include "test_helpers.h"
 
 #include <cstring>
@@ -170,7 +172,9 @@ std::string load_committed() {
 
 }  /* namespace */
 
-TEST(Aes, CommittedFileMatchesEncryptAndDecrypt) {
+using AesOnEveryImpl = gsectest::GsecAesImpl;
+
+TEST_P(AesOnEveryImpl, CommittedFileMatchesEncryptAndDecrypt) {
   std::string error;
   std::vector<Case> cases;
   ASSERT_TRUE(parse_file(load_committed(), &cases, &error)) << error;
@@ -207,7 +211,7 @@ TEST(Aes, ABadFileIsNotASkippedCase) {
   EXPECT_TRUE(cases.empty());
 }
 
-TEST(Aes, ArgumentsInPlaceAndAWipedSchedule) {
+TEST_P(AesOnEveryImpl, ArgumentsInPlaceAndAWipedSchedule) {
   GSEC_Aes ctx;
   unsigned char block[GSEC_AES_BLOCK_LEN];
   unsigned char out[GSEC_AES_BLOCK_LEN];
@@ -226,6 +230,7 @@ TEST(Aes, ArgumentsInPlaceAndAWipedSchedule) {
   ASSERT_EQ(gsec_aes_encrypt_init(&ctx, key, sizeof key), GSEC_OK);
   EXPECT_EQ(ctx.magic, 0x41455331u);
   EXPECT_EQ(ctx.nrounds, 10u);
+  EXPECT_EQ(ctx.impl, GetParam());
   EXPECT_EQ(gsec_aes_encrypt_block(&ctx, nullptr, out), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_aes_encrypt_block(nullptr, block, out), GSEC_ERR_INVALID);
   ASSERT_EQ(gsec_aes_encrypt_block(&ctx, block, block), GSEC_OK);
@@ -239,6 +244,8 @@ TEST(Aes, ArgumentsInPlaceAndAWipedSchedule) {
   EXPECT_EQ(gsec_aes_encrypt_block(&ctx, block, out), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_wipe(block, sizeof block), GSEC_OK);
 }
+
+GSEC_EVERY_AES_IMPL(AesOnEveryImpl);
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
