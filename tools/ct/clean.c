@@ -40,6 +40,7 @@
 #include <valgrind/memcheck.h>
 
 #include "../../src/aes/aes_impl.h"
+#include "../../src/sha3/sha3.h"
 
 #define SECRET_LEN 8u
 
@@ -287,6 +288,22 @@ int main(void) {
       return 14;
     }
     gsec_wipe(digest, sizeof digest);
+  }
+  /* The four FIPS 202 functions, internal to the library, over a message
+   * longer than SHAKE128's block so a whole block is absorbed as lanes and
+   * the rest a byte at a time. */
+  {
+    unsigned char message[200];
+    unsigned char digest[200];
+
+    memset(message, 0x5c, sizeof message);
+    gsec_poison(message, sizeof message);
+    sha3_256(message, sizeof message, digest);
+    sha3_512(message, sizeof message, digest);
+    shake128(message, sizeof message, digest, sizeof digest);
+    shake256(message, sizeof message, digest, sizeof digest);
+    gsec_wipe(digest, sizeof digest);
+    gsec_wipe(message, sizeof message);
   }
   /* AES and GHASH on every implementation this host can run. The
    * instruction paths are opaque to memcheck: it sees a poisoned key go in

@@ -111,6 +111,9 @@
 #define ghash_key GHOTIIO_SECURITY(ghash_key)
 #define ghash_lengths GHOTIIO_SECURITY(ghash_lengths)
 #define ghash_store GHOTIIO_SECURITY(ghash_store)
+#define keccak_f1600 GHOTIIO_SECURITY(keccak_f1600)
+#define keccak_rho_offsets GHOTIIO_SECURITY(keccak_rho_offsets)
+#define keccak_round_constants GHOTIIO_SECURITY(keccak_round_constants)
 #define p256_point_add GHOTIIO_SECURITY(p256_point_add)
 #define p256_point_affine GHOTIIO_SECURITY(p256_point_affine)
 #define p256_point_base GHOTIIO_SECURITY(p256_point_base)
@@ -156,6 +159,15 @@
 #define sc_p384_set_bytes GHOTIIO_SECURITY(sc_p384_set_bytes)
 #define sc_p384_sub GHOTIIO_SECURITY(sc_p384_sub)
 #define sc_p384_to_bytes GHOTIIO_SECURITY(sc_p384_to_bytes)
+#define sha3_256 GHOTIIO_SECURITY(sha3_256)
+#define sha3_512 GHOTIIO_SECURITY(sha3_512)
+#define sha3_absorb GHOTIIO_SECURITY(sha3_absorb)
+#define sha3_finish GHOTIIO_SECURITY(sha3_finish)
+#define sha3_init GHOTIIO_SECURITY(sha3_init)
+#define sha3_squeeze GHOTIIO_SECURITY(sha3_squeeze)
+#define sha3_wipe GHOTIIO_SECURITY(sha3_wipe)
+#define shake128 GHOTIIO_SECURITY(shake128)
+#define shake256 GHOTIIO_SECURITY(shake256)
 
 /// @endcond
 

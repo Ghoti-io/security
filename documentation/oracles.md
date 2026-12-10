@@ -145,6 +145,11 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the five hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_oaep`, and `rsaes_pkcs1` each have a file. A
+`rsa_oaep`, and `rsaes_pkcs1` each have a file. So do `sha3_256`,
+`sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
+hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
+They and the ML-KEM files are NIST's ACVP sets, converted by
+`tools/acvp_vec.py`, whose header in each file names the ACVP-Server commit
+and the SHA-256 of each JSON file it read. A
 later primitive adds a file in the same commit as the function, and names
 it on the registry row.
