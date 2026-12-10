@@ -209,8 +209,8 @@ program that links `ghoti.io-security-0` links this too.
 The algorithms in the tables above are implemented. Known-answer files are in
 [documentation/oracles.md](documentation/oracles.md). The Windows
 `BCryptGenRandom` path was cross-compiled for win64 and run under wine on
-2026-09-29, which is not a real Windows machine; the workspace's
-`suite/tools/xwin/` is how.
+2026-09-29, which is not a real Windows machine; the suite repository's
+`tools/xwin/` (https://github.com/Ghoti-io/suite) is how.
 
 `make test` is 120 tests and ten gates. `make test-asan`, `make test-valgrind`
 and `make check-oracle` are clean, and every fuzz harness runs without a trap -
