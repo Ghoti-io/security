@@ -265,35 +265,37 @@ fuzz-replay-aes` replays the committed AES corpora once on each.
 
 `make bench` prints the AES rows once per implementation the host can run.
 These were measured with GCC 16.2.0 at `-O2` on a 32-thread x86-64 build host
-with AES-NI, shared with other work (load average about 8), in megabytes per
-second. The "prepared" rows seal under a key initialized once, as TLS does;
-the one-shot rows include the key schedule, and for GCM the powers of H, on
-every call, which is most of the cost at 64 bytes. CBC encryption is one block
-after another by definition. CTR is slower than GCM's counter mode because
-its 128-bit counter is stepped and XORed a byte at a time around the eight
-blocks the instructions take at once.
+with AES-NI, shared with other work (load average 2 to 6), in megabytes per
+second, the median of three runs. The "prepared" rows seal under a key
+initialized once, as TLS does; the one-shot rows include the key schedule, and
+for GCM the powers of H, on every call, which is most of the cost at 64 bytes.
+Every call also clears 4 KiB of stack, as described above, which is a few
+percent of the 64-byte rows. CBC encryption is one block after another by
+definition. CTR is slower than GCM's counter mode because its 128-bit counter
+is stepped and XORed a byte at a time around the eight blocks the instructions
+take at once.
 
 ```
                                 64 B    1 KiB   16 KiB
 aes-128-gcm prepared seal
-  portable                        76      137      147
-  x86-aesni                      390     1631     1896
+  portable                        79      150      158
+  x86-aesni                      371     1684     2105
 aes-256-gcm prepared seal
-  portable                        59      110      112
-  x86-aesni                      344     1402     1611
+  portable                        63      118      125
+  x86-aesni                      324     1454     1798
 aes-128-gcm one-shot seal
-  portable                        36      124      145
-  x86-aesni                       82      827     1821
+  portable                        37      131      157
+  x86-aesni                       77      801     1944
 aes-128-ctr one-shot
-  portable                        64      156      178
-  x86-aesni                       95      638      888
+  portable                        67      172      191
+  x86-aesni                       94      649     1001
 aes-256-cbc encrypt one-shot
-  portable                        25       36       36
-  x86-aesni                       68      239      267
+  portable                        27       38       39
+  x86-aesni                       70      264      320
 aes-256-cbc decrypt one-shot
-  portable                        48      102      115
-  x86-aesni                       83      794     1660
-chacha20-poly1305 seal            129      243      266
+  portable                        50      111      119
+  x86-aesni                       83      842     1986
+chacha20-poly1305 seal           145      275      292
 ```
 
 ### What Ed25519 verification accepts
