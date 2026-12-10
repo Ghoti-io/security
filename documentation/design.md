@@ -204,7 +204,9 @@ planned, not done. 32-bit and big-endian targets build the portable code only.
 
 The key schedule is the portable one, expanded without tables, stored as FIPS
 197's bytes; the decryption keys for the equivalent inverse cipher are its
-InvMixColumns, computed in place. No key-assist instruction is used. GHASH
+InvMixColumns, computed in place. Every context has room for both, so a
+context the portable code initialized carries an inverse schedule it never
+fills or reads (240 zero bytes, wiped with the rest). No key-assist instruction is used. GHASH
 works on the byte-reversed field element, so a carry-less product needs only a
 one-bit shift before the reduction, and the hash takes four blocks per
 reduction with H through H^4 kept in the GCM context. The cipher takes up to
@@ -213,6 +215,20 @@ from a key, a block or a counter. memcheck in `check-ct` sees around an
 instruction, not inside one: what AESENC or AESE does with its operands is the
 processor vendor's statement, and the gate runs every AES call once per
 implementation the host can run, and says which it could not.
+
+What a call leaves on the stack is wiped before it returns. The arrays the
+code names - blocks, counter blocks, the portable code's bit planes - are
+wiped where they are declared. What the compiler keeps without a name cannot
+be: in an unoptimized build every helper keeps its arguments in its own frame,
+and those arguments are round keys and powers of H, and an intrinsic's operands
+are copied there too. So each public function that ran the cipher or GHASH
+overwrites the 4 KiB below its own frame before it returns, which is more than
+twice the deepest call chain under one, measured with `-fstack-usage` at
+`-O0`. Wiping the named locals alone was tried first and left round key 0,
+the last round key and H on the stack at `-O0`. The stack test runs each
+one-shot call alone on a stack it painted and looks for the schedules as
+stored, FIPS 197's round keys and their InvMixColumns, H in both byte orders,
+and J0; `make test` runs it at `-O2` and `make test-debug` at `-O0`.
 
 `tests/unit/test_aes_dispatch.cpp` holds the dispatcher to the processor read
 a second way, so one that settles for the portable code on a capable host

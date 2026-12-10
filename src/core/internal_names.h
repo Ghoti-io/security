@@ -55,6 +55,7 @@
 #define aes_impl_read_facts GHOTIIO_SECURITY(aes_impl_read_facts)
 #define aes_impl_usable GHOTIIO_SECURITY(aes_impl_usable)
 #define aes_live GHOTIIO_SECURITY(aes_live)
+#define aes_scrub_stack GHOTIIO_SECURITY(aes_scrub_stack)
 #define aes_x86_ctr32 GHOTIIO_SECURITY(aes_x86_ctr32)
 #define aes_x86_decrypt GHOTIIO_SECURITY(aes_x86_decrypt)
 #define aes_x86_encrypt GHOTIIO_SECURITY(aes_x86_encrypt)

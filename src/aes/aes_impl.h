@@ -142,6 +142,25 @@ unsigned aes_impl_current(void);
  */
 int aes_impl_force(unsigned impl);
 
+/**
+ * Overwrite the stack below the caller's frame, where the calls it just made
+ * kept their locals.
+ *
+ * Each public function that runs the cipher or GHASH calls this before it
+ * returns. The functions it called wipe the arrays they name, but not what
+ * the compiler put on the stack without a name: an argument passed in
+ * memory, an intrinsic's operand, a register saved across a call. In an
+ * unoptimized build every helper keeps its arguments in its frame, and those
+ * arguments are round keys and powers of H; in an optimized one a register
+ * may be spilled. None of those can be named to be wiped, and all of them are
+ * below the caller's frame when the call returns, which is the region this
+ * overwrites.
+ *
+ * AES_SCRUB_BYTES is more than twice the deepest call chain under a public
+ * function, measured with -fstack-usage at -O0, the deepest level.
+ */
+void aes_scrub_stack(void);
+
 /* Each instruction path. A context passed in was initialized for that path.
  * Blocks are whole sixteen-byte blocks; out may equal in. */
 #ifdef AES_HAVE_X86

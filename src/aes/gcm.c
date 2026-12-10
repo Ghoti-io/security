@@ -176,6 +176,7 @@ GSEC_Result gsec_aes_gcm_init(GSEC_Aes_Gcm * ctx, const void * key,
   }
   ghash_key(ctx->h, h, ctx->aes.impl);
   gsec_wipe(h, sizeof h);
+  aes_scrub_stack();
   ctx->magic = GSEC_AES_GCM_MAGIC;
   return GSEC_OK;
 }
@@ -208,6 +209,7 @@ GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
   gsec_wipe(counter, sizeof counter);
   gsec_wipe(mask, sizeof mask);
   gsec_wipe(full, sizeof full);
+  aes_scrub_stack();
   return GSEC_OK;
 }
 
@@ -247,6 +249,7 @@ GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
   gsec_wipe(j0, sizeof j0);
   gsec_wipe(mask, sizeof mask);
   gsec_wipe(full, sizeof full);
+  aes_scrub_stack();
   return result;
 }
 

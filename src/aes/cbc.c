@@ -33,6 +33,7 @@
 
 #include "../core/overlap.h"
 #include "aes_batch.h"
+#include "aes_impl.h"
 
 static int key_ok(size_t key_len) {
   return key_len == GSEC_AES128_KEY_LEN || key_len == GSEC_AES192_KEY_LEN ||
@@ -94,14 +95,7 @@ GSEC_Result gsec_aes_cbc_encrypt(const void * key, size_t key_len,
   }
   for (off = 0; off < len; off += GSEC_AES_BLOCK_LEN) {
     xor_block(block, src + off, prev);
-    result = gsec_aes_encrypt_block(&ctx, block, dst + off);
-    if (result != GSEC_OK) {
-      gsec_wipe(&ctx, sizeof ctx);
-      gsec_wipe(prev, sizeof prev);
-      gsec_wipe(block, sizeof block);
-      gsec_wipe(dst, off);
-      return result;
-    }
+    aes_encrypt_blocks(&ctx, block, dst + off, 1);
     for (i = 0; i < GSEC_AES_BLOCK_LEN; i++) {
       prev[i] = dst[off + i];
     }
@@ -109,6 +103,7 @@ GSEC_Result gsec_aes_cbc_encrypt(const void * key, size_t key_len,
   gsec_wipe(&ctx, sizeof ctx);
   gsec_wipe(prev, sizeof prev);
   gsec_wipe(block, sizeof block);
+  aes_scrub_stack();
   return GSEC_OK;
 }
 
@@ -165,5 +160,6 @@ GSEC_Result gsec_aes_cbc_decrypt(const void * key, size_t key_len,
   gsec_wipe(prev, sizeof prev);
   gsec_wipe(cipher, sizeof cipher);
   gsec_wipe(plain, sizeof plain);
+  aes_scrub_stack();
   return GSEC_OK;
 }

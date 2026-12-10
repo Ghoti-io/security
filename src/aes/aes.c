@@ -574,6 +574,7 @@ GSEC_Result gsec_aes_encrypt_init(GSEC_Aes * ctx, const void * key,
     return GSEC_ERR_INVALID;
   }
   expand(ctx, (const unsigned char *)key, nk, nrounds, aes_impl_current());
+  aes_scrub_stack();
   return GSEC_OK;
 }
 
@@ -583,6 +584,7 @@ GSEC_Result gsec_aes_encrypt_block(const GSEC_Aes * ctx, const void * in,
     return GSEC_ERR_INVALID;
   }
   aes_encrypt_blocks(ctx, (const unsigned char *)in, (unsigned char *)out, 1);
+  aes_scrub_stack();
   return GSEC_OK;
 }
 
@@ -592,6 +594,7 @@ GSEC_Result gsec_aes_decrypt_block(const GSEC_Aes * ctx, const void * in,
     return GSEC_ERR_INVALID;
   }
   aes_decrypt_blocks(ctx, (const unsigned char *)in, (unsigned char *)out, 1);
+  aes_scrub_stack();
   return GSEC_OK;
 }
 

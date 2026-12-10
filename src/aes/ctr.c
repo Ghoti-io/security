@@ -34,6 +34,7 @@
 
 #include "../core/overlap.h"
 #include "aes_batch.h"
+#include "aes_impl.h"
 
 #define GSEC_AES_CTR_MAGIC 0x41435452u
 
@@ -181,6 +182,7 @@ GSEC_Result gsec_aes_ctr_update(GSEC_Aes_Ctr * ctx, const void * in, void * out,
     dst += take;
     n -= take;
   }
+  aes_scrub_stack();
   return GSEC_OK;
 }
 

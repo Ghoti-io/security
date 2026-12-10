@@ -22,6 +22,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
@@ -534,25 +535,31 @@ TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
     Bytes key = random(key_len);
     Schedule want(key);
     SCOPED_TRACE(key_len);
-    std::vector<Bytes> needles;
-    auto add = [&](const void * p, size_t n, size_t width) {
+    std::vector<std::pair<std::string, Bytes>> needles;
+    auto add = [&](const std::string & what, const void * p, size_t n,
+        size_t width) {
       const unsigned char * b = static_cast<const unsigned char *>(p);
       for (size_t at = 0; at + width <= n; at += width) {
         if (!all_zero(b + at, width)) {
-          needles.emplace_back(b + at, b + at + width);
+          needles.emplace_back(what + "@" + std::to_string(at),
+              Bytes(b + at, b + at + width));
         }
       }
     };
     GSEC_Aes_Gcm gcm;
     ASSERT_EQ(gsec_aes_gcm_init(&gcm, key.data(), key.size()), GSEC_OK);
     ASSERT_EQ(gcm.aes.impl, GetParam());
-    add(gcm.aes.round_key, sizeof gcm.aes.round_key, 16);
-    add(gcm.aes.inv_round_key, sizeof gcm.aes.inv_round_key, 16);
-    add(gcm.h, sizeof gcm.h, 8);
+    add("stored schedule", gcm.aes.round_key, sizeof gcm.aes.round_key, 16);
+    add("stored decryption schedule", gcm.aes.inv_round_key,
+        sizeof gcm.aes.inv_round_key, 16);
+    add("stored H powers", gcm.h, sizeof gcm.h, 8);
     gsec_aes_gcm_wipe(&gcm);
-    for (unsigned round = 1; round <= want.rounds; round++) {
-      add(want.rk[round], 16, 16);
-      add(want.inv[round], 16, 16);
+    /* Round key 0 is the first sixteen bytes of the cipher key. The caller's
+     * key is not on this stack, so a copy found there is residue. */
+    for (unsigned round = 0; round <= want.rounds; round++) {
+      add("FIPS round key " + std::to_string(round), want.rk[round], 16, 16);
+      add("InvMixColumns round key " + std::to_string(round), want.inv[round],
+          16, 16);
     }
     unsigned char zero[16] = {0};
     unsigned char h[16];
@@ -561,8 +568,8 @@ TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
     for (int i = 0; i < 16; i++) {
       rev[i] = h[15 - i];
     }
-    add(h, 16, 8);
-    add(rev, 16, 8);
+    add("H", h, 16, 8);
+    add("H reversed", rev, 16, 8);
     uint64_t hk[GHASH_KEY_WORDS];
     Ghash y = {0, 0};
     unsigned char j0[16];
@@ -570,7 +577,7 @@ TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
     ghash_absorb(&y, hk, AES_IMPL_PORTABLE, kLongNonce, sizeof kLongNonce);
     ghash_lengths(&y, hk, AES_IMPL_PORTABLE, 0, sizeof kLongNonce);
     ghash_store(j0, &y);
-    add(j0, 12, 12);
+    add("J0 of the long nonce", j0, 12, 12);
     ASSERT_GT(needles.size(), 2u * want.rounds);
 
     for (int call = 0; call < kOneShots; call++) {
@@ -590,15 +597,15 @@ TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
         untouched++;
       }
       ASSERT_LT(untouched, stack.size()) << "the call did not run here";
-      size_t found = 0;
-      for (const Bytes & needle : needles) {
-        if (contains(stack.data(), stack.size(), needle.data(),
-            needle.size())) {
-          found++;
+      std::string found;
+      for (const auto & needle : needles) {
+        if (contains(stack.data(), stack.size(), needle.second.data(),
+            needle.second.size())) {
+          found += " [" + needle.first + "]";
         }
       }
-      EXPECT_EQ(found, 0u) << "of " << needles.size() << " pieces of key "
-          "material, this many were left on the stack";
+      EXPECT_EQ(found, "") << "key material left on the stack, of "
+          << needles.size() << " pieces looked for";
     }
   }
 }
