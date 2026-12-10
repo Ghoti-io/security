@@ -672,7 +672,12 @@ endif
 # Symbols
 ####################################################################
 
-check-symbols: $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET) ## Fail if any exported symbol lacks the version namespace
+# An internal name carries the namespace too, so the namespace test alone
+# passes a hidden function made visible by mistake; the deterministic ML-KEM
+# functions must never be exported (FIPS 203 section 3.3). So every exported
+# symbol must also be a gsec_ function that a header in include/ declares
+# with GSEC_API.
+check-symbols: $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET) ## Fail if an exported symbol lacks the namespace or is not a declared public function
 ifeq ($(OS_NAME), Linux)
 	@leaked=$$(nm -D --defined-only $(APP_DIR)/$(TARGET) \
 		| awk '$$2 ~ /^[TDBR]$$/ {print $$3}' \
@@ -685,6 +690,22 @@ ifeq ($(OS_NAME), Linux)
 		| awk 'NF == 3 {print $$3}' | grep -v '^$(LIBVER_SYMBOL)_' || true); \
 	if [ -n "$$leaked" ]; then \
 		printf '### Archive symbols missing the $(LIBVER_SYMBOL)_ namespace ###\n%s\n' "$$leaked" >&2; \
+		exit 1; \
+	fi
+	@mkdir -p $(BUILD_DIR)
+	@cat $$(find include -name '*.h' | sort) | tr '\n' ' ' \
+		| grep -oE 'GSEC_API[^;{}]*[^A-Za-z0-9_]gsec_[a-z0-9_]+[[:space:]]*\(' \
+		| grep -oE 'gsec_[a-z0-9_]+[[:space:]]*\($$' | grep -oE 'gsec_[a-z0-9_]+' \
+		| sort -u > $(BUILD_DIR)/declared-api.txt
+	@nm -D --defined-only $(APP_DIR)/$(TARGET) | awk '$$2 ~ /^[TDBR]$$/ {print $$3}' \
+		| sed 's/^$(LIBVER_SYMBOL)_//' | sort -u > $(BUILD_DIR)/exported-api.txt
+	@if [ $$(wc -l < $(BUILD_DIR)/declared-api.txt) -lt 100 ]; then \
+		printf '### Fewer than 100 GSEC_API declarations found in include/: the reader is broken ###\n' >&2; \
+		exit 1; \
+	fi
+	@extra=$$(comm -23 $(BUILD_DIR)/exported-api.txt $(BUILD_DIR)/declared-api.txt); \
+	if [ -n "$$extra" ]; then \
+		printf '### Exported but not a gsec_ function declared GSEC_API in include/ ###\n%s\n' "$$extra" >&2; \
 		exit 1; \
 	fi
 	@unexported=$$(find include -name '*.h' -exec awk '/^#if DOXYGEN/{d=1} d==0 && /^[a-z_][A-Za-z0-9_ ]*\**[[:space:]]*gsec_[a-z0-9_]+[[:space:]]*\(/{print FILENAME": "$$0} /^#endif/{d=0}' {} + \

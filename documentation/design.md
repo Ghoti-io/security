@@ -351,7 +351,10 @@ point it is derived, because it goes into the encapsulation key.
 
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
 from the caller, and section 3.3 keeps them for testing; they are hidden in
-the shared library and declared in no public header. The unit tests, the
+the shared library and declared in no public header, and `make check-symbols`
+fails when the shared library exports any symbol that is not a `gsec_`
+function a header in `include/` declares with `GSEC_API` (the namespace
+alone would not do: internal names carry it too). The unit tests, the
 constant-time gate and the fuzz targets reach them through the static archive,
 which is how the ACVP key-generation and encapsulation vectors run. NIST's
 revised ML-KEM test set, which adds the seed form of the decapsulation key and
