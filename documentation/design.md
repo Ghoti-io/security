@@ -221,7 +221,16 @@ eight blocks at once. Nothing selects a branch, an address or a loop count
 from a key, a block or a counter. memcheck in `check-ct` sees around an
 instruction, not inside one: what AESENC or AESE does with its operands is the
 processor vendor's statement, and the gate runs every AES call once per
-implementation the host can run, and says which it could not.
+implementation the host can run, and says which it could not. Each case runs
+at every key size and at lengths that reach the widest code: two groups of
+eight blocks, CTR's eight-block run, CBC decryption over eighteen blocks and a
+prepared GCM key over 300 bytes. On a processor whose kernel reports AES-NI,
+PCLMULQDQ and SSSE3 (or AES and PMULL), the gate fails unless that path was
+among the ones checked, a fact it reads from `/proc/cpuinfo`, not from the
+library. Two planted defects inside the x86 path, a branch on an AESENC result
+and a table index from a PCLMULQDQ result, are reported by it, which shows
+memcheck carrying the poison through both instructions. On arm64 the gate has
+not run on a processor with the extensions.
 
 What a call leaves on the stack is wiped before it returns. The arrays the
 code names - blocks, counter blocks, the portable code's bit planes - are

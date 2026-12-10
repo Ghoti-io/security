@@ -146,6 +146,61 @@ static int aes_cases(unsigned char * secret) {
     gsec_wipe(key, sizeof key);
     gsec_aes_gcm_wipe(&ctx);
   }
+  /* The lengths that reach each path's widest code: the instruction paths
+   * take eight blocks at a time, CTR takes eight-block runs from 128 bytes
+   * on, and GHASH takes four blocks per reduction. 300 bytes is two whole
+   * groups of eight and a partial block, at every key size, AES-192
+   * included, whose schedule ends in the middle of a round key. */
+  {
+    static const size_t key_lens[3] = {GSEC_AES128_KEY_LEN,
+        GSEC_AES192_KEY_LEN, GSEC_AES256_KEY_LEN};
+    unsigned char key[GSEC_AES256_KEY_LEN];
+    unsigned char iv[GSEC_AES_BLOCK_LEN];
+    unsigned char data[300];
+    unsigned char out[300];
+    unsigned char tag[16];
+    GSEC_Aes_Gcm ctx;
+    size_t k;
+
+    for (k = 0; k < 3u; k++) {
+      size_t key_len = key_lens[k];
+
+      memset(key, 0x3c + (int)k, sizeof key);
+      memset(iv, 1, sizeof iv);
+      memset(data, 0x5a, sizeof data);
+      gsec_poison(key, sizeof key);
+      gsec_poison(data, sizeof data);
+      if (gsec_aes_encrypt(key, key_len, data, out) != GSEC_OK ||
+          gsec_aes_decrypt(key, key_len, data, out) != GSEC_OK) {
+        return 46;
+      }
+      if (gsec_aes_ctr(key, key_len, iv, GSEC_AES_CTR_BE, data, out,
+          sizeof data) != GSEC_OK) {
+        return 47;
+      }
+      /* CBC on 288 bytes: whole blocks, eighteen of them. */
+      if (gsec_aes_cbc_encrypt(key, key_len, iv, data, 288, out) !=
+          GSEC_OK || gsec_aes_cbc_decrypt(key, key_len, iv, data, 288,
+          out) != GSEC_OK) {
+        return 48;
+      }
+      if (gsec_aes_gcm_init(&ctx, key, key_len) != GSEC_OK ||
+          gsec_aes_gcm_seal(&ctx, iv, 12, data, 70, data, sizeof data, out,
+              tag, sizeof tag) != GSEC_OK) {
+        return 49;
+      }
+      gsec_unpoison(tag, sizeof tag);
+      gsec_unpoison(out, sizeof out);
+      if (gsec_aes_gcm_open(&ctx, iv, 12, data, 70, out, sizeof out, out,
+          tag, sizeof tag) == GSEC_ERR_INVALID) {
+        return 50;
+      }
+      gsec_aes_gcm_wipe(&ctx);
+      gsec_wipe(out, sizeof out);
+      gsec_wipe(data, sizeof data);
+      gsec_wipe(key, sizeof key);
+    }
+  }
   return 0;
 }
 

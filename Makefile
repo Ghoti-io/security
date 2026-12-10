@@ -568,7 +568,20 @@ analyze: ## GCC's -fanalyzer over src/, slower than check-analyzer
 # and that fails the build. Both programs refuse to run outside Valgrind.
 # `clean` runs its AES calls once under each AES implementation the host can
 # run and prints the ones it cannot; memcheck sees around an AES instruction,
-# not inside it.
+# not inside it. On a processor whose kernel reports the instructions an
+# instruction path needs, that path has to have run: the gate reads
+# /proc/cpuinfo itself, so a dispatcher that never chooses the path cannot
+# also be what excuses it.
+
+# The instruction path this host's processor offers, or nothing, as a shell
+# expression for the recipe. Nothing when the build leaves the paths out.
+CT_HOST_AES = $(if $(findstring GSEC_AES_PORTABLE_ONLY,$(CT_CFLAGS)),,$$( \
+	case "$$(uname -m)" in \
+	(x86_64) grep -m1 '^flags' /proc/cpuinfo | grep -w aes | grep -w pclmulqdq \
+		| grep -qw ssse3 && echo x86-aesni ;; \
+	(aarch64) grep -m1 '^Features' /proc/cpuinfo | grep -w aes \
+		| grep -qw pmull && echo arm64-ce ;; \
+	esac))
 
 CT_DIR := $(BUILD_DIR)/ct
 CT_OBJ := $(CT_DIR)/objects
@@ -618,6 +631,13 @@ ifeq ($(OS_NAME), Linux)
 	fi; \
 	if ! printf '%s\n' "$$out" | grep -q '^ct-aes: portable checked'; then \
 		printf 'check-ct: the AES cases did not run:\n%s\n' "$$out" >&2; \
+		exit 1; \
+	fi; \
+	want=$(CT_HOST_AES); \
+	if [ -n "$$want" ] && \
+		! printf '%s\n' "$$out" | grep -q "^ct-aes: $$want checked"; then \
+		printf 'check-ct: this processor offers %s, and the AES cases did not run on it:\n%s\n' \
+			"$$want" "$$out" >&2; \
 		exit 1; \
 	fi; \
 	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'
