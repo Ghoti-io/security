@@ -766,9 +766,44 @@ constexpr size_t kStack = 512 * 1024;
 struct Residue {
   const Fixture * f;
   const Bytes * bad_ct;
+  Bytes dz;
   int call;
   bool ok = false;
 };
+
+/* Hand the next draw these bytes. Linux only: elsewhere the generator is not
+ * replaced, and the public calls' needles would be the fixture's, not what
+ * they drew, so there they are not looked for. */
+bool supply(const unsigned char * p, size_t n) {
+#if defined(__linux__)
+  g_supply = p;
+  g_supply_left = n;
+  return true;
+#else
+  (void)p;
+  (void)n;
+  return false;
+#endif
+}
+
+/* FIPS 203 algorithm 8 with eta = 2, written from the standard: coefficient
+ * i is the sum of bits 4i and 4i+1 less the sum of bits 4i+2 and 4i+3. */
+void cbd2(const unsigned char buf[128], uint16_t out[256]) {
+  auto bit = [&](size_t k) { return (buf[k / 8] >> (k % 8)) & 1u; };
+  for (size_t i = 0; i < 256; i++) {
+    unsigned x = bit(4 * i) + bit(4 * i + 1);
+    unsigned y = bit(4 * i + 2) + bit(4 * i + 3);
+    out[i] = static_cast<uint16_t>((x + kQ - y) % kQ);
+  }
+}
+
+/* PRF_2(s, b) = SHAKE256(s || b, 128 bytes) (section 4.1). */
+void prf(const unsigned char s[32], unsigned char b, unsigned char out[128]) {
+  unsigned char in[33];
+  std::memcpy(in, s, 32);
+  in[32] = b;
+  shake256(in, sizeof in, out, 128);
+}
 
 /* Outputs live off the painted stack, so a copy of a secret found on it is
  * residue. */
@@ -796,10 +831,16 @@ void * one_call(void * arg) {
         kCt, key) == GSEC_OK;
     break;
   case 4:
-    r->ok = gsec_mlkem768_keygen(ek, dk) == GSEC_OK;
+    /* The public calls draw the fixture's d || z and m, so the needles the
+     * fixture gives are what these calls really held. */
+    r->ok = supply(r->dz.data(), r->dz.size()) &&
+        gsec_mlkem768_keygen(ek, dk) == GSEC_OK &&
+        std::equal(ek, ek + kEk, r->f->ek.begin());
     break;
   case 5:
-    r->ok = gsec_mlkem768_encaps(r->f->ek.data(), kEk, ct, key) == GSEC_OK;
+    r->ok = supply(r->f->m.data(), r->f->m.size()) &&
+        gsec_mlkem768_encaps(r->f->ek.data(), kEk, ct, key) == GSEC_OK &&
+        std::equal(ct, ct + kCt, r->f->ct.begin());
     break;
   default:
     break;
@@ -815,11 +856,13 @@ bool contains(const unsigned char * hay, size_t n, const unsigned char * needle,
 }  /* namespace */
 
 /* Each call runs alone on a stack this test owns, painted first. What is
- * looked for: the secret vector s in the NTT domain as it is held in memory
- * (sixteen bytes, eight coefficients, at a time), sigma, the message m, the
- * encryption randomness r, the key K, and the rejection key K-bar. The
- * calls through the public functions are checked too, with what they drew
- * unknown: there the needles are the ones the fixture's key pair gives. */
+ * looked for, sixteen bytes (eight coefficients) at a time, as each is held
+ * in memory: the seeds d and z; sigma and its six PRF outputs; s and e in the
+ * NTT domain; the message m and mu = Decompress_1(m); the encryption
+ * randomness r and its seven PRF outputs; y in the NTT domain, e1 and e2;
+ * the key K; and the rejection key K-bar. The public calls draw the
+ * fixture's d || z and m through the replaced generator, so every needle is
+ * something the call really held. */
 TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
   Fixture f(8);
   Bytes bad = f.ct;
@@ -842,13 +885,32 @@ TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
         : (p[1] >> 4) | (p[2] << 4));
   }
   add("s in the NTT domain", s_hat, sizeof s_hat, 16);
+  add("d", f.d.data(), 32, 16);
+  add("z", f.z.data(), 32, 16);
   unsigned char dk3[33];
   std::copy(f.d.begin(), f.d.end(), dk3);
   dk3[32] = 3;
   unsigned char g[64];
   sha3_512(dk3, sizeof dk3, g);
   add("sigma", g + 32, 32, 16);
+  for (unsigned b = 0; b < 6; b++) {
+    unsigned char out[128];
+    prf(g + 32, static_cast<unsigned char>(b), out);
+    add("PRF(sigma, " + std::to_string(b) + ")", out, sizeof out, 16);
+    if (b >= 3) {
+      uint16_t e[256];
+      cbd2(out, e);
+      mlkem_ntt(e);
+      add("e[" + std::to_string(b - 3) + "] in the NTT domain", e, sizeof e,
+          16);
+    }
+  }
   add("m", f.m.data(), 32, 16);
+  uint16_t mu[256];
+  for (size_t i = 0; i < 256; i++) {
+    mu[i] = static_cast<uint16_t>(((f.m[i / 8] >> (i % 8)) & 1u) * 1665u);
+  }
+  add("mu", mu, sizeof mu, 16);
   unsigned char h[32];
   sha3_256(f.ek.data(), kEk, h);
   unsigned char mh[64];
@@ -858,16 +920,37 @@ TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
   sha3_512(mh, sizeof mh, kr);
   add("K", kr, 32, 16);
   add("r", kr + 32, 32, 16);
+  for (unsigned b = 0; b < 7; b++) {
+    unsigned char out[128];
+    prf(kr + 32, static_cast<unsigned char>(b), out);
+    add("PRF(r, " + std::to_string(b) + ")", out, sizeof out, 16);
+    uint16_t v[256];
+    cbd2(out, v);
+    if (b < 3) {
+      mlkem_ntt(v);
+      add("y[" + std::to_string(b) + "] in the NTT domain", v, sizeof v, 16);
+    } else {
+      add(b < 6 ? "e1[" + std::to_string(b - 3) + "]" : std::string("e2"), v,
+          sizeof v, 16);
+    }
+  }
   Bytes kbar = j_hash(Bytes(f.dk.end() - 32, f.dk.end()), bad);
   add("K-bar", kbar.data(), 32, 16);
-  ASSERT_GT(needles.size(), 90u);
+  ASSERT_GT(needles.size(), 500u) << needles.size();
 
   const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
       "decaps of a rejected ciphertext", "keygen", "encaps"};
   std::vector<unsigned char> stack(kStack);
   for (int call = 0; call < 6; call++) {
     SCOPED_TRACE(names[call]);
-    Residue r{&f, &bad, call};
+    Residue r{&f, &bad, {}, call};
+    r.dz = f.d;
+    r.dz.insert(r.dz.end(), f.z.begin(), f.z.end());
+#if !defined(__linux__)
+    if (call >= 4) {
+      continue;
+    }
+#endif
     std::fill(stack.begin(), stack.end(), 0xa5);
     pthread_attr_t attr;
     pthread_t thread;
@@ -882,6 +965,24 @@ TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
       untouched++;
     }
     ASSERT_LT(untouched, stack.size()) << "the call did not run here";
+    /* The deepest bytes the call reached are its callees' frames, and they
+     * hold what no needle names: return addresses, saved registers, spilled
+     * temporaries, and at -O0 every scalar a loop kept, products of secret
+     * coefficients among them. Each section 6 function clears the stack below
+     * its frame as its last act, so that region must be zero. The clear's own
+     * call to gsec_wipe is the one frame below it, and leaves its return
+     * address and saved registers in the lowest few dozen bytes; the
+     * kilobyte above those 128 must be zero, and it is not when the clear is
+     * missing or does not reach as deep as the callees went. */
+    size_t from = std::min(untouched + size_t(128), stack.size());
+    size_t to = std::min(from + size_t(1024), stack.size());
+    size_t residue = static_cast<size_t>(std::count_if(
+        stack.begin() + static_cast<std::ptrdiff_t>(from),
+        stack.begin() + static_cast<std::ptrdiff_t>(to),
+        [](unsigned char c) { return c != 0; }));
+    EXPECT_EQ(residue, 0u) << "nonzero bytes in the kilobyte above the "
+        "deepest 128 the call reached (" << stack.size() - untouched
+        << " deep in all)";
     std::string found;
     for (const auto & needle : needles) {
       if (contains(stack.data(), stack.size(), needle.second.data(),

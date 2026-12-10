@@ -63,12 +63,15 @@
 #define BARRETT 1290167u
 
 /* Bytes below its own frame that each section 6 function clears before it
- * returns: the frames of the helpers it called, which hold the noise
- * polynomials, the message and the hash states. The deepest chain under one
- * is decapsulation's re-encryption, about 4.2 KB with -fstack-usage at -O0
- * (kpke_encrypt, sample_ntt and the permutation), and about 4.0 KB at -O2;
- * this is twice that. A function's own locals are wiped by name. */
-#define MLKEM_SCRUB_BYTES 8192u
+ * returns: the frames of the helpers it called, which hold what no local
+ * name reaches (spilled temporaries, and at -O0 every scalar a loop kept,
+ * products of secret coefficients among them). Its own locals are wiped by
+ * name. The size is what the stack test shows: it fails when the deepest
+ * kilobyte a call reached is not zero, which it is not at 3 KiB at -O0 and
+ * -O2 with GCC 16 (the re-encryption under decapsulation goes deepest), and
+ * it passes at 4 KiB at -O0, -O1 and -O2. A compiler that builds deeper
+ * frames fails that test rather than leaving residue unseen. */
+#define MLKEM_SCRUB_BYTES 4096u
 
 typedef struct {
   uint16_t c[256];
@@ -114,6 +117,18 @@ static void scrub_stack(void) {
   unsigned char below[MLKEM_SCRUB_BYTES];
 
   gsec_wipe(below, sizeof below);
+}
+
+/* A copy of secret bytes made out of line. At -O1 GCC expanded the 32-byte
+ * copy of z into the decapsulation key inline, through a spill slot in the
+ * caller's own frame, where the scrub below the frame cannot reach it; a
+ * callee's frame is below the caller's and is scrubbed. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void copy_secret(unsigned char * to, const unsigned char * from,
+    size_t n) {
+  memcpy(to, from, n);
 }
 
 /* r - q when r >= q, for r < 2q. */
@@ -469,7 +484,7 @@ void mlkem768_keygen_internal(const unsigned char d[32],
   }
   memcpy(dk + EK_PKE, ek, GSEC_MLKEM768_EK_LEN);
   memcpy(dk + EK_PKE + GSEC_MLKEM768_EK_LEN, hash, 32);
-  memcpy(dk + EK_PKE + GSEC_MLKEM768_EK_LEN + 32, z, 32);
+  copy_secret(dk + EK_PKE + GSEC_MLKEM768_EK_LEN + 32, z, 32);
   gsec_wipe(seeds, sizeof seeds);
   gsec_wipe(s, sizeof s);
   gsec_wipe(e, sizeof e);

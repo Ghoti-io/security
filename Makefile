@@ -243,7 +243,8 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
-	check-depfiles check-analyzer check-foundation check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build
+	check-depfiles check-analyzer check-foundation check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
+	check-stack-levels
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -360,7 +361,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build
+.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels
 .PHONY: check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
@@ -861,6 +862,32 @@ $(foreach pair,$(TEST_PAIRS),\
 	$(eval $(call asan-test-executable-rule,$(word 1,$(subst |, ,$(pair))),$(word 2,$(subst |, ,$(pair))))))
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
+
+# The stack-residue scans look for secrets the compiler copied where no wipe
+# by name reaches, and what the compiler copies depends on the optimization
+# level: a copy of z that GCC made at -O1 was found by no build `make test`
+# then ran. So `make test` also builds the library and the ML-KEM-768 test at
+# -O0 and at -O1, each in a tree of its own (the release tree is -O2), and
+# runs the scans there.
+STACK_LEVELS := O0 O1
+STACK_SCAN_FILTER := *LeftOnTheStack*
+
+check-stack-levels: ## Run the stack-residue scans with the library at -O0 and -O1
+ifeq ($(OS_NAME), Linux)
+	@for level in $(STACK_LEVELS); do \
+		dir=./build/$(BUILD)-stack-$$level; \
+		$(MAKE) --no-print-directory BUILD_DIR=$$dir EXTRA_CFLAGS=-$$level \
+			TEST_GATES= $$dir/apps/testMlkem768$(EXE_EXTENSION) > /dev/null || exit 1; \
+		LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/testMlkem768$(EXE_EXTENSION) \
+			--gtest_brief=1 --gtest_filter='$(STACK_SCAN_FILTER)' > $$dir/stack-scan.log 2>&1 \
+			|| { cat $$dir/stack-scan.log; exit 1; }; \
+		grep -q '\[  PASSED  \] 1 test' $$dir/stack-scan.log \
+			|| { cat $$dir/stack-scan.log; printf 'check-stack-levels: the scan did not run at -%s\n' $$level >&2; exit 1; }; \
+		printf 'check-stack-levels: ML-KEM-768 stack scan passes at -%s\n' $$level; \
+	done
+else
+	@printf 'check-stack-levels: skipped (Linux only)\n'
+endif
 
 # The ASan+UBSan tree is built with its own flags (-O1 and the
 # instrumentation), and with -Werror a warning that only those flags raise

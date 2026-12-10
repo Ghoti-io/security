@@ -100,10 +100,13 @@ Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 9,984 bytes in one
 frame, most of it the window table, `rsa_blinded` 6,896,
 `gsec_rsa_private_pss_sign` 4,000, `gsec_rsa_oaep_mgf_decrypt` 3,360. The
 deepest chain is a private-key operation at roughly **22 KB**, with what
-`mont_mul` adds under it. ML-KEM-768 key generation is 4,288 bytes in one
-frame, and decapsulation 1,552 above a re-encryption of about 4 KB; each then
-clears 8 KiB below its frame, so key generation, the deeper of the two,
-needs about **13 KB** and decapsulation about 10.
+`mont_mul` adds under it. For ML-KEM-768, also at `-O2`: key generation is
+4,288 bytes in one frame, decapsulation 2,896 (the decryption is inlined into
+it) above a re-encryption of about 4 KB (`kpke_encrypt` 3,216 with SampleNTT
+and Keccak under it), and encapsulation 1,280 for the public call's copy of
+the key above 1,472; each section 6 function then clears 4 KiB below its frame
+in a 4,128-byte frame of its own, so key generation, the deepest, needs about
+**8.6 KB**, and decapsulation and encapsulation about 7.
 
 A thread with an 8 or 16 KB stack cannot sign. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
@@ -357,20 +360,33 @@ first; a seed-form case checks that the seed makes the expanded key it gives,
 because this library takes the expanded key only.
 
 Every local that held a secret is wiped by name before a function returns,
-and each section 6 function then clears 8 KiB below its own frame, where its
-helpers held the noise, the message and the hash states. The deepest chain
-under one is decapsulation's re-encryption, about 4.2 KB with
-`-fstack-usage` at `-O0`; the AES stack scrub showed residue at `-O0` that
-the release build did not. `tests/unit/test_mlkem768.cpp` runs each call on a
-stack it painted first and looks for s, sigma, m, r, K and the rejection key
-on it afterwards.
+and each section 6 function then clears 4 KiB below its own frame, where its
+helpers left what no name reaches: spilled temporaries, and at `-O0` every
+scalar a loop kept, products of secret coefficients among them.
+`tests/unit/test_mlkem768.cpp` runs each call on a stack it painted first and
+afterwards looks for d, z, sigma and its six PRF outputs, s and e, m and
+Decompress_1(m), r and its seven PRF outputs, y, e1, e2, K and the rejection
+key, sixteen bytes at a time as each is held in memory; the public calls are
+handed the test's d, z and m through the replaced generator, so what is looked
+for is what they held. It also requires the kilobyte above the deepest 128
+bytes the call reached (the clear's own call to `gsec_wipe`) to be zero,
+which is what sizes the clear: at 3 KiB that kilobyte held callee residue at
+`-O0` and `-O2` with GCC 16, the re-encryption under decapsulation going
+deepest, and at 4 KiB it is zero at `-O0`, `-O1` and `-O2`. Without the clear
+it holds 99 to 221 nonzero bytes, at every level. `make test` runs the scan
+on the release build (`-O2`) and, through `check-stack-levels`, on builds at
+`-O0` and `-O1`: at `-O1` GCC copied z into the decapsulation key through a
+spill slot in key generation's own frame, out of the clear's reach, which no
+other level did, so that copy is now made by an out-of-line helper whose frame
+is cleared.
 
 `make bench` prints a row for each of the three calls. Measured with GCC 16.2.0
 at `-O2` on a 32-thread x86-64 build host shared with other work (load average
 1.4 to 2.1), operations per second, the median of three runs; X25519 (one
 scalar multiplication, `gsec_x25519_public`) on the same runs for scale. Key
 generation and encapsulation include the kernel generator call, all three the
-8 KiB scrub, and encapsulation and decapsulation the section 7 checks.
+clear below the frame, and encapsulation and decapsulation the section 7
+checks.
 
 ```
 mlkem768 keygen        15950 /s     62.7 us
