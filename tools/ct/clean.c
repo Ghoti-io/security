@@ -29,6 +29,7 @@
 #include <ghoti.io/security/ed25519.h>
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/x25519.h>
+#include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/sha1.h>
 #include <ghoti.io/security/sha256.h>
@@ -40,6 +41,7 @@
 #include <valgrind/memcheck.h>
 
 #include "../../src/aes/aes_impl.h"
+#include "../../src/mlkem/mlkem.h"
 #include "../../src/sha3/sha3.h"
 
 #define SECRET_LEN 8u
@@ -304,6 +306,41 @@ int main(void) {
     shake256(message, sizeof message, digest, sizeof digest);
     gsec_wipe(digest, sizeof digest);
     gsec_wipe(message, sizeof message);
+  }
+  /* ML-KEM-768 through the section 6 functions, so the secret inputs can be
+   * marked: d and z for key generation, m for encapsulation, and in
+   * decapsulation dk_PKE and z, the two secret parts of the key. The
+   * ciphertext, ek and H(ek) are public. Decapsulation runs twice, on a
+   * ciphertext that re-encrypts and on one that does not, so both arms of
+   * the implicit-rejection select are taken. */
+  {
+    static unsigned char ek[GSEC_MLKEM768_EK_LEN];
+    static unsigned char dk[GSEC_MLKEM768_DK_LEN];
+    static unsigned char ct[GSEC_MLKEM768_CT_LEN];
+    unsigned char seed[64];
+    unsigned char key[GSEC_MLKEM768_SS_LEN];
+    int pass;
+
+    memset(seed, 0x6b, sizeof seed);
+    gsec_poison(seed, sizeof seed);
+    mlkem768_keygen_internal(seed, seed + 32, ek, dk);
+    gsec_unpoison(ek, sizeof ek);
+    gsec_poison(seed, 32);
+    mlkem768_encaps_internal(ek, seed, key, ct);
+    gsec_unpoison(ct, sizeof ct);
+    gsec_wipe(key, sizeof key);
+    for (pass = 0; pass < 2; pass++) {
+      gsec_unpoison(dk, sizeof dk);
+      gsec_poison(dk, 1152);
+      gsec_poison(dk + GSEC_MLKEM768_DK_LEN - 32, 32);
+      if (gsec_mlkem768_decaps(dk, sizeof dk, ct, sizeof ct, key) != GSEC_OK) {
+        return 40 + pass;
+      }
+      gsec_wipe(key, sizeof key);
+      ct[pass * 500] ^= 0x10;
+    }
+    gsec_wipe(seed, sizeof seed);
+    gsec_wipe(dk, sizeof dk);
   }
   /* AES and GHASH on every implementation this host can run. The
    * instruction paths are opaque to memcheck: it sees a poisoned key go in

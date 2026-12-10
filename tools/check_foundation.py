@@ -228,6 +228,7 @@ def main():
         "gsec_aes_gcm_encrypt", "gsec_aes_gcm_decrypt",
         "gsec_chacha20_poly1305_encrypt", "gsec_chacha20_poly1305_decrypt",
         "gsec_x25519", "gsec_x25519_public",
+        "gsec_mlkem768_keygen", "gsec_mlkem768_encaps", "gsec_mlkem768_decaps",
         "gsec_ed25519_public", "gsec_ed25519_sign", "gsec_ed25519_verify",
         "gsec_ed25519_ctx_sign", "gsec_ed25519_ctx_verify",
         "gsec_ed25519_ph_sign", "gsec_ed25519_ph_verify",
@@ -345,7 +346,11 @@ def main():
             "rsa_oaep_3072_sha256_mgf1sha1_test.json",
             "rsa_oaep_3072_sha512_mgf1sha1_test.json",
             "rsa_oaep_4096_sha256_mgf1sha1_test.json",
-            "rsa_oaep_4096_sha512_mgf1sha1_test.json"):
+            "rsa_oaep_4096_sha512_mgf1sha1_test.json",
+            "mlkem_768_test.json",
+            "mlkem_768_encaps_test.json",
+            "mlkem_768_keygen_seed_test.json",
+            "mlkem_768_semi_expanded_decaps_test.json"):
         if "testvectors_v1/" + name not in corpus:
             fail("CORPUS does not name %s" % name)
     digest = None

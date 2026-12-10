@@ -1,0 +1,765 @@
+/**
+ * @file
+ *
+ * ML-KEM-768 (FIPS 203) against NIST's ACVP sets, its arithmetic against the
+ * definitions, its section 7 checks one by one, implicit rejection, the
+ * aliasing rules the header states, and its wipes: of every output when a
+ * call fails, and of the stack when one succeeds.
+ *
+ * The deterministic functions of section 6 are internal (src/mlkem/mlkem.h),
+ * reached through the static archive the tests link.
+ *
+ * Copyright 2026 by Corey Pennycuff
+ */
+
+#include "test_helpers.h"
+#include "vec_reader.h"
+
+#include <ghoti.io/security/mlkem768.h>
+
+extern "C" {
+#include "../../src/mlkem/mlkem.h"
+#include "../../src/sha3/sha3.h"
+}
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+#if defined(__linux__)
+#include <cerrno>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#include <pthread.h>
+#endif
+
+using gsectest::Bytes;
+using gsectest::VecCase;
+
+namespace {
+
+constexpr size_t kEk = GSEC_MLKEM768_EK_LEN;
+constexpr size_t kDk = GSEC_MLKEM768_DK_LEN;
+constexpr size_t kCt = GSEC_MLKEM768_CT_LEN;
+constexpr size_t kSs = GSEC_MLKEM768_SS_LEN;
+constexpr uint32_t kQ = 3329;
+
+std::vector<VecCase> load(const std::string & file,
+    const std::string & primitive) {
+  std::vector<VecCase> cases;
+  std::string error;
+  EXPECT_TRUE(gsectest::read_vec(file, primitive,
+      {"kind", "d", "z", "ek", "dk", "m", "c", "k", "expect"}, {}, &cases,
+      &error)) << error;
+  return cases;
+}
+
+bool all_zero(const void * p, size_t n) {
+  const unsigned char * b = static_cast<const unsigned char *>(p);
+  return std::all_of(b, b + n, [](unsigned char c) { return c == 0; });
+}
+
+Bytes j_hash(const Bytes & z, const Bytes & c) {
+  Bytes in = z;
+  in.insert(in.end(), c.begin(), c.end());
+  Bytes out(32);
+  shake256(in.data(), in.size(), out.data(), out.size());
+  return out;
+}
+
+struct Counts {
+  size_t keygen = 0;
+  size_t encaps = 0;
+  size_t decaps = 0;
+  size_t seeded = 0;
+  size_t rejected = 0;
+  size_t ek_ok = 0;
+  size_t ek_bad = 0;
+  size_t dk_ok = 0;
+  size_t dk_bad = 0;
+};
+
+/* Every case through the internal functions, and the decapsulation and check
+ * cases through the public ones as well. */
+Counts run(const std::string & file, const std::string & primitive) {
+  Counts n;
+  for (const VecCase & c : load(file, primitive)) {
+    SCOPED_TRACE(c.name);
+    const std::string & kind = c.one("kind");
+    if (kind == "keygen") {
+      Bytes d = gsectest::vec_bytes(c, "d");
+      Bytes z = gsectest::vec_bytes(c, "z");
+      Bytes ek(kEk);
+      Bytes dk(kDk);
+      mlkem768_keygen_internal(d.data(), z.data(), ek.data(), dk.data());
+      EXPECT_EQ(ek, gsectest::vec_bytes(c, "ek"));
+      EXPECT_EQ(dk, gsectest::vec_bytes(c, "dk"));
+      n.keygen++;
+    } else if (kind == "encaps") {
+      Bytes ek = gsectest::vec_bytes(c, "ek");
+      Bytes m = gsectest::vec_bytes(c, "m");
+      Bytes key(kSs);
+      Bytes ct(kCt);
+      EXPECT_EQ(mlkem768_check_ek(ek.data()), 1);
+      mlkem768_encaps_internal(ek.data(), m.data(), key.data(), ct.data());
+      EXPECT_EQ(ct, gsectest::vec_bytes(c, "c"));
+      EXPECT_EQ(key, gsectest::vec_bytes(c, "k"));
+      n.encaps++;
+    } else if (kind == "decaps") {
+      Bytes dk = gsectest::vec_bytes(c, "dk");
+      Bytes ct = gsectest::vec_bytes(c, "c");
+      Bytes want = gsectest::vec_bytes(c, "k");
+      if (c.has("d")) {
+        /* The seed form: the expanded key the set also gives must be the one
+         * the seed makes. The library takes expanded keys only. */
+        Bytes d = gsectest::vec_bytes(c, "d");
+        Bytes z = gsectest::vec_bytes(c, "z");
+        Bytes ek(kEk);
+        Bytes made(kDk);
+        mlkem768_keygen_internal(d.data(), z.data(), ek.data(), made.data());
+        EXPECT_EQ(ek, gsectest::vec_bytes(c, "ek"));
+        EXPECT_EQ(made, dk);
+        n.seeded++;
+      }
+      Bytes key(kSs);
+      mlkem768_decaps_internal(dk.data(), ct.data(), key.data());
+      EXPECT_EQ(key, want);
+      Bytes pub(kSs, 0xee);
+      EXPECT_EQ(gsec_mlkem768_decaps(dk.data(), dk.size(), ct.data(),
+          ct.size(), pub.data()), GSEC_OK);
+      EXPECT_EQ(pub, want);
+      Bytes z(dk.end() - 32, dk.end());
+      if (want == j_hash(z, ct)) {
+        n.rejected++;
+      }
+      n.decaps++;
+    } else if (kind == "ek-check") {
+      Bytes ek = gsectest::vec_bytes(c, "ek");
+      bool ok = c.one("expect") == "ok";
+      EXPECT_EQ(mlkem768_check_ek(ek.data()), ok ? 1 : 0);
+      Bytes ct(kCt, 0xee);
+      Bytes ss(kSs, 0xee);
+      EXPECT_EQ(gsec_mlkem768_encaps(ek.data(), ek.size(), ct.data(),
+          ss.data()), ok ? GSEC_OK : GSEC_ERR_CORRUPT);
+      if (!ok) {
+        EXPECT_TRUE(all_zero(ct.data(), ct.size()));
+        EXPECT_TRUE(all_zero(ss.data(), ss.size()));
+      }
+      (ok ? n.ek_ok : n.ek_bad)++;
+    } else if (kind == "dk-check") {
+      Bytes dk = gsectest::vec_bytes(c, "dk");
+      bool ok = c.one("expect") == "ok";
+      EXPECT_EQ(mlkem768_check_dk(dk.data()), ok ? 1 : 0);
+      Bytes ct(kCt, 0x42);
+      Bytes ss(kSs, 0xee);
+      EXPECT_EQ(gsec_mlkem768_decaps(dk.data(), dk.size(), ct.data(),
+          ct.size(), ss.data()), ok ? GSEC_OK : GSEC_ERR_CORRUPT);
+      if (!ok) {
+        EXPECT_TRUE(all_zero(ss.data(), ss.size()));
+      }
+      (ok ? n.dk_ok : n.dk_bad)++;
+    } else {
+      ADD_FAILURE() << "kind " << kind;
+    }
+  }
+  return n;
+}
+
+/* A key pair, a message and what encapsulating it gives, from fixed seeds. */
+struct Fixture {
+  Bytes d = Bytes(32);
+  Bytes z = Bytes(32);
+  Bytes m = Bytes(32);
+  Bytes ek = Bytes(kEk);
+  Bytes dk = Bytes(kDk);
+  Bytes ct = Bytes(kCt);
+  Bytes key = Bytes(kSs);
+
+  explicit Fixture(unsigned seed) {
+    std::mt19937 gen(seed);
+    for (Bytes * b : {&d, &z, &m}) {
+      for (auto & x : *b) {
+        x = static_cast<unsigned char>(gen());
+      }
+    }
+    mlkem768_keygen_internal(d.data(), z.data(), ek.data(), dk.data());
+    mlkem768_encaps_internal(ek.data(), m.data(), key.data(), ct.data());
+  }
+};
+
+}  /* namespace */
+
+TEST(Mlkem768, KeygenEncapsDecapsMatchAcvp) {
+  Counts n = run("mlkem768.vec", "mlkem768");
+  EXPECT_EQ(n.keygen, 25u);
+  EXPECT_EQ(n.encaps, 25u);
+  EXPECT_EQ(n.decaps, 10u);
+  EXPECT_EQ(n.ek_ok, 5u);
+  EXPECT_EQ(n.ek_bad, 5u);
+  EXPECT_EQ(n.dk_ok, 5u);
+  EXPECT_EQ(n.dk_bad, 5u);
+  EXPECT_GT(n.rejected, 0u) << "no case took the implicit-rejection path";
+}
+
+/* The revised set: the seed form of the decapsulation key, and ciphertexts
+ * built to fail re-encryption by one coefficient or by many. */
+TEST(Mlkem768, RevisedSetMatchesAcvp) {
+  Counts n = run("mlkem768_tr1.vec", "mlkem768_tr1");
+  EXPECT_EQ(n.encaps, 25u);
+  EXPECT_EQ(n.decaps, 42u);
+  EXPECT_EQ(n.seeded, 15u);
+  EXPECT_EQ(n.ek_ok + n.ek_bad, 10u);
+  EXPECT_EQ(n.dk_ok + n.dk_bad, 10u);
+  EXPECT_GT(n.ek_bad, 0u);
+  EXPECT_GT(n.dk_bad, 0u);
+  EXPECT_GT(n.rejected, 10u) << "the rejection cases did not run";
+}
+
+/* zeta = 17, a primitive 256th root of unity mod q; the tables are
+ * zeta^BitRev7(i) and zeta^(2 BitRev7(i) + 1). */
+TEST(Mlkem768, NttTablesAreAppendixA) {
+  auto pow17 = [](unsigned e) {
+    uint32_t r = 1;
+    for (unsigned i = 0; i < e; i++) {
+      r = r * 17 % kQ;
+    }
+    return r;
+  };
+  auto bitrev7 = [](unsigned i) {
+    unsigned r = 0;
+    for (unsigned b = 0; b < 7; b++) {
+      r |= ((i >> b) & 1u) << (6 - b);
+    }
+    return r;
+  };
+  for (unsigned i = 0; i < 128; i++) {
+    EXPECT_EQ(mlkem_zetas[i], pow17(bitrev7(i))) << i;
+    EXPECT_EQ(mlkem_gammas[i], pow17(2 * bitrev7(i) + 1)) << i;
+  }
+}
+
+/* Every input the library gives the reduction is below 2^26 (a sum of
+ * products of two values below q), but the function claims all 32 bits;
+ * test the low range in full and the rest by a stride. */
+TEST(Mlkem768, ReduceIsModQ) {
+  for (uint32_t x = 0; x < (1u << 24); x++) {
+    ASSERT_EQ(mlkem_reduce(x), x % kQ) << x;
+  }
+  for (uint64_t x = 1u << 24; x <= UINT32_MAX; x += 9973) {
+    ASSERT_EQ(mlkem_reduce(static_cast<uint32_t>(x)),
+        static_cast<uint32_t>(x) % kQ) << x;
+  }
+  ASSERT_EQ(mlkem_reduce(UINT32_MAX), UINT32_MAX % kQ);
+}
+
+/* Section 4.2.1, with exact rational rounding (a half rounds up) for every
+ * d the standard uses and every input. */
+TEST(Mlkem768, CompressAndDecompressAreSection421) {
+  for (unsigned d : {1u, 4u, 5u, 10u, 11u}) {
+    for (uint32_t x = 0; x < kQ; x++) {
+      /* round(2^d x / q) = floor((2^(d+1) x + q) / 2q). */
+      uint32_t want = (((x << (d + 1)) + kQ) / (2 * kQ)) % (1u << d);
+      ASSERT_EQ(mlkem_compress(x, d), want) << "d " << d << " x " << x;
+    }
+    for (uint32_t y = 0; y < (1u << d); y++) {
+      uint32_t want = ((y * kQ * 2) + (1u << d)) / (1u << (d + 1));
+      ASSERT_EQ(mlkem_decompress(y, d), want) << "d " << d << " y " << y;
+    }
+  }
+}
+
+/* NTT^-1(NTT(f)) = f, and the product in T_q is the negacyclic product in
+ * R_q: checked against schoolbook multiplication. */
+TEST(Mlkem768, NttMultipliesInRq) {
+  std::mt19937 gen(5);
+  for (int round = 0; round < 20; round++) {
+    uint16_t f[256];
+    uint16_t g[256];
+    for (int i = 0; i < 256; i++) {
+      f[i] = static_cast<uint16_t>(gen() % kQ);
+      g[i] = static_cast<uint16_t>(gen() % kQ);
+    }
+    uint16_t back[256];
+    std::memcpy(back, f, sizeof f);
+    mlkem_ntt(back);
+    mlkem_invntt(back);
+    ASSERT_EQ(0, std::memcmp(back, f, sizeof f));
+
+    int64_t want[256] = {0};
+    for (int i = 0; i < 256; i++) {
+      for (int j = 0; j < 256; j++) {
+        int64_t p = static_cast<int64_t>(f[i]) * g[j];
+        if (i + j < 256) {
+          want[i + j] += p;
+        } else {
+          want[i + j - 256] -= p;
+        }
+      }
+    }
+    uint16_t fh[256];
+    uint16_t gh[256];
+    std::memcpy(fh, f, sizeof f);
+    std::memcpy(gh, g, sizeof g);
+    mlkem_ntt(fh);
+    mlkem_ntt(gh);
+    uint16_t h[256];
+    for (int i = 0; i < 128; i++) {
+      uint64_t a0 = fh[2 * i];
+      uint64_t a1 = fh[2 * i + 1];
+      uint64_t b0 = gh[2 * i];
+      uint64_t b1 = gh[2 * i + 1];
+      h[2 * i] = static_cast<uint16_t>((a0 * b0 + a1 * b1 % kQ *
+          mlkem_gammas[i]) % kQ);
+      h[2 * i + 1] = static_cast<uint16_t>((a0 * b1 + a1 * b0) % kQ);
+    }
+    mlkem_invntt(h);
+    for (int i = 0; i < 256; i++) {
+      int64_t w = ((want[i] % kQ) + kQ) % kQ;
+      ASSERT_EQ(h[i], w) << "coefficient " << i;
+    }
+  }
+}
+
+/* Keys from the kernel generator: what one side encapsulates the other
+ * decapsulates, and keys and ciphertexts differ from call to call. */
+TEST(Mlkem768, RoundTripsWithFreshKeys) {
+  Bytes prev_ek;
+  Bytes prev_ct;
+  for (int i = 0; i < 50; i++) {
+    Bytes ek(kEk);
+    Bytes dk(kDk);
+    Bytes ct(kCt);
+    Bytes ss1(kSs);
+    Bytes ss2(kSs);
+    ASSERT_EQ(gsec_mlkem768_keygen(ek.data(), dk.data()), GSEC_OK);
+    ASSERT_EQ(gsec_mlkem768_encaps(ek.data(), ek.size(), ct.data(),
+        ss1.data()), GSEC_OK);
+    ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), dk.size(), ct.data(),
+        ct.size(), ss2.data()), GSEC_OK);
+    ASSERT_EQ(ss1, ss2);
+    ASSERT_NE(ek, prev_ek);
+    ASSERT_NE(ct, prev_ct);
+    ASSERT_TRUE(std::equal(ek.begin(), ek.end(), dk.begin() + 1152));
+    prev_ek = ek;
+    prev_ct = ct;
+  }
+}
+
+/* One bit flipped anywhere in the ciphertext gives J(z || c), computed here
+ * from SHAKE256 directly, and never the real key. */
+TEST(Mlkem768, FlippedCiphertextGivesTheRejectionKey) {
+  Fixture f(1);
+  Bytes z(f.dk.end() - 32, f.dk.end());
+  for (size_t bit = 0; bit < kCt * 8; bit += 97) {
+    Bytes ct = f.ct;
+    ct[bit / 8] ^= static_cast<unsigned char>(1u << (bit % 8));
+    Bytes ss(kSs);
+    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
+        ss.data()), GSEC_OK);
+    ASSERT_EQ(ss, j_hash(z, ct)) << "bit " << bit;
+    ASSERT_NE(ss, f.key);
+  }
+  Bytes ss(kSs);
+  ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, f.ct.data(), kCt,
+      ss.data()), GSEC_OK);
+  EXPECT_EQ(ss, f.key);
+  EXPECT_NE(ss, j_hash(z, f.ct));
+}
+
+/* Section 7.2: each coefficient of ek, one at a time, set to q and to 4095,
+ * fails the modulus check; q - 1 passes. */
+TEST(Mlkem768, ModulusCheckRefusesEachCoefficient) {
+  Fixture f(2);
+  auto set12 = [](Bytes & ek, size_t i, uint32_t v) {
+    size_t at = i / 2 * 3;
+    if (i % 2 == 0) {
+      ek[at] = static_cast<unsigned char>(v);
+      ek[at + 1] = static_cast<unsigned char>((ek[at + 1] & 0xf0) | (v >> 8));
+    } else {
+      ek[at + 1] = static_cast<unsigned char>((ek[at + 1] & 0x0f) |
+          ((v & 15) << 4));
+      ek[at + 2] = static_cast<unsigned char>(v >> 4);
+    }
+  };
+  for (size_t i = 0; i < 768; i += 7) {
+    for (uint32_t v : {kQ, 4095u, kQ - 1}) {
+      Bytes ek = f.ek;
+      set12(ek, i, v);
+      Bytes ct(kCt, 0xee);
+      Bytes ss(kSs, 0xee);
+      GSEC_Result want = v < kQ ? GSEC_OK : GSEC_ERR_CORRUPT;
+      ASSERT_EQ(gsec_mlkem768_encaps(ek.data(), kEk, ct.data(), ss.data()),
+          want) << "coefficient " << i << " = " << v;
+      if (want != GSEC_OK) {
+        ASSERT_TRUE(all_zero(ct.data(), kCt));
+        ASSERT_TRUE(all_zero(ss.data(), kSs));
+      }
+    }
+  }
+  /* rho is not checked: any 32 bytes are a seed. */
+  Bytes ek = f.ek;
+  std::fill(ek.end() - 32, ek.end(), 0xff);
+  Bytes ct(kCt);
+  Bytes ss(kSs);
+  EXPECT_EQ(gsec_mlkem768_encaps(ek.data(), kEk, ct.data(), ss.data()),
+      GSEC_OK);
+}
+
+/* Section 7.3: the stored hash covers all of ek inside dk. A change to any
+ * byte of it, or to the hash, is refused; a change to dk_PKE or to z is not
+ * something the check can see, and is accepted. */
+TEST(Mlkem768, HashCheckCoversTheEncapsulationKey) {
+  Fixture f(3);
+  for (size_t at = 1152; at < 2368; at += 11) {
+    Bytes dk = f.dk;
+    dk[at] ^= 0x01;
+    Bytes ss(kSs, 0xee);
+    ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
+        ss.data()), GSEC_ERR_CORRUPT) << "byte " << at;
+    ASSERT_TRUE(all_zero(ss.data(), kSs));
+  }
+  for (size_t at : {size_t(0), size_t(1151), size_t(2368), size_t(2399)}) {
+    Bytes dk = f.dk;
+    dk[at] ^= 0x01;
+    Bytes ss(kSs);
+    EXPECT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
+        ss.data()), GSEC_OK) << "byte " << at;
+  }
+}
+
+/* The length checks of 7.2 and 7.3, and null arguments: each is
+ * GSEC_ERR_INVALID and wipes every output it was given. */
+TEST(Mlkem768, WrongLengthsAndNullsAreInvalid) {
+  Fixture f(4);
+  Bytes ct(kCt, 0xee);
+  Bytes ss(kSs, 0xee);
+  auto reset = [&] {
+    std::fill(ct.begin(), ct.end(), 0xee);
+    std::fill(ss.begin(), ss.end(), 0xee);
+  };
+  for (size_t len : {size_t(0), kEk - 1, kEk + 1, kDk}) {
+    reset();
+    EXPECT_EQ(gsec_mlkem768_encaps(f.ek.data(), len, ct.data(), ss.data()),
+        GSEC_ERR_INVALID) << len;
+    EXPECT_TRUE(all_zero(ct.data(), kCt));
+    EXPECT_TRUE(all_zero(ss.data(), kSs));
+  }
+  for (size_t len : {size_t(0), kDk - 1, kDk + 1, kEk}) {
+    reset();
+    EXPECT_EQ(gsec_mlkem768_decaps(f.dk.data(), len, f.ct.data(), kCt,
+        ss.data()), GSEC_ERR_INVALID) << len;
+    EXPECT_TRUE(all_zero(ss.data(), kSs));
+  }
+  for (size_t len : {size_t(0), kCt - 1, kCt + 1}) {
+    reset();
+    EXPECT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, f.ct.data(), len,
+        ss.data()), GSEC_ERR_INVALID) << len;
+    EXPECT_TRUE(all_zero(ss.data(), kSs));
+  }
+  reset();
+  EXPECT_EQ(gsec_mlkem768_encaps(nullptr, kEk, ct.data(), ss.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(ct.data(), kCt));
+  EXPECT_TRUE(all_zero(ss.data(), kSs));
+  reset();
+  EXPECT_EQ(gsec_mlkem768_encaps(f.ek.data(), kEk, nullptr, ss.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(ss.data(), kSs));
+  reset();
+  EXPECT_EQ(gsec_mlkem768_encaps(f.ek.data(), kEk, ct.data(), nullptr),
+      GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(ct.data(), kCt));
+  reset();
+  EXPECT_EQ(gsec_mlkem768_decaps(nullptr, kDk, f.ct.data(), kCt, ss.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(ss.data(), kSs));
+  reset();
+  EXPECT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, nullptr, kCt, ss.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(ss.data(), kSs));
+  EXPECT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, f.ct.data(), kCt,
+      nullptr), GSEC_ERR_INVALID);
+
+  Bytes ek(kEk, 0xee);
+  Bytes dk(kDk, 0xee);
+  EXPECT_EQ(gsec_mlkem768_keygen(nullptr, dk.data()), GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(dk.data(), kDk));
+  EXPECT_EQ(gsec_mlkem768_keygen(ek.data(), nullptr), GSEC_ERR_INVALID);
+  EXPECT_TRUE(all_zero(ek.data(), kEk));
+}
+
+/* The header's aliasing rules. Outputs may overlap inputs, and the answer is
+ * the one separate buffers give; outputs may not overlap each other. */
+TEST(Mlkem768, AliasingIsAsDocumented) {
+  Fixture f(6);
+  /* Encapsulation writing over its own key: ct at the start of ek, and ss
+   * at the end. The internal function with the same m gives what to
+   * compare. */
+  {
+    Bytes buf(kEk + kCt);
+    std::copy(f.ek.begin(), f.ek.end(), buf.begin());
+    Bytes ss(kSs);
+    ASSERT_EQ(gsec_mlkem768_encaps(buf.data(), kEk, buf.data(), ss.data()),
+        GSEC_OK);
+    Bytes ct(buf.begin(), buf.begin() + kCt);
+    Bytes check(kSs);
+    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
+        check.data()), GSEC_OK);
+    EXPECT_EQ(ss, check);
+  }
+  {
+    Bytes buf = f.ek;
+    Bytes ct(kCt);
+    ASSERT_EQ(gsec_mlkem768_encaps(buf.data(), kEk, ct.data(),
+        buf.data() + kEk - kSs), GSEC_OK);
+    Bytes ss(buf.end() - kSs, buf.end());
+    Bytes check(kSs);
+    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
+        check.data()), GSEC_OK);
+    EXPECT_EQ(ss, check);
+  }
+  /* Decapsulation into its own ciphertext, and into its own key. */
+  {
+    Bytes ct = f.ct;
+    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
+        ct.data() + 100), GSEC_OK);
+    EXPECT_TRUE(std::equal(f.key.begin(), f.key.end(), ct.begin() + 100));
+  }
+  {
+    Bytes dk = f.dk;
+    ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
+        dk.data() + 2368), GSEC_OK);
+    EXPECT_TRUE(std::equal(f.key.begin(), f.key.end(), dk.begin() + 2368));
+  }
+  /* The same for a rejected ciphertext, whose key is J(z || c): z and c are
+   * both read before the result is written over them. */
+  {
+    Bytes ct = f.ct;
+    ct[0] ^= 1;
+    Bytes want = j_hash(Bytes(f.dk.end() - 32, f.dk.end()), ct);
+    ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, ct.data(), kCt,
+        ct.data()), GSEC_OK);
+    EXPECT_TRUE(std::equal(want.begin(), want.end(), ct.begin()));
+    Bytes dk = f.dk;
+    ct = f.ct;
+    ct[0] ^= 1;
+    ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, ct.data(), kCt,
+        dk.data() + kDk - 32), GSEC_OK);
+    EXPECT_TRUE(std::equal(want.begin(), want.end(), dk.end() - 32));
+  }
+  /* Overlapping outputs. */
+  {
+    Bytes buf(kEk + kDk, 0xee);
+    EXPECT_EQ(gsec_mlkem768_keygen(buf.data(), buf.data() + kEk - 1),
+        GSEC_ERR_INVALID);
+    EXPECT_TRUE(all_zero(buf.data(), kEk - 1 + kDk));
+    EXPECT_EQ(buf.back(), 0xee) << "wrote past the outputs";
+    Bytes ok(kEk + kDk);
+    EXPECT_EQ(gsec_mlkem768_keygen(ok.data(), ok.data() + kEk), GSEC_OK);
+  }
+  {
+    Bytes buf(kCt + kSs, 0xee);
+    EXPECT_EQ(gsec_mlkem768_encaps(f.ek.data(), kEk, buf.data(),
+        buf.data() + kCt - 1), GSEC_ERR_INVALID);
+    EXPECT_TRUE(all_zero(buf.data(), kCt - 1 + kSs));
+    EXPECT_EQ(buf.back(), 0xee) << "wrote past the outputs";
+    EXPECT_EQ(gsec_mlkem768_encaps(f.ek.data(), kEk, buf.data(),
+        buf.data() + kCt), GSEC_OK);
+  }
+}
+
+#if defined(__linux__)
+/* The kernel generator, made to fail. The tests link the static archive, so
+ * this definition is the getrandom the library calls; it passes through to
+ * the system call unless a test has asked it to fail. */
+namespace {
+bool g_fail_random = false;
+}  /* namespace */
+
+extern "C" ssize_t getrandom(void * buf, size_t n, unsigned flags) {
+  if (g_fail_random) {
+    errno = EIO;
+    return -1;
+  }
+  return static_cast<ssize_t>(syscall(SYS_getrandom, buf, n, flags));
+}
+
+TEST(Mlkem768, GeneratorFailureWipesEveryOutput) {
+  Fixture f(7);
+  Bytes ek(kEk, 0xee);
+  Bytes dk(kDk, 0xee);
+  Bytes ct(kCt, 0xee);
+  Bytes ss(kSs, 0xee);
+  g_fail_random = true;
+  GSEC_Result keygen = gsec_mlkem768_keygen(ek.data(), dk.data());
+  GSEC_Result encaps = gsec_mlkem768_encaps(f.ek.data(), kEk, ct.data(),
+      ss.data());
+  g_fail_random = false;
+  EXPECT_EQ(keygen, GSEC_ERR_IO);
+  EXPECT_EQ(encaps, GSEC_ERR_IO);
+  EXPECT_TRUE(all_zero(ek.data(), kEk));
+  EXPECT_TRUE(all_zero(dk.data(), kDk));
+  EXPECT_TRUE(all_zero(ct.data(), kCt));
+  EXPECT_TRUE(all_zero(ss.data(), kSs));
+  /* And the override is a pass-through otherwise. */
+  EXPECT_EQ(gsec_mlkem768_keygen(ek.data(), dk.data()), GSEC_OK);
+  EXPECT_FALSE(all_zero(ek.data(), kEk));
+}
+#else
+TEST(Mlkem768, GeneratorFailureWipesEveryOutput) {
+  GTEST_SKIP() << "the generator is replaced through the Linux getrandom";
+}
+#endif
+
+#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+namespace {
+
+constexpr size_t kStack = 512 * 1024;
+
+struct Residue {
+  const Fixture * f;
+  const Bytes * bad_ct;
+  int call;
+  bool ok = false;
+};
+
+/* Outputs live off the painted stack, so a copy of a secret found on it is
+ * residue. */
+void * one_call(void * arg) {
+  Residue * r = static_cast<Residue *>(arg);
+  static unsigned char ek[kEk];
+  static unsigned char dk[kDk];
+  static unsigned char ct[kCt];
+  static unsigned char key[kSs];
+  switch (r->call) {
+  case 0:
+    mlkem768_keygen_internal(r->f->d.data(), r->f->z.data(), ek, dk);
+    r->ok = true;
+    break;
+  case 1:
+    mlkem768_encaps_internal(r->f->ek.data(), r->f->m.data(), key, ct);
+    r->ok = true;
+    break;
+  case 2:
+    r->ok = gsec_mlkem768_decaps(r->f->dk.data(), kDk, r->f->ct.data(), kCt,
+        key) == GSEC_OK;
+    break;
+  case 3:
+    r->ok = gsec_mlkem768_decaps(r->f->dk.data(), kDk, r->bad_ct->data(),
+        kCt, key) == GSEC_OK;
+    break;
+  case 4:
+    r->ok = gsec_mlkem768_keygen(ek, dk) == GSEC_OK;
+    break;
+  case 5:
+    r->ok = gsec_mlkem768_encaps(r->f->ek.data(), kEk, ct, key) == GSEC_OK;
+    break;
+  default:
+    break;
+  }
+  return nullptr;
+}
+
+bool contains(const unsigned char * hay, size_t n, const unsigned char * needle,
+    size_t m) {
+  return std::search(hay, hay + n, needle, needle + m) != hay + n;
+}
+
+}  /* namespace */
+
+/* Each call runs alone on a stack this test owns, painted first. What is
+ * looked for: the secret vector s in the NTT domain as it is held in memory
+ * (sixteen bytes, eight coefficients, at a time), sigma, the message m, the
+ * encryption randomness r, the key K, and the rejection key K-bar. The
+ * calls through the public functions are checked too, with what they drew
+ * unknown: there the needles are the ones the fixture's key pair gives. */
+TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
+  Fixture f(8);
+  Bytes bad = f.ct;
+  bad[5] ^= 0x20;
+  std::vector<std::pair<std::string, Bytes>> needles;
+  auto add = [&](const std::string & what, const void * p, size_t n,
+      size_t width) {
+    const unsigned char * b = static_cast<const unsigned char *>(p);
+    for (size_t at = 0; at + width <= n; at += width) {
+      if (!all_zero(b + at, width)) {
+        needles.emplace_back(what + "@" + std::to_string(at),
+            Bytes(b + at, b + at + width));
+      }
+    }
+  };
+  uint16_t s_hat[768];
+  for (size_t i = 0; i < 768; i++) {
+    const unsigned char * p = f.dk.data() + i / 2 * 3;
+    s_hat[i] = static_cast<uint16_t>(i % 2 == 0 ? p[0] | ((p[1] & 15) << 8)
+        : (p[1] >> 4) | (p[2] << 4));
+  }
+  add("s in the NTT domain", s_hat, sizeof s_hat, 16);
+  unsigned char dk3[33];
+  std::copy(f.d.begin(), f.d.end(), dk3);
+  dk3[32] = 3;
+  unsigned char g[64];
+  sha3_512(dk3, sizeof dk3, g);
+  add("sigma", g + 32, 32, 16);
+  add("m", f.m.data(), 32, 16);
+  unsigned char h[32];
+  sha3_256(f.ek.data(), kEk, h);
+  unsigned char mh[64];
+  std::copy(f.m.begin(), f.m.end(), mh);
+  std::copy(h, h + 32, mh + 32);
+  unsigned char kr[64];
+  sha3_512(mh, sizeof mh, kr);
+  add("K", kr, 32, 16);
+  add("r", kr + 32, 32, 16);
+  Bytes kbar = j_hash(Bytes(f.dk.end() - 32, f.dk.end()), bad);
+  add("K-bar", kbar.data(), 32, 16);
+  ASSERT_GT(needles.size(), 90u);
+
+  const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
+      "decaps of a rejected ciphertext", "keygen", "encaps"};
+  std::vector<unsigned char> stack(kStack);
+  for (int call = 0; call < 6; call++) {
+    SCOPED_TRACE(names[call]);
+    Residue r{&f, &bad, call};
+    std::fill(stack.begin(), stack.end(), 0xa5);
+    pthread_attr_t attr;
+    pthread_t thread;
+    ASSERT_EQ(pthread_attr_init(&attr), 0);
+    ASSERT_EQ(pthread_attr_setstack(&attr, stack.data(), stack.size()), 0);
+    ASSERT_EQ(pthread_create(&thread, &attr, one_call, &r), 0);
+    ASSERT_EQ(pthread_join(thread, nullptr), 0);
+    pthread_attr_destroy(&attr);
+    ASSERT_TRUE(r.ok);
+    size_t untouched = 0;
+    while (untouched < stack.size() && stack[untouched] == 0xa5) {
+      untouched++;
+    }
+    ASSERT_LT(untouched, stack.size()) << "the call did not run here";
+    std::string found;
+    for (const auto & needle : needles) {
+      if (contains(stack.data(), stack.size(), needle.second.data(),
+          needle.second.size())) {
+        found += " [" + needle.first + "]";
+      }
+    }
+    EXPECT_EQ(found, "") << "secret left on the stack, of " << needles.size()
+        << " pieces looked for";
+  }
+}
+#else
+TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
+  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+      "locals off the stack";
+}
+#endif
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

@@ -1,0 +1,642 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * ML-KEM-768, FIPS 203. Each function is the algorithm of the same name in
+ * the standard, written from its pseudocode.
+ *
+ * Every coefficient is held in [0, q) between operations, as a uint16_t.
+ * Products are reduced by one multiplication by floor(2^32 / q) and one
+ * masked subtraction, and the rounding divisions of Compress the same way, so
+ * no value selects a branch, a table entry or a division's running time.
+ * SampleNTT is the exception, and the only one: its rejection loop runs as
+ * many times as the bytes of the public seed rho decide, and the matrix A it
+ * makes is public (section 3.3, exception 2).
+ *
+ * The matrix is not stored. Each entry is sampled where it is used, once per
+ * operation, which is the same number of samplings as storing it and leaves
+ * 4.5 KiB off the stack.
+ */
+
+#include <ghoti.io/security/macros.h>
+
+#include <ghoti.io/security/mlkem768.h>
+#include <ghoti.io/security/random.h>
+#include <ghoti.io/security/secret.h>
+
+#include "../core/mask.h"
+#include "../core/overlap.h"
+#include "../sha3/sha3.h"
+#include "mlkem.h"
+
+#include <string.h>
+
+#define Q MLKEM_Q
+#define K 3u
+#define DU 10u
+#define DV 4u
+#define POLY_BYTES 384u
+#define EK_PKE (K * POLY_BYTES)
+#define C1_BYTES (32u * DU * K)
+#define C2_BYTES (32u * DV)
+
+/* floor(2^32 / q). */
+#define BARRETT 1290167u
+
+/* Bytes below its own frame that each section 6 function clears before it
+ * returns: the frames of the helpers it called, which hold the noise
+ * polynomials, the message and the hash states. The deepest chain under one
+ * is decapsulation's re-encryption, about 4.2 KB with -fstack-usage at -O0
+ * (kpke_encrypt, sample_ntt and the permutation), and about 4.0 KB at -O2;
+ * this is twice that. A function's own locals are wiped by name. */
+#define MLKEM_SCRUB_BYTES 8192u
+
+typedef struct {
+  uint16_t c[256];
+} Poly;
+
+const uint16_t mlkem_zetas[128] = {
+  1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919,
+  193, 797, 2786, 3260, 569, 1746, 296, 2447, 1339, 1476,
+  3046, 56, 2240, 1333, 1426, 2094, 535, 2882, 2393, 2879,
+  1974, 821, 289, 331, 3253, 1756, 1197, 2304, 2277, 2055,
+  650, 1977, 2513, 632, 2865, 33, 1320, 1915, 2319, 1435,
+  807, 452, 1438, 2868, 1534, 2402, 2647, 2617, 1481, 648,
+  2474, 3110, 1227, 910, 17, 2761, 583, 2649, 1637, 723,
+  2288, 1100, 1409, 2662, 3281, 233, 756, 2156, 3015, 3050,
+  1703, 1651, 2789, 1789, 1847, 952, 1461, 2687, 939, 2308,
+  2437, 2388, 733, 2337, 268, 641, 1584, 2298, 2037, 3220,
+  375, 2549, 2090, 1645, 1063, 319, 2773, 757, 2099, 561,
+  2466, 2594, 2804, 1092, 403, 1026, 1143, 2150, 2775, 886,
+  1722, 1212, 1874, 1029, 2110, 2935, 885, 2154,
+};
+
+const uint16_t mlkem_gammas[128] = {
+  17, 3312, 2761, 568, 583, 2746, 2649, 680, 1637, 1692,
+  723, 2606, 2288, 1041, 1100, 2229, 1409, 1920, 2662, 667,
+  3281, 48, 233, 3096, 756, 2573, 2156, 1173, 3015, 314,
+  3050, 279, 1703, 1626, 1651, 1678, 2789, 540, 1789, 1540,
+  1847, 1482, 952, 2377, 1461, 1868, 2687, 642, 939, 2390,
+  2308, 1021, 2437, 892, 2388, 941, 733, 2596, 2337, 992,
+  268, 3061, 641, 2688, 1584, 1745, 2298, 1031, 2037, 1292,
+  3220, 109, 375, 2954, 2549, 780, 2090, 1239, 1645, 1684,
+  1063, 2266, 319, 3010, 2773, 556, 757, 2572, 2099, 1230,
+  561, 2768, 2466, 863, 2594, 735, 2804, 525, 1092, 2237,
+  403, 2926, 1026, 2303, 1143, 2186, 2150, 1179, 2775, 554,
+  886, 2443, 1722, 1607, 1212, 2117, 1874, 1455, 1029, 2300,
+  2110, 1219, 2935, 394, 885, 2444, 2154, 1175,
+};
+
+/* Not inlined, so the array is below the caller's frame and not in it. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void scrub_stack(void) {
+  unsigned char below[MLKEM_SCRUB_BYTES];
+
+  gsec_wipe(below, sizeof below);
+}
+
+/* r - q when r >= q, for r < 2q. */
+static uint32_t csubq(uint32_t r) {
+  r -= Q;
+  return r + (Q & gsec_mask32(r >> 31));
+}
+
+uint32_t mlkem_reduce(uint32_t x) {
+  /* t is floor(x / q) or one less, so x - tq is below 2q. */
+  uint32_t t = (uint32_t)(((uint64_t)x * BARRETT) >> 32);
+
+  return csubq(x - t * Q);
+}
+
+/* floor(y / q). */
+static uint32_t divq(uint32_t y) {
+  uint32_t t = (uint32_t)(((uint64_t)y * BARRETT) >> 32);
+  uint32_t r = y - t * Q;
+
+  return t + (1u ^ ((r - Q) >> 31));
+}
+
+uint32_t mlkem_compress(uint32_t x, unsigned d) {
+  /* round(2^d x / q) is floor((2^d x + (q - 1) / 2) / q): q is odd, so no
+   * value of 2^d x / q lies halfway between two integers. */
+  return divq((x << d) + (Q - 1u) / 2u) & ((1u << d) - 1u);
+}
+
+uint32_t mlkem_decompress(uint32_t y, unsigned d) {
+  /* round(q y / 2^d), a half rounded up as section 2.3 defines it. */
+  return (Q * y + (1u << (d - 1u))) >> d;
+}
+
+void mlkem_ntt(uint16_t f[256]) {
+  unsigned i = 1;
+  unsigned len;
+  unsigned start;
+  unsigned j;
+
+  for (len = 128; len >= 2; len >>= 1) {
+    for (start = 0; start < 256; start += 2u * len) {
+      uint32_t zeta = mlkem_zetas[i++];
+
+      for (j = start; j < start + len; j++) {
+        uint32_t t = mlkem_reduce(zeta * f[j + len]);
+
+        f[j + len] = (uint16_t)csubq(f[j] + Q - t);
+        f[j] = (uint16_t)csubq(f[j] + t);
+      }
+    }
+  }
+}
+
+void mlkem_invntt(uint16_t f[256]) {
+  unsigned i = 127;
+  unsigned len;
+  unsigned start;
+  unsigned j;
+
+  for (len = 2; len <= 128; len <<= 1) {
+    for (start = 0; start < 256; start += 2u * len) {
+      uint32_t zeta = mlkem_zetas[i--];
+
+      for (j = start; j < start + len; j++) {
+        uint32_t t = f[j];
+
+        f[j] = (uint16_t)csubq(t + f[j + len]);
+        f[j + len] = (uint16_t)mlkem_reduce(zeta * (f[j + len] + Q - t));
+      }
+    }
+  }
+  for (j = 0; j < 256; j++) {
+    f[j] = (uint16_t)mlkem_reduce(f[j] * 3303u);
+  }
+}
+
+/* r += a * b in T_q: algorithms 11 and 12. */
+static void basemul_acc(Poly * r, const Poly * a, const Poly * b) {
+  unsigned i;
+
+  for (i = 0; i < 128; i++) {
+    uint32_t a0 = a->c[2 * i];
+    uint32_t a1 = a->c[2 * i + 1];
+    uint32_t b0 = b->c[2 * i];
+    uint32_t b1 = b->c[2 * i + 1];
+    uint32_t c0 = mlkem_reduce(a0 * b0 + mlkem_reduce(a1 * b1) *
+        mlkem_gammas[i]);
+    uint32_t c1 = mlkem_reduce(a0 * b1 + a1 * b0);
+
+    r->c[2 * i] = (uint16_t)csubq(r->c[2 * i] + c0);
+    r->c[2 * i + 1] = (uint16_t)csubq(r->c[2 * i + 1] + c1);
+  }
+}
+
+static void poly_add(Poly * r, const Poly * a) {
+  unsigned i;
+
+  for (i = 0; i < 256; i++) {
+    r->c[i] = (uint16_t)csubq((uint32_t)r->c[i] + a->c[i]);
+  }
+}
+
+/* Algorithm 5, for d < 12 after Compress or for d = 12 on [0, q). */
+static void byte_encode(unsigned char * out, const Poly * f, unsigned d) {
+  uint32_t acc = 0;
+  unsigned bits = 0;
+  unsigned i;
+
+  for (i = 0; i < 256; i++) {
+    acc |= (uint32_t)f->c[i] << bits;
+    bits += d;
+    while (bits >= 8) {
+      *out++ = (unsigned char)acc;
+      acc >>= 8;
+      bits -= 8;
+    }
+  }
+}
+
+/* Algorithm 6. For d = 12 each value is reduced modulo q. */
+static void byte_decode(Poly * f, const unsigned char * in, unsigned d) {
+  uint32_t acc = 0;
+  unsigned bits = 0;
+  unsigned i;
+
+  for (i = 0; i < 256; i++) {
+    uint32_t v;
+
+    while (bits < d) {
+      acc |= (uint32_t)*in++ << bits;
+      bits += 8;
+    }
+    v = acc & ((1u << d) - 1u);
+    acc >>= d;
+    bits -= d;
+    f->c[i] = (uint16_t)(d == 12 ? csubq(v) : v);
+  }
+}
+
+static void compress_encode(unsigned char * out, Poly * f, unsigned d) {
+  unsigned i;
+
+  for (i = 0; i < 256; i++) {
+    f->c[i] = (uint16_t)mlkem_compress(f->c[i], d);
+  }
+  byte_encode(out, f, d);
+}
+
+static void decode_decompress(Poly * f, const unsigned char * in, unsigned d) {
+  unsigned i;
+
+  byte_decode(f, in, d);
+  for (i = 0; i < 256; i++) {
+    f->c[i] = (uint16_t)mlkem_decompress(f->c[i], d);
+  }
+}
+
+/* Algorithm 7. rho is public: the loop count and the branches depend on it
+ * and on nothing else. */
+static void sample_ntt(Poly * a, const unsigned char rho[32], unsigned char x,
+    unsigned char y) {
+  Sha3 xof;
+  unsigned char block[SHAKE128_RATE];
+  unsigned char index[2];
+  unsigned pos = SHAKE128_RATE;
+  unsigned j = 0;
+
+  index[0] = x;
+  index[1] = y;
+  sha3_init(&xof, SHAKE128_RATE, SHAKE_DOMAIN);
+  sha3_absorb(&xof, rho, 32);
+  sha3_absorb(&xof, index, 2);
+  sha3_finish(&xof);
+  while (j < 256) {
+    uint32_t d1;
+    uint32_t d2;
+
+    /* 168 is a multiple of 3, so three bytes never straddle two blocks. */
+    if (pos == SHAKE128_RATE) {
+      sha3_squeeze(&xof, block, sizeof block);
+      pos = 0;
+    }
+    d1 = block[pos] + 256u * (block[pos + 1] & 15u);
+    d2 = (block[pos + 1] >> 4) + 16u * block[pos + 2];
+    pos += 3;
+    if (d1 < Q) {
+      a->c[j++] = (uint16_t)d1;
+    }
+    if (d2 < Q && j < 256) {
+      a->c[j++] = (uint16_t)d2;
+    }
+  }
+}
+
+/* Algorithm 8 with eta = 2, after PRF (equation 4.3): 128 bytes of
+ * SHAKE256(s || b). */
+static void sample_cbd(Poly * f, const unsigned char s[32], unsigned char b) {
+  Sha3 prf;
+  unsigned char buf[128];
+  unsigned i;
+
+  sha3_init(&prf, SHAKE256_RATE, SHAKE_DOMAIN);
+  sha3_absorb(&prf, s, 32);
+  sha3_absorb(&prf, &b, 1);
+  sha3_finish(&prf);
+  sha3_squeeze(&prf, buf, sizeof buf);
+  for (i = 0; i < 256; i++) {
+    uint32_t nibble = (uint32_t)buf[i >> 1] >> (4u * (i & 1u));
+    uint32_t x = (nibble & 1u) + ((nibble >> 1) & 1u);
+    uint32_t y = ((nibble >> 2) & 1u) + ((nibble >> 3) & 1u);
+
+    f->c[i] = (uint16_t)csubq(x + Q - y);
+  }
+  gsec_wipe(buf, sizeof buf);
+  sha3_wipe(&prf);
+}
+
+/* Algorithm 14. ek's first 1152 bytes are decoded modulo q, as ByteDecode12
+ * does, so a key that skipped the modulus check (the copy inside a
+ * decapsulation key) is read the way the standard reads it. */
+static void kpke_encrypt(unsigned char c[GSEC_MLKEM768_CT_LEN],
+    const unsigned char ek[GSEC_MLKEM768_EK_LEN], const unsigned char m[32],
+    const unsigned char r[32]) {
+  const unsigned char * rho = ek + EK_PKE;
+  Poly y[K];
+  Poly u;
+  Poly e;
+  Poly a;
+  unsigned i;
+  unsigned j;
+
+  for (i = 0; i < K; i++) {
+    sample_cbd(&y[i], r, (unsigned char)i);
+    mlkem_ntt(y[i].c);
+  }
+  for (i = 0; i < K; i++) {
+    memset(&u, 0, sizeof u);
+    for (j = 0; j < K; j++) {
+      /* The transpose: A[j, i] is SampleNTT(rho || i || j). */
+      sample_ntt(&a, rho, (unsigned char)i, (unsigned char)j);
+      basemul_acc(&u, &a, &y[j]);
+    }
+    mlkem_invntt(u.c);
+    sample_cbd(&e, r, (unsigned char)(K + i));
+    poly_add(&u, &e);
+    compress_encode(c + i * 32u * DU, &u, DU);
+  }
+  /* v = NTT^-1(t^T o y) + e2 + mu, with u's storage reused for v. */
+  memset(&u, 0, sizeof u);
+  for (j = 0; j < K; j++) {
+    byte_decode(&a, ek + j * POLY_BYTES, 12);
+    basemul_acc(&u, &a, &y[j]);
+  }
+  mlkem_invntt(u.c);
+  sample_cbd(&e, r, (unsigned char)(2u * K));
+  poly_add(&u, &e);
+  byte_decode(&a, m, 1);
+  for (i = 0; i < 256; i++) {
+    a.c[i] = (uint16_t)mlkem_decompress(a.c[i], 1);
+  }
+  poly_add(&u, &a);
+  compress_encode(c + C1_BYTES, &u, DV);
+  gsec_wipe(y, sizeof y);
+  gsec_wipe(&u, sizeof u);
+  gsec_wipe(&e, sizeof e);
+  gsec_wipe(&a, sizeof a);
+}
+
+/* Algorithm 15. */
+static void kpke_decrypt(unsigned char m[32],
+    const unsigned char dk_pke[EK_PKE],
+    const unsigned char c[GSEC_MLKEM768_CT_LEN]) {
+  Poly u;
+  Poly s;
+  Poly w;
+  unsigned i;
+
+  memset(&w, 0, sizeof w);
+  for (i = 0; i < K; i++) {
+    decode_decompress(&u, c + i * 32u * DU, DU);
+    mlkem_ntt(u.c);
+    byte_decode(&s, dk_pke + i * POLY_BYTES, 12);
+    basemul_acc(&w, &s, &u);
+  }
+  mlkem_invntt(w.c);
+  /* w = v' - NTT^-1(s^T o NTT(u')), with u's storage holding v'. */
+  decode_decompress(&u, c + C1_BYTES, DV);
+  for (i = 0; i < 256; i++) {
+    u.c[i] = (uint16_t)csubq((uint32_t)u.c[i] + Q - w.c[i]);
+  }
+  compress_encode(m, &u, 1);
+  gsec_wipe(&u, sizeof u);
+  gsec_wipe(&s, sizeof s);
+  gsec_wipe(&w, sizeof w);
+}
+
+/* G(a || b) = SHA3-512. */
+static void hash_g(unsigned char out[64], const unsigned char * a, size_t an,
+    const unsigned char * b, size_t bn) {
+  Sha3 g;
+
+  sha3_init(&g, SHA3_512_RATE, SHA3_DOMAIN);
+  sha3_absorb(&g, a, an);
+  sha3_absorb(&g, b, bn);
+  sha3_finish(&g);
+  sha3_squeeze(&g, out, 64);
+  sha3_wipe(&g);
+}
+
+void mlkem768_keygen_internal(const unsigned char d[32],
+    const unsigned char z[32], unsigned char ek[GSEC_MLKEM768_EK_LEN],
+    unsigned char dk[GSEC_MLKEM768_DK_LEN]) {
+  static const unsigned char k_byte = (unsigned char)K;
+  unsigned char seeds[64];
+  unsigned char hash[32];
+  Poly s[K];
+  Poly e[K];
+  Poly t;
+  Poly a;
+  unsigned i;
+  unsigned j;
+
+  /* Algorithm 13. (rho, sigma) = G(d || k). */
+  hash_g(seeds, d, 32, &k_byte, 1);
+  /* rho goes into the encapsulation key: it is public, and the matrix
+   * sampled from it branches on it. Under the constant-time gate, say so. */
+  gsec_unpoison(seeds, 32);
+  for (i = 0; i < K; i++) {
+    sample_cbd(&s[i], seeds + 32, (unsigned char)i);
+  }
+  for (i = 0; i < K; i++) {
+    sample_cbd(&e[i], seeds + 32, (unsigned char)(K + i));
+  }
+  for (i = 0; i < K; i++) {
+    mlkem_ntt(s[i].c);
+    mlkem_ntt(e[i].c);
+  }
+  for (i = 0; i < K; i++) {
+    t = e[i];
+    for (j = 0; j < K; j++) {
+      sample_ntt(&a, seeds, (unsigned char)j, (unsigned char)i);
+      basemul_acc(&t, &a, &s[j]);
+    }
+    byte_encode(ek + i * POLY_BYTES, &t, 12);
+  }
+  memcpy(ek + EK_PKE, seeds, 32);
+  /* Algorithm 16. dk = dk_PKE || ek || H(ek) || z. The hash is taken before
+   * anything is written to dk, so dk may not overlap ek (the caller checks). */
+  sha3_256(ek, GSEC_MLKEM768_EK_LEN, hash);
+  for (i = 0; i < K; i++) {
+    byte_encode(dk + i * POLY_BYTES, &s[i], 12);
+  }
+  memcpy(dk + EK_PKE, ek, GSEC_MLKEM768_EK_LEN);
+  memcpy(dk + EK_PKE + GSEC_MLKEM768_EK_LEN, hash, 32);
+  memcpy(dk + EK_PKE + GSEC_MLKEM768_EK_LEN + 32, z, 32);
+  gsec_wipe(seeds, sizeof seeds);
+  gsec_wipe(s, sizeof s);
+  gsec_wipe(e, sizeof e);
+  gsec_wipe(&t, sizeof t);
+  gsec_wipe(&a, sizeof a);
+  scrub_stack();
+}
+
+void mlkem768_encaps_internal(const unsigned char ek[GSEC_MLKEM768_EK_LEN],
+    const unsigned char m[32], unsigned char key[32],
+    unsigned char c[GSEC_MLKEM768_CT_LEN]) {
+  unsigned char hash[32];
+  unsigned char kr[64];
+  unsigned char ct[GSEC_MLKEM768_CT_LEN];
+
+  /* (K, r) = G(m || H(ek)). */
+  sha3_256(ek, GSEC_MLKEM768_EK_LEN, hash);
+  hash_g(kr, m, 32, hash, 32);
+  kpke_encrypt(ct, ek, m, kr + 32);
+  memcpy(c, ct, sizeof ct);
+  memcpy(key, kr, 32);
+  gsec_wipe(kr, sizeof kr);
+  gsec_wipe(ct, sizeof ct);
+  scrub_stack();
+}
+
+void mlkem768_decaps_internal(const unsigned char dk[GSEC_MLKEM768_DK_LEN],
+    const unsigned char c[GSEC_MLKEM768_CT_LEN], unsigned char key[32]) {
+  const unsigned char * ek = dk + EK_PKE;
+  const unsigned char * h = ek + GSEC_MLKEM768_EK_LEN;
+  const unsigned char * z = h + 32;
+  unsigned char m[32];
+  unsigned char kr[64];
+  unsigned char reject[32];
+  unsigned char again[GSEC_MLKEM768_CT_LEN];
+  Sha3 j;
+  uint32_t diff = 0;
+  uint32_t same;
+  unsigned i;
+
+  kpke_decrypt(m, dk, c);
+  hash_g(kr, m, 32, h, 32);
+  /* K-bar = J(z || c) = SHAKE256(z || c, 256). */
+  sha3_init(&j, SHAKE256_RATE, SHAKE_DOMAIN);
+  sha3_absorb(&j, z, 32);
+  sha3_absorb(&j, c, GSEC_MLKEM768_CT_LEN);
+  sha3_finish(&j);
+  sha3_squeeze(&j, reject, sizeof reject);
+  kpke_encrypt(again, ek, m, kr + 32);
+  /* c == c', read in full every time and folded into one mask: all ones
+   * when they match. */
+  for (i = 0; i < GSEC_MLKEM768_CT_LEN; i++) {
+    diff |= (uint32_t)(c[i] ^ again[i]);
+  }
+  same = gsec_mask32((diff - 1u) >> 31);
+  for (i = 0; i < 32; i++) {
+    key[i] = (unsigned char)(reject[i] ^ (same & (kr[i] ^ reject[i])));
+  }
+  gsec_wipe(m, sizeof m);
+  gsec_wipe(kr, sizeof kr);
+  gsec_wipe(reject, sizeof reject);
+  gsec_wipe(again, sizeof again);
+  gsec_wipe(&diff, sizeof diff);
+  gsec_wipe(&same, sizeof same);
+  sha3_wipe(&j);
+  scrub_stack();
+}
+
+int mlkem768_check_ek(const unsigned char ek[GSEC_MLKEM768_EK_LEN]) {
+  /* test = ByteEncode12(ByteDecode12(ek[0:384k])), compared with ek. */
+  Poly f;
+  unsigned char test[POLY_BYTES];
+  uint32_t diff = 0;
+  unsigned i;
+  unsigned b;
+
+  for (i = 0; i < K; i++) {
+    byte_decode(&f, ek + i * POLY_BYTES, 12);
+    byte_encode(test, &f, 12);
+    for (b = 0; b < POLY_BYTES; b++) {
+      diff |= (uint32_t)(test[b] ^ ek[i * POLY_BYTES + b]);
+    }
+  }
+  return diff == 0;
+}
+
+int mlkem768_check_dk(const unsigned char dk[GSEC_MLKEM768_DK_LEN]) {
+  unsigned char test[32];
+  GSEC_Result same;
+
+  sha3_256(dk + EK_PKE, GSEC_MLKEM768_EK_LEN, test);
+  same = gsec_equal(test, dk + EK_PKE + GSEC_MLKEM768_EK_LEN, sizeof test);
+  return same == GSEC_OK;
+}
+
+static void wipe_out(void * p, size_t n) {
+  if (p != NULL) {
+    gsec_wipe(p, n);
+  }
+}
+
+GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
+  unsigned char dz[64];
+  GSEC_Result result;
+
+  if (ek == NULL || dk == NULL ||
+      gsec_ranges_overlap(ek, GSEC_MLKEM768_EK_LEN, dk, GSEC_MLKEM768_DK_LEN)) {
+    wipe_out(ek, GSEC_MLKEM768_EK_LEN);
+    wipe_out(dk, GSEC_MLKEM768_DK_LEN);
+    return GSEC_ERR_INVALID;
+  }
+  /* d and z, 32 bytes each, in one draw. */
+  result = gsec_random_bytes(dz, sizeof dz, NULL);
+  if (result != GSEC_OK) {
+    gsec_wipe(dz, sizeof dz);
+    gsec_wipe(ek, GSEC_MLKEM768_EK_LEN);
+    gsec_wipe(dk, GSEC_MLKEM768_DK_LEN);
+    return result;
+  }
+  mlkem768_keygen_internal(dz, dz + 32, (unsigned char *)ek,
+      (unsigned char *)dk);
+  gsec_wipe(dz, sizeof dz);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
+    void * ss) {
+  unsigned char m[32];
+  GSEC_Result result;
+
+  if (ek == NULL || ct == NULL || ss == NULL ||
+      gsec_ranges_overlap(ct, GSEC_MLKEM768_CT_LEN, ss, GSEC_MLKEM768_SS_LEN) ||
+      ek_len != GSEC_MLKEM768_EK_LEN) {
+    wipe_out(ct, GSEC_MLKEM768_CT_LEN);
+    wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+    return GSEC_ERR_INVALID;
+  }
+  if (!mlkem768_check_ek((const unsigned char *)ek)) {
+    gsec_wipe(ct, GSEC_MLKEM768_CT_LEN);
+    gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
+    return GSEC_ERR_CORRUPT;
+  }
+  result = gsec_random_bytes(m, sizeof m, NULL);
+  if (result != GSEC_OK) {
+    gsec_wipe(m, sizeof m);
+    gsec_wipe(ct, GSEC_MLKEM768_CT_LEN);
+    gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
+    return result;
+  }
+  mlkem768_encaps_internal((const unsigned char *)ek, m, (unsigned char *)ss,
+      (unsigned char *)ct);
+  gsec_wipe(m, sizeof m);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
+    const void * ct, size_t ct_len, void * ss) {
+  if (dk == NULL || ct == NULL || ss == NULL ||
+      ct_len != GSEC_MLKEM768_CT_LEN || dk_len != GSEC_MLKEM768_DK_LEN) {
+    wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+    return GSEC_ERR_INVALID;
+  }
+  if (!mlkem768_check_dk((const unsigned char *)dk)) {
+    gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
+    return GSEC_ERR_CORRUPT;
+  }
+  mlkem768_decaps_internal((const unsigned char *)dk,
+      (const unsigned char *)ct, (unsigned char *)ss);
+  return GSEC_OK;
+}

@@ -58,6 +58,10 @@
 #include <ghoti.io/security/ecdh_p384.h>
 #include <ghoti.io/security/ed25519.h>
 #include <ghoti.io/security/x25519.h>
+#include <ghoti.io/security/mlkem768.h>
+
+#include "../mlkem/mlkem.h"
+#include "../sha3/sha3.h"
 
 GSEC_Result gsec_selftest(void) {
   static const unsigned char left[4] = {0x00, 0x01, 0x02, 0x03};
@@ -1422,6 +1426,80 @@ GSEC_Result gsec_selftest(void) {
       result = gsec_equal(back, pt, sizeof pt);
     }
     gsec_wipe(back, sizeof back);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+  }
+  /* ML-KEM-768: key generation from the seeds of ACVP's keyGen case 26,
+   * whose keys are known by their SHA3-256 digests; then a round trip on
+   * that key, and a ciphertext with one bit changed, which must give the
+   * implicit-rejection key J(z || c) and not the real one. */
+  {
+    static const unsigned char d[32] = {
+      0x66, 0x2f, 0x99, 0x1d, 0x44, 0xc8, 0x4d, 0x25,
+      0x80, 0xdd, 0x89, 0x39, 0x39, 0x68, 0xec, 0x2d,
+      0xdd, 0x33, 0xb9, 0x05, 0x19, 0x5c, 0x35, 0x96,
+      0xec, 0x52, 0x93, 0xcd, 0x71, 0x4f, 0x78, 0xcb
+    };
+    static const unsigned char z[32] = {
+      0xc8, 0x43, 0xf5, 0x58, 0x3d, 0x31, 0xb7, 0x59,
+      0x3c, 0x28, 0x85, 0x9d, 0xa3, 0xa1, 0x27, 0x76,
+      0x4d, 0x12, 0x43, 0x52, 0xb6, 0xa7, 0xcc, 0x5b,
+      0x87, 0xd7, 0x4f, 0xfc, 0x22, 0x89, 0x4e, 0x05
+    };
+    static const unsigned char ek_digest[32] = {
+      0xfc, 0x9c, 0xb4, 0x0f, 0x71, 0xa8, 0xc3, 0xd4,
+      0x22, 0x87, 0x01, 0x2f, 0xa2, 0x24, 0xbb, 0xa2,
+      0x34, 0xce, 0x4c, 0xa6, 0x19, 0xb7, 0x2a, 0x9a,
+      0x56, 0x41, 0xe6, 0x10, 0xeb, 0xb8, 0x71, 0xe5
+    };
+    static const unsigned char dk_digest[32] = {
+      0x9a, 0x9a, 0xd7, 0xb1, 0xd3, 0x49, 0xae, 0xbd,
+      0x64, 0x27, 0x2a, 0x4a, 0x9a, 0x7d, 0xec, 0xa3,
+      0x0d, 0x83, 0xb4, 0xbe, 0x65, 0xce, 0x04, 0x68,
+      0xf8, 0x72, 0x95, 0x02, 0x5b, 0xfb, 0x4d, 0xef
+    };
+    unsigned char ek[GSEC_MLKEM768_EK_LEN];
+    unsigned char dk[GSEC_MLKEM768_DK_LEN];
+    unsigned char ct[GSEC_MLKEM768_CT_LEN];
+    unsigned char key[GSEC_MLKEM768_SS_LEN];
+    unsigned char back[GSEC_MLKEM768_SS_LEN];
+    unsigned char digest[32];
+    unsigned char rejected[GSEC_MLKEM768_SS_LEN];
+    Sha3 j;
+
+    mlkem768_keygen_internal(d, z, ek, dk);
+    sha3_256(ek, sizeof ek, digest);
+    result = gsec_equal(digest, ek_digest, sizeof digest);
+    if (result == GSEC_OK) {
+      sha3_256(dk, sizeof dk, digest);
+      result = gsec_equal(digest, dk_digest, sizeof digest);
+    }
+    if (result == GSEC_OK) {
+      /* m is z: any 32 bytes will do. */
+      mlkem768_encaps_internal(ek, z, key, ct);
+      result = gsec_mlkem768_decaps(dk, sizeof dk, ct, sizeof ct, back);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_equal(back, key, sizeof key);
+    }
+    if (result == GSEC_OK) {
+      ct[0] ^= 0x01;
+      result = gsec_mlkem768_decaps(dk, sizeof dk, ct, sizeof ct, back);
+    }
+    if (result == GSEC_OK) {
+      sha3_init(&j, SHAKE256_RATE, SHAKE_DOMAIN);
+      sha3_absorb(&j, z, sizeof z);
+      sha3_absorb(&j, ct, sizeof ct);
+      sha3_finish(&j);
+      sha3_squeeze(&j, rejected, sizeof rejected);
+      sha3_wipe(&j);
+      result = gsec_equal(back, rejected, sizeof back);
+    }
+    gsec_wipe(dk, sizeof dk);
+    gsec_wipe(key, sizeof key);
+    gsec_wipe(back, sizeof back);
+    gsec_wipe(rejected, sizeof rejected);
     if (result != GSEC_OK) {
       return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
     }

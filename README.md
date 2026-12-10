@@ -56,6 +56,7 @@ the same thing next to the function. Known-answer files and what
 | RSA signatures | PKCS#1 v1.5 and PSS. A new RSA signature is PSS with SHA-256 or stronger. MD5 and SHA-1 verify so an old certificate can be rejected for the algorithm. |
 | RSAES-PKCS1-v1_5 | TLS 1.2 key transport. A new encryption is OAEP. A new key agreement is X25519 or P-256. |
 | RSAES-OAEP | One hash for the label and for MGF1, or the two hashes separately. |
+| ML-KEM-768 | FIPS 203 key encapsulation, the post-quantum half of TLS 1.3's X25519MLKEM768. Encapsulation and decapsulation check their inputs as section 7 requires. A ciphertext that does not decrypt gives the implicit-rejection key, not an error. |
 
 ### Password hashes
 
@@ -176,7 +177,7 @@ Everything is prefixed `gsec_` / `GSEC_`, under `<ghoti.io/security/...>`.
 - **`sha256.h`**, **`sha384.h`**, **`sha512.h`**, **`sha1.h`**, **`md5.h`** — one hash each. Each has `init`, `update`, `final`, and a one-shot.
 - **`hmac.h`**, **`hkdf.h`**, **`pbkdf2.h`** — MAC and the two derivations.
 - **`aes.h`**, **`aes_ctr.h`**, **`aes_cbc.h`**, **`aes_gcm.h`**, **`chacha20_poly1305.h`**, **`des.h`**, **`rc2.h`**, **`rc4.h`** — one cipher or mode.
-- **`x25519.h`**, **`ed25519.h`**, **`ecdh_p256.h`**, **`ecdh_p384.h`**, **`ecdsa_p256.h`**, **`ecdsa_p384.h`**, **`rsa.h`** — agreement, signatures, and RSA encryption.
+- **`x25519.h`**, **`ed25519.h`**, **`ecdh_p256.h`**, **`ecdh_p384.h`**, **`ecdsa_p256.h`**, **`ecdsa_p384.h`**, **`rsa.h`**, **`mlkem768.h`** — agreement, signatures, RSA encryption, and key encapsulation.
 - **`scrypt.h`**, **`bcrypt.h`**, **`argon2.h`** — password hashes for storage.
 - **`selftest.h`** — `gsec_selftest`.
 - **`allocator.h`** — `GSEC_Allocator`, which is cutil's `GCU_Allocator`.

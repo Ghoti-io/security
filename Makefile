@@ -1043,6 +1043,17 @@ $(ORACLE_AES_DIR)/%$(EXE_EXTENSION): examples/%.c $(ORACLE)/aes_impl_main.c \
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/aes_impl_main.c $@.example.o \
 		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
+# The ML-KEM-768 example with FIPS 203's deterministic forms added, for the
+# Wycheproof cases that give d, z or m. tools/oracle/mlkem768_main.c says how.
+ORACLE_MLKEM := $(APP_DIR)/oracle-mlkem/mlkem768$(EXE_EXTENSION)
+
+$(ORACLE_MLKEM): examples/mlkem768.c $(ORACLE)/mlkem768_main.c \
+		$(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -Dmain=example_main -c $< -o $@.example.o
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/mlkem768_main.c $@.example.o \
+		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
+
 check-oracle-aes: $(ORACLE_AES_BINS) ## Hold every AES implementation to OpenSSL and Wycheproof
 	@i=0; \
 	while :; do \
@@ -1102,7 +1113,8 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/argon2$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION) \
-		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) ## Fail if OpenSSL and this library disagree
+		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) \
+		$(ORACLE_MLKEM) ## Fail if OpenSSL and this library disagree
 	@GHOTI_ORACLE_REQUIRED=1 GSEC_SHA256_BIN="$(APP_DIR)/examples/sha256$(EXE_EXTENSION)" \
 		GSEC_HASH_BIN="$(APP_DIR)/examples/hash$(EXE_EXTENSION)" \
 		GSEC_HMAC_BIN="$(APP_DIR)/examples/hmac$(EXE_EXTENSION)" \
@@ -1127,6 +1139,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_BCRYPT_BIN="$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION)" \
 		GSEC_ECDH_P384_BIN="$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION)" \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
+		GSEC_MLKEM768_BIN="$(ORACLE_MLKEM)" \
 		$(ORACLE_RUN) openssl,wycheproof,libcrypt -- python3 $(ORACLE)/openssl_kat.py
 
 ####################################################################

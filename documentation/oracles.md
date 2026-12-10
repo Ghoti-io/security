@@ -127,6 +127,26 @@ treats the key length as the effective length. DES two-key CBC is
 `openssl enc -des-ede-cbc`. An OAEP group whose hash this
 library does not name fails the probe.
 
+ML-KEM-768 runs Wycheproof's four ML-KEM-768 files, each hashed in `CORPUS`:
+key generation from a seed, decapsulation (including ciphertexts of the wrong
+length, and ciphertexts changed at one position so that a comparison which
+skips it is caught), encapsulation with a given m (including keys that fail
+the modulus check and keys of the wrong length), and decapsulation keys of the
+wrong length or whose hash or embedded key was changed. Those cases give d, z
+or m, so the helper is `examples/mlkem768.c` linked with
+`tools/oracle/mlkem768_main.c`, which adds FIPS 203's deterministic forms from
+the static archive. A wrong length must exit as `GSEC_ERR_INVALID` and a failed
+check as `GSEC_ERR_CORRUPT`, by the public call as well as the helper. A seed
+that is not 64 bytes is not asked, because the library takes no seed; those
+cases are counted and printed and stay in the denominator. Then OpenSSL and
+this library exchange keys both ways, three key pairs each: this library
+encapsulates to a key OpenSSL generated and OpenSSL decapsulates, OpenSSL
+encapsulates to its own key and this library decapsulates, and the same two
+with a key this library generated, handed to OpenSSL as a SubjectPublicKeyInfo
+and as a PKCS#8 key in its expanded form. OpenSSL reading the encapsulation key
+inside that decapsulation key back as the one this library wrote is part of the
+check.
+
 A host-mode run (`GHOTI_ORACLE=host`) uses the `openssl` on `PATH` and still
 requires the version string. It is a way to run the probe without a
 container. It is not a second pin: the container is the one `check-oracle`
@@ -145,7 +165,8 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the five hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_oaep`, and `rsaes_pkcs1` each have a file. So do `sha3_256`,
+`rsa_oaep`, `rsaes_pkcs1`, and `mlkem768` each have a file;
+`mlkem768_tr1` is NIST's revised ML-KEM set, run beside it. So do `sha3_256`,
 `sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
 hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
 They and the ML-KEM files are NIST's ACVP sets, converted by

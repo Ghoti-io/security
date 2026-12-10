@@ -31,7 +31,9 @@ can be checked and then rejected for the algorithm. Signing takes the
 private exponent as well. The exponentiation does not branch on it, and
 each signature is blinded with a value from the kernel generator. The
 blinding does not change the signature bytes. The PSS salt is the
-caller's.
+caller's. ML-KEM-768 is FIPS 203: key generation, encapsulation and
+decapsulation, with the input checks of section 7 on every call and implicit
+rejection in constant time. Its caller is TLS 1.3's X25519MLKEM768 group.
 A modulus past 4096 bits is rejected. The primitive
 registry in `tools/oracle/primitives.txt` is the list of what may be
 declared, and it now holds no `pending` row. The phases in section 7 are
@@ -98,7 +100,10 @@ Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 9,984 bytes in one
 frame, most of it the window table, `rsa_blinded` 6,896,
 `gsec_rsa_private_pss_sign` 4,000, `gsec_rsa_oaep_mgf_decrypt` 3,360. The
 deepest chain is a private-key operation at roughly **22 KB**, with what
-`mont_mul` adds under it.
+`mont_mul` adds under it. ML-KEM-768 key generation is 4,288 bytes in one
+frame, and decapsulation 1,552 above a re-encryption of about 4 KB; each then
+clears 8 KiB below its frame, so key generation, the deeper of the two,
+needs about **13 KB** and decapsulation about 10.
 
 A thread with an 8 or 16 KB stack cannot sign. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
@@ -147,6 +152,9 @@ crash rather than a silent corruption.
 | `gsec_scrypt` | RFC 7914. N is a power of two and at least 2; the working set is 128*r*(N+p+2) bytes, and more than `max_password_memory`, or N*r*p above `max_scrypt_work`, is `GSEC_ERR_LIMIT` and allocates nothing. ROMix reads memory at an index derived from the password, so this is not in the constant-time gate. |
 | `gsec_bcrypt`, `gsec_bcrypt_2a`, `gsec_bcrypt_2x` | `$2b$`, which is also `$2y$`; the other two check a `$2a$` and a `$2x$` hash. The salt is the caller's 16 bytes and the cost is log2 of the round count. A password past 72 bytes is `GSEC_ERR_INVALID` rather than silently truncated. The output is the 24-byte ciphertext, not a modular-crypt string. The key schedule indexes from the password, so this is not in the gate. |
 | `gsec_argon2`, `gsec_argon2_version`, `gsec_argon2_phc`, `gsec_argon2_phc_verify` | RFC 9106 at version 0x13, with Argon2id the type for a new store. `gsec_argon2_version` also takes 0x10 to check an old hash, and a PHC string with no version is read as that version. The salt is at least 8 bytes, and the cost parameters are public. Argon2d, and Argon2id after the first half of the first pass, index from the password, so none of the three is in the gate. |
+| `gsec_mlkem768_keygen` | FIPS 203 ML-KEM-768 key generation, with d and z from the kernel generator. The encapsulation key is 1184 bytes and the decapsulation key 2400. Outputs that overlap are `GSEC_ERR_INVALID`; a generator failure is `GSEC_ERR_IO`. Both outputs are wiped on any failure. |
+| `gsec_mlkem768_encaps` | Encapsulation to a peer's key, with m from the kernel generator: a 1088-byte ciphertext and a 32-byte shared secret. A key of the wrong length is `GSEC_ERR_INVALID`, and one with a coefficient not below q (the modulus check of section 7.2) is `GSEC_ERR_CORRUPT`. Both outputs are wiped on any failure. They may overlap the key, not each other. |
+| `gsec_mlkem768_decaps` | Decapsulation. A key or ciphertext of the wrong length is `GSEC_ERR_INVALID`; a key whose stored hash is not the hash of its encapsulation key (section 7.3) is `GSEC_ERR_CORRUPT`. A ciphertext that does not re-encrypt is not an error: the result is the implicit-rejection key J(z ‖ c), chosen by a mask, so neither the return value nor the time says which. The output is wiped on failure and may overlap either input. |
 | `gsec_allocator_default` | cutil's default allocator. |
 | `gsec_limits_default` | Fills the default caps. NULL is ignored. |
 | `gsec_result_string` | Static string, including for a value outside the enum. |
@@ -311,6 +319,58 @@ signature to bind one key - a key-ownership proof, say - hashes the key into the
 message, which is what `k` already does here. Two verifiers that must agree on
 every input, as a consensus protocol's must, have to be the same verifier.
 
+### How ML-KEM-768 is built
+
+Each function is the algorithm of the same name in FIPS 203, written from its
+pseudocode. A coefficient is a `uint16_t` held in [0, q) between operations.
+A product is reduced by one multiplication by floor(2^32 / q) and one masked
+subtraction, and Compress divides the same way, so no coefficient chooses a
+branch, a table entry or a division's running time. The matrix A is sampled
+an entry at a time where it is used and never stored, which samples it as
+often as storing it would and keeps 4.5 KiB off the stack. SHA3-256,
+SHA3-512, SHAKE128 and SHAKE256 are one Keccak-f[1600] in `src/sha3/`,
+internal to the library, and judged by NIST's ACVP sets for all four.
+
+Two things branch, and both on public data. SampleNTT's rejection loop runs as
+many times as the bytes of the seed rho decide; rho is in the encapsulation
+key, and A is public (section 3.3 of the standard says the same). The modulus
+and hash checks return a result the caller branches on, and the inputs they
+read are the encapsulation key and its hash, which are public; the hash check
+compares through `gsec_equal`. Decapsulation's comparison of the ciphertext
+with its re-encryption reads all 1088 bytes every time and becomes a mask
+through `src/core/mask.h`, and the key is selected through that mask.
+
+The constant-time gate runs all three through the deterministic forms of
+section 6, with d, z and m marked secret, and decapsulation with the secret
+parts of the key marked (the encryption key s and z), on a ciphertext that
+re-encrypts and on one that does not. Key generation marks rho public at the
+point it is derived, because it goes into the encapsulation key.
+
+The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
+from the caller, and section 3.3 keeps them for testing; they are hidden in
+the shared library and declared in no public header. The unit tests, the
+constant-time gate and the fuzz targets reach them through the static archive,
+which is how the ACVP key-generation and encapsulation vectors run. NIST's
+revised ML-KEM test set, which adds the seed form of the decapsulation key and
+ciphertexts made to fail re-encryption by one coefficient, runs beside the
+first; a seed-form case checks that the seed makes the expanded key it gives,
+because this library takes the expanded key only.
+
+Every local that held a secret is wiped by name before a function returns,
+and each section 6 function then clears 8 KiB below its own frame, where its
+helpers held the noise, the message and the hash states. The deepest chain
+under one is decapsulation's re-encryption, about 4.2 KB with
+`-fstack-usage` at `-O0`; the AES stack scrub showed residue at `-O0` that
+the release build did not. `tests/unit/test_mlkem768.cpp` runs each call on a
+stack it painted first and looks for s, sigma, m, r, K and the rejection key
+on it afterwards.
+
+A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
+key), is wiped by its caller after that use. The combination of this shared
+secret with X25519's is the TLS library's, not this one's. ML-KEM-512 and
+ML-KEM-1024 are not here, and neither is ML-DSA: none has a caller, and each
+would arrive as a registry row of its own.
+
 ### Where the representations come from
 
 Every implementation in this library is its own. Three of them use a published
@@ -408,6 +468,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 14 | Strict DER, PEM, unencrypted PKCS#8, and X.509 are implemented | A certificate is what phase 8 was for. The reader does not allocate and the parsed pointers address the caller's buffer. **Moved to the `certificate` library on 2026-10-06** |
 | 15 | P-384 ECDH and RSA encryption are implemented | TLS 1.2 names both: the curve for key agreement, and RSA key transport for a peer that offers no ECDHE. RSAES-PKCS1-v1_5 and RSAES-OAEP. A new encryption is OAEP, and a new key agreement is X25519 or P-256 |
 | 16 | Encrypted PKCS#8, PKCS#12, a CRL, a basic OCSP response, and certificate issuance are implemented | What a caller holding a key file and checking a chain needs. PBES2 with AES for a new key or bag; PBES1 and the PKCS#12 PBE schemes are opened so an old file can be read, which is why RC2 and two-key Triple DES are public. **Moved to the `certificate` library on 2026-10-06** |
+| 17 | ML-KEM-768 is implemented | TLS 1.3's X25519MLKEM768 group. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

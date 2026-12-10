@@ -117,6 +117,7 @@ COVERED = (
     "rsa_pss", "rsa_pkcs1_v15_verify", "rsa_private",
     "rsa_pkcs1_v15", "rsa_oaep",
     "scrypt", "bcrypt", "argon2",
+    "mlkem768",
 )
 SEEN = set()
 
@@ -2297,7 +2298,7 @@ def diff_wycheproof_ecdsa_digest():
                     return 1
         if not enough(name, checked, minimum):
             return 1
-    return finish()
+    return diff_mlkem()
 
 
 def diff_ed25519_file(binary):
@@ -2363,6 +2364,298 @@ def diff_rc2():
             return 1
         print("rc2 %s %s" % (case["name"], want))
     return diff_rc4()
+
+
+# ML-KEM-768. Wycheproof's four files run through the library, by way of
+# tools/oracle/mlkem768_main.c, which adds FIPS 203's deterministic forms to
+# the example program (the key-generation cases give d and z, and the
+# encapsulation cases m). Then OpenSSL and this library exchange keys both
+# ways: a key either one generated is encapsulated to by the other and
+# decapsulated by the one that made it. A case this library cannot be asked,
+# a seed of the wrong length (it takes no seed), is counted, said, and kept in
+# the denominator.
+MLKEM_WYCHEPROOF = (
+    "mlkem_768_keygen_seed_test.json",
+    "mlkem_768_test.json",
+    "mlkem_768_encaps_test.json",
+    "mlkem_768_semi_expanded_decaps_test.json",
+)
+MLKEM_OID = bytes.fromhex("0609608648016503040402")
+
+
+def der(tag, value):
+    n = len(value)
+    if n < 128:
+        head = bytes([n])
+    else:
+        size = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        head = bytes([0x80 | len(size)]) + size
+    return bytes([tag]) + head + value
+
+
+def mlkem_spki(ek):
+    """SubjectPublicKeyInfo for a raw ML-KEM-768 key (RFC 5280 framing,
+    the algorithm identifier id-alg-ml-kem-768 with no parameters)."""
+    return der(0x30, der(0x30, MLKEM_OID) + der(0x03, b"\0" + ek))
+
+
+def mlkem_pkcs8(dk):
+    """PKCS#8 for a raw decapsulation key, in its expandedKey form."""
+    return der(0x30, der(0x02, b"\0") + der(0x30, MLKEM_OID)
+        + der(0x04, der(0x04, dk)))
+
+
+def openssl_text_block(text, label):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() != label + ":":
+            continue
+        chunks = []
+        cursor = index + 1
+        while cursor < len(lines) and lines[cursor].startswith(" "):
+            chunks.append(lines[cursor].strip().replace(":", ""))
+            cursor += 1
+        return bytes.fromhex("".join(chunks))
+    return None
+
+
+def mlkem_run(binary, *args):
+    proc = subprocess.run([binary] + list(args), capture_output=True,
+        text=True)
+    return proc.returncode, proc.stdout.split()
+
+
+def mlkem_wycheproof(binary):
+    counts = {}
+    not_asked = 0
+    for name in MLKEM_WYCHEPROOF:
+        if check_wycheproof_file("/opt/wycheproof/testvectors_v1/" + name,
+                "testvectors_v1/" + name):
+            return None
+        data = load_wycheproof(name)
+        if data is None:
+            return None
+        checked = 0
+        for group in data["testGroups"]:
+            if group.get("parameterSet") != "ML-KEM-768":
+                sys.stderr.write("%s group is %s\n" % (
+                    name, group.get("parameterSet")))
+                return None
+            for case in group["tests"]:
+                checked += 1
+                where = "%s tc %s" % (name, case["tcId"])
+                valid = case["result"] == "valid"
+                if case["result"] not in ("valid", "invalid"):
+                    sys.stderr.write("%s has result %s\n" % (
+                        where, case["result"]))
+                    return None
+                if name == "mlkem_768_keygen_seed_test.json":
+                    code, out = mlkem_run(binary, "keygen-seed", case["seed"])
+                    if not valid or code != 0 or len(out) != 2 or \
+                            not compare.hex_equal(out[0], case["ek"]) or \
+                            not compare.hex_equal(out[1], case["dk"]):
+                        sys.stderr.write("%s exited %s\n" % (where, code))
+                        return None
+                elif name == "mlkem_768_test.json":
+                    if len(case["seed"]) != 128:
+                        if valid:
+                            sys.stderr.write("%s: a valid seed of %s bytes\n"
+                                % (where, len(case["seed"]) // 2))
+                            return None
+                        not_asked += 1
+                        continue
+                    code, keys = mlkem_run(binary, "keygen-seed", case["seed"])
+                    if code != 0 or len(keys) != 2 or \
+                            not compare.hex_equal(keys[0], case["ek"]):
+                        sys.stderr.write("%s keygen exited %s\n" % (
+                            where, code))
+                        return None
+                    code, out = mlkem_run(binary, "decaps", keys[1],
+                        case["c"] or "-")
+                    if valid:
+                        if code != 0 or len(out) != 1 or \
+                                not compare.hex_equal(out[0], case["K"]):
+                            sys.stderr.write("%s decaps exited %s\n" % (
+                                where, code))
+                            return None
+                    elif code != 1 or len(case["c"]) == 2176:
+                        sys.stderr.write(
+                            "%s: an invalid case exited %s\n" % (where, code))
+                        return None
+                elif name == "mlkem_768_encaps_test.json":
+                    code, out = mlkem_run(binary, "encaps-m", case["ek"] or "-",
+                        case["m"])
+                    if valid:
+                        if code != 0 or len(out) != 2 or \
+                                not compare.hex_equal(out[0], case["c"]) or \
+                                not compare.hex_equal(out[1], case["K"]):
+                            sys.stderr.write("%s exited %s\n" % (where, code))
+                            return None
+                    else:
+                        want = 1 if len(case["ek"]) != 2368 else 4
+                        if code != want:
+                            sys.stderr.write("%s exited %s, not %s\n" % (
+                                where, code, want))
+                            return None
+                        # The public call must refuse it the same way.
+                        public, _ = mlkem_run(binary, "encaps",
+                            case["ek"] or "-")
+                        if public != want:
+                            sys.stderr.write("%s: encaps exited %s\n" % (
+                                where, public))
+                            return None
+                else:
+                    code, out = mlkem_run(binary, "decaps", case["dk"] or "-",
+                        case["c"] or "-")
+                    if valid:
+                        if code != 0 or len(out) != 1 or \
+                                not compare.hex_equal(out[0], case["K"]):
+                            sys.stderr.write("%s exited %s\n" % (where, code))
+                            return None
+                    else:
+                        flags = case.get("flags", [])
+                        want = 4 if "InvalidDecapsulationKey" in flags else 1
+                        if code != want:
+                            sys.stderr.write("%s exited %s, not %s\n" % (
+                                where, code, want))
+                            return None
+        counts[name] = checked
+    return counts, not_asked
+
+
+def mlkem_openssl_round(binary, scratch, round_number):
+    """One exchange each way. Returns an error string, or None."""
+    def run(argv):
+        return subprocess.run(oracle_env.command("openssl", argv,
+            scratch=scratch), capture_output=True)
+
+    key = os.path.join(scratch, "key%s.pem" % round_number)
+    pub = os.path.join(scratch, "pub%s.pem" % round_number)
+    ct_path = os.path.join(scratch, "ct%s" % round_number)
+    ss_path = os.path.join(scratch, "ss%s" % round_number)
+    made = run(["openssl", "genpkey", "-algorithm", "ML-KEM-768",
+        "-out", key])
+    if made.returncode != 0:
+        return "openssl genpkey: " + made.stderr.decode("utf-8", "replace")
+    shown = run(["openssl", "pkey", "-in", key, "-noout", "-text"])
+    if shown.returncode != 0:
+        return "openssl pkey -text failed"
+    text = shown.stdout.decode("utf-8", "replace")
+    dk = openssl_text_block(text, "dk")
+    ek = openssl_text_block(text, "ek")
+    if dk is None or ek is None or len(dk) != 2400 or len(ek) != 1184:
+        return "openssl did not print an ML-KEM-768 key"
+    # This library encapsulates to OpenSSL's key; OpenSSL decapsulates.
+    code, out = mlkem_run(binary, "encaps", ek.hex())
+    if code != 0 or len(out) != 2:
+        return "encaps to an OpenSSL key exited %s" % code
+    with open(ct_path, "wb") as handle:
+        handle.write(bytes.fromhex(out[0]))
+    opened = run(["openssl", "pkeyutl", "-decap", "-inkey", key,
+        "-in", ct_path, "-secret", ss_path])
+    if opened.returncode != 0:
+        return "openssl -decap: " + opened.stderr.decode("utf-8", "replace")
+    with open(ss_path, "rb") as handle:
+        if not compare.hex_equal(handle.read().hex(), out[1]):
+            return "OpenSSL decapsulated another secret from our ciphertext"
+    # OpenSSL encapsulates to its own key; this library decapsulates.
+    if run(["openssl", "pkey", "-in", key, "-pubout", "-out", pub]).returncode:
+        return "openssl pkey -pubout failed"
+    sealed = run(["openssl", "pkeyutl", "-encap", "-pubin", "-inkey", pub,
+        "-out", ct_path, "-secret", ss_path])
+    if sealed.returncode != 0:
+        return "openssl -encap: " + sealed.stderr.decode("utf-8", "replace")
+    with open(ct_path, "rb") as handle:
+        ct = handle.read()
+    with open(ss_path, "rb") as handle:
+        ss = handle.read()
+    code, out = mlkem_run(binary, "decaps", dk.hex(), ct.hex())
+    if code != 0 or len(out) != 1 or not compare.hex_equal(out[0], ss.hex()):
+        return "decaps of OpenSSL's ciphertext exited %s or differed" % code
+    # This library generates; OpenSSL reads both keys, encapsulates to the
+    # public one and decapsulates what this library encapsulated.
+    code, keys = mlkem_run(binary, "keygen")
+    if code != 0 or len(keys) != 2:
+        return "keygen exited %s" % code
+    ours_ek = bytes.fromhex(keys[0])
+    ours_dk = bytes.fromhex(keys[1])
+    spki = os.path.join(scratch, "ours%s.spki" % round_number)
+    pk8 = os.path.join(scratch, "ours%s.pk8" % round_number)
+    with open(spki, "wb") as handle:
+        handle.write(mlkem_spki(ours_ek))
+    with open(pk8, "wb") as handle:
+        handle.write(mlkem_pkcs8(ours_dk))
+    shown = run(["openssl", "pkey", "-inform", "DER", "-in", pk8, "-noout",
+        "-text"])
+    if shown.returncode != 0:
+        return "openssl refused our decapsulation key: " + \
+            shown.stderr.decode("utf-8", "replace")
+    seen_ek = openssl_text_block(shown.stdout.decode("utf-8", "replace"), "ek")
+    if seen_ek != ours_ek:
+        return "OpenSSL reads another encapsulation key in our dk"
+    sealed = run(["openssl", "pkeyutl", "-encap", "-pubin", "-keyform", "DER",
+        "-inkey", spki, "-out", ct_path, "-secret", ss_path])
+    if sealed.returncode != 0:
+        return "openssl -encap to our key: " + \
+            sealed.stderr.decode("utf-8", "replace")
+    with open(ct_path, "rb") as handle:
+        ct = handle.read()
+    with open(ss_path, "rb") as handle:
+        ss = handle.read()
+    code, out = mlkem_run(binary, "decaps", ours_dk.hex(), ct.hex())
+    if code != 0 or len(out) != 1 or not compare.hex_equal(out[0], ss.hex()):
+        return "decaps of OpenSSL's ciphertext to our key exited %s" % code
+    code, out = mlkem_run(binary, "encaps", ours_ek.hex())
+    if code != 0 or len(out) != 2:
+        return "encaps to our own key exited %s" % code
+    with open(ct_path, "wb") as handle:
+        handle.write(bytes.fromhex(out[0]))
+    opened = run(["openssl", "pkeyutl", "-decap", "-keyform", "DER",
+        "-inkey", pk8, "-in", ct_path, "-secret", ss_path])
+    if opened.returncode != 0:
+        return "openssl -decap with our key: " + \
+            opened.stderr.decode("utf-8", "replace")
+    with open(ss_path, "rb") as handle:
+        if not compare.hex_equal(handle.read().hex(), out[1]):
+            return "OpenSSL decapsulated another secret with our key"
+    return None
+
+
+def diff_mlkem():
+    saw("mlkem768")
+    binary = os.environ.get("GSEC_MLKEM768_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_MLKEM768_BIN is not set\n")
+        return 1
+    result = mlkem_wycheproof(binary)
+    if result is None:
+        return 1
+    counts, not_asked = result
+    for name in MLKEM_WYCHEPROOF:
+        print("mlkem768 wycheproof %s %s" % (name, counts[name]))
+    if not_asked:
+        print("mlkem768 wycheproof seeds of another length, not asked (the "
+            "library takes no seed): %s" % not_asked)
+    minimums = {
+        "mlkem_768_keygen_seed_test.json": 100,
+        "mlkem_768_test.json": 201,
+        "mlkem_768_encaps_test.json": 265,
+        "mlkem_768_semi_expanded_decaps_test.json": 9,
+    }
+    for name, minimum in minimums.items():
+        if not enough(name, counts[name], minimum):
+            return 1
+    scratch = tempfile.mkdtemp(prefix="gsec-mlkem-")
+    try:
+        for round_number in range(3):
+            error = mlkem_openssl_round(binary, scratch, round_number)
+            if error:
+                sys.stderr.write("mlkem768 openssl: %s\n" % error)
+                return 1
+        print("mlkem768 openssl both ways, 3 key pairs each")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return finish()
 
 
 if __name__ == "__main__":
