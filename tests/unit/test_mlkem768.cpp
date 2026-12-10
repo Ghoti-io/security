@@ -372,8 +372,10 @@ TEST(Mlkem768, FlippedCiphertextGivesTheRejectionKey) {
   EXPECT_NE(ss, j_hash(z, f.ct));
 }
 
-/* Section 7.2: each coefficient of ek, one at a time, set to q and to 4095,
- * fails the modulus check; q - 1 passes. */
+/* Section 7.2: every one of the 768 coefficients of ek, one at a time, set
+ * to q and to 4095, fails the modulus check; q - 1 passes. Every coefficient,
+ * because a check that stopped short of the end (the last coefficient's
+ * bytes) passed a sample taken every seventh one. */
 TEST(Mlkem768, ModulusCheckRefusesEachCoefficient) {
   Fixture f(2);
   auto set12 = [](Bytes & ek, size_t i, uint32_t v) {
@@ -387,7 +389,8 @@ TEST(Mlkem768, ModulusCheckRefusesEachCoefficient) {
       ek[at + 2] = static_cast<unsigned char>(v >> 4);
     }
   };
-  for (size_t i = 0; i < 768; i += 7) {
+  size_t refused = 0;
+  for (size_t i = 0; i < 768; i++) {
     for (uint32_t v : {kQ, 4095u, kQ - 1}) {
       Bytes ek = f.ek;
       set12(ek, i, v);
@@ -396,12 +399,16 @@ TEST(Mlkem768, ModulusCheckRefusesEachCoefficient) {
       GSEC_Result want = v < kQ ? GSEC_OK : GSEC_ERR_CORRUPT;
       ASSERT_EQ(gsec_mlkem768_encaps(ek.data(), kEk, ct.data(), ss.data()),
           want) << "coefficient " << i << " = " << v;
+      ASSERT_EQ(mlkem768_check_ek(ek.data()), v < kQ ? 1 : 0)
+          << "coefficient " << i << " = " << v;
       if (want != GSEC_OK) {
         ASSERT_TRUE(all_zero(ct.data(), kCt));
         ASSERT_TRUE(all_zero(ss.data(), kSs));
+        refused++;
       }
     }
   }
+  EXPECT_EQ(refused, 768u * 2);
   /* rho is not checked: any 32 bytes are a seed. */
   Bytes ek = f.ek;
   std::fill(ek.end() - 32, ek.end(), 0xff);
@@ -412,17 +419,45 @@ TEST(Mlkem768, ModulusCheckRefusesEachCoefficient) {
 }
 
 /* Section 7.3: the stored hash covers all of ek inside dk. A change to any
- * byte of it, or to the hash, is refused; a change to dk_PKE or to z is not
- * something the check can see, and is accepted. */
+ * bit position of any byte of ek or of the 32-byte hash is refused, and so
+ * is a hash that is right for another key (a stale hash); a change to dk_PKE
+ * or to z is not something the check can see, and is accepted. Every byte,
+ * because a comparison of 31 bytes of the hash passed a sample taken every
+ * eleventh one. */
 TEST(Mlkem768, HashCheckCoversTheEncapsulationKey) {
   Fixture f(3);
-  for (size_t at = 1152; at < 2368; at += 11) {
+  size_t refused = 0;
+  for (size_t at = 1152; at < 2368; at++) {
     Bytes dk = f.dk;
-    dk[at] ^= 0x01;
+    dk[at] ^= static_cast<unsigned char>(1u << (at % 8));
     Bytes ss(kSs, 0xee);
     ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
         ss.data()), GSEC_ERR_CORRUPT) << "byte " << at;
+    ASSERT_EQ(mlkem768_check_dk(dk.data()), 0) << "byte " << at;
     ASSERT_TRUE(all_zero(ss.data(), kSs));
+    refused++;
+  }
+  EXPECT_EQ(refused, 1216u);
+  /* The last hash byte, every bit. */
+  for (unsigned bit = 0; bit < 8; bit++) {
+    Bytes dk = f.dk;
+    dk[2367] ^= static_cast<unsigned char>(1u << bit);
+    EXPECT_EQ(mlkem768_check_dk(dk.data()), 0) << "bit " << bit;
+  }
+  /* A stale hash: another key pair's ek and hash, with this ek put back. */
+  {
+    Fixture other(30);
+    Bytes dk = f.dk;
+    std::copy(other.dk.begin() + 2336, other.dk.begin() + 2368,
+        dk.begin() + 2336);
+    Bytes ss(kSs, 0xee);
+    EXPECT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
+        ss.data()), GSEC_ERR_CORRUPT);
+    EXPECT_TRUE(all_zero(ss.data(), kSs));
+    /* And the reverse: the other ek with this hash. */
+    dk = f.dk;
+    std::copy(other.ek.begin(), other.ek.end(), dk.begin() + 1152);
+    EXPECT_EQ(mlkem768_check_dk(dk.data()), 0);
   }
   for (size_t at : {size_t(0), size_t(1151), size_t(2368), size_t(2399)}) {
     Bytes dk = f.dk;
