@@ -435,17 +435,17 @@ is cleared.
 
 `make bench` prints a row for each of the three calls. Measured with GCC 16.2.0
 at `-O2` on a 32-thread x86-64 build host shared with other work (load average
-1.4 to 2.1), operations per second, the median of three runs; X25519 (one
+up to 2.7), operations per second, the median of three runs, at `bd4736e`; X25519 (one
 scalar multiplication, `gsec_x25519_public`) on the same runs for scale. Key
 generation and encapsulation include the kernel generator call, all three the
-clear below the frame, and encapsulation and decapsulation the section 7
-checks.
+4 KiB clear below the frame, encapsulation the copy of its key, and
+encapsulation and decapsulation the section 7 checks.
 
 ```
-mlkem768 keygen        15950 /s     62.7 us
-mlkem768 encaps        15390 /s     65.0 us
-mlkem768 decaps        12520 /s     79.9 us
-x25519                  3003 /s    333.0 us
+mlkem768 keygen        15762 /s     63.4 us
+mlkem768 encaps        14905 /s     67.1 us
+mlkem768 decaps        12350 /s     81.0 us
+x25519                  3001 /s    333.2 us
 ```
 
 No output of the three calls may share a byte with an input or with the
