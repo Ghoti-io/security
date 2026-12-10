@@ -383,6 +383,34 @@ ciphertexts made to fail re-encryption by one coefficient, runs beside the
 first; a seed-form case checks that the seed makes the expanded key it gives,
 because this library takes the expanded key only.
 
+`make check-oracle` holds ML-KEM-768 to Wycheproof's four ML-KEM-768 files
+and to OpenSSL. Wycheproof's seed-form file has 20 cases whose seed is not
+64 bytes, for an interface that takes a seed; this library takes none, so
+they are not asked, and the count is pinned at 20 so that a new file moving
+more cases out of reach is seen. Every case asked must pass, and the gate
+prints the cases, the ones asked and the ones passed for each file. Against
+OpenSSL it runs three rounds each way: this library encapsulates to OpenSSL's
+key and OpenSSL decapsulates, and the reverse, with OpenSSL reading this
+library's keys as SubjectPublicKeyInfo and PKCS #8. Each round also changes
+one bit of a ciphertext at six places (each end, the middle, and either side
+of where v begins) under each key, and both implementations must decapsulate
+it to the same implicit-rejection key and not to the honest one.
+
+One difference from OpenSSL is deliberate. OpenSSL refuses, when it imports
+a decapsulation key, one whose secret vector s or embedded encapsulation key
+has a coefficient of q or more. FIPS 203 section 7.3 asks decapsulation to
+check the key's length and that its stored hash is the hash of its
+encapsulation key, and nothing more; section 7.2's modulus check is on the
+encapsulation key given to encapsulation. This library checks exactly
+those, and ByteDecode12 reads every coefficient modulo q, so a
+decapsulation key whose s holds c + q in place of c decapsulates exactly as
+the key with c does, and one whose embedded encapsulation key has a
+coefficient of q or more, with that key's hash stored, is decapsulated
+rather than refused (`DecapsulationKeyIsReadModuloQ`). The standard defines
+the result, a key from this library's key generation never has one, and a
+caller who imports keys and wants the stricter check can encapsulate to the
+embedded encapsulation key, which section 7.2 refuses.
+
 Every local that held a secret is wiped by name before a function returns,
 and each section 6 function then clears 4 KiB below its own frame, where its
 helpers left what no name reaches: spilled temporaries, and at `-O0` every

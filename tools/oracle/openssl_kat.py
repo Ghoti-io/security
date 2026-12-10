@@ -2427,6 +2427,7 @@ def mlkem_run(binary, *args):
 
 def mlkem_wycheproof(binary):
     counts = {}
+    passed = {}
     not_asked = 0
     for name in MLKEM_WYCHEPROOF:
         if check_wycheproof_file("/opt/wycheproof/testvectors_v1/" + name,
@@ -2436,6 +2437,7 @@ def mlkem_wycheproof(binary):
         if data is None:
             return None
         checked = 0
+        agreed = 0
         for group in data["testGroups"]:
             if group.get("parameterSet") != "ML-KEM-768":
                 sys.stderr.write("%s group is %s\n" % (
@@ -2519,8 +2521,45 @@ def mlkem_wycheproof(binary):
                             sys.stderr.write("%s exited %s, not %s\n" % (
                                 where, code, want))
                             return None
+                agreed += 1
         counts[name] = checked
-    return counts, not_asked
+        passed[name] = agreed
+    return counts, passed, not_asked
+
+
+MLKEM_FLIPS = (0, 1, 541, 959, 960, 1087)
+
+
+def mlkem_reject_both(binary, run, ct, dk, key_args, honest, scratch, label):
+    """Flip one bit of ct at each MLKEM_FLIPS byte and decapsulate the
+    result here and with OpenSSL: both must give the same key, and not the
+    honest one (implicit rejection, FIPS 203 algorithm 18). Byte 960 is the
+    first of the v part. Returns an error string, or None."""
+    path = os.path.join(scratch, "flip-" + label)
+    out_path = os.path.join(scratch, "flipss-" + label)
+    for at in MLKEM_FLIPS:
+        changed = bytearray(ct)
+        changed[at] ^= 1 << (at % 8)
+        with open(path, "wb") as handle:
+            handle.write(bytes(changed))
+        opened = run(["openssl", "pkeyutl", "-decap"] + key_args +
+            ["-in", path, "-secret", out_path])
+        if opened.returncode != 0:
+            return "%s: openssl -decap of a changed ciphertext: %s" % (
+                label, opened.stderr.decode("utf-8", "replace"))
+        with open(out_path, "rb") as handle:
+            theirs = handle.read().hex()
+        code, out = mlkem_run(binary, "decaps", dk.hex(), changed.hex())
+        if code != 0 or len(out) != 1:
+            return "%s: decaps of a changed ciphertext exited %s" % (
+                label, code)
+        if not compare.hex_equal(out[0], theirs):
+            return "%s: byte %s changed, OpenSSL rejected to another key" % (
+                label, at)
+        if compare.hex_equal(out[0], honest.hex()):
+            return "%s: byte %s changed and the honest key came back" % (
+                label, at)
+    return None
 
 
 def mlkem_openssl_round(binary, scratch, round_number):
@@ -2572,6 +2611,10 @@ def mlkem_openssl_round(binary, scratch, round_number):
     code, out = mlkem_run(binary, "decaps", dk.hex(), ct.hex())
     if code != 0 or len(out) != 1 or not compare.hex_equal(out[0], ss.hex()):
         return "decaps of OpenSSL's ciphertext exited %s or differed" % code
+    error = mlkem_reject_both(binary, run, ct, dk, ["-inkey", key], ss,
+        scratch, "openssl-key%s" % round_number)
+    if error:
+        return error
     # This library generates; OpenSSL reads both keys, encapsulates to the
     # public one and decapsulates what this library encapsulated.
     code, keys = mlkem_run(binary, "keygen")
@@ -2618,7 +2661,9 @@ def mlkem_openssl_round(binary, scratch, round_number):
     with open(ss_path, "rb") as handle:
         if not compare.hex_equal(handle.read().hex(), out[1]):
             return "OpenSSL decapsulated another secret with our key"
-    return None
+    return mlkem_reject_both(binary, run, bytes.fromhex(out[0]), ours_dk,
+        ["-keyform", "DER", "-inkey", pk8], bytes.fromhex(out[1]), scratch,
+        "our-key%s" % round_number)
 
 
 def diff_mlkem():
@@ -2630,12 +2675,25 @@ def diff_mlkem():
     result = mlkem_wycheproof(binary)
     if result is None:
         return 1
-    counts, not_asked = result
+    counts, passed, not_asked = result
     for name in MLKEM_WYCHEPROOF:
-        print("mlkem768 wycheproof %s %s" % (name, counts[name]))
-    if not_asked:
-        print("mlkem768 wycheproof seeds of another length, not asked (the "
-            "library takes no seed): %s" % not_asked)
+        asked = counts[name] - (not_asked if name == "mlkem_768_test.json"
+            else 0)
+        print("mlkem768 wycheproof %s: %s cases, %s asked, %s passed" % (
+            name, counts[name], asked, passed[name]))
+        if passed[name] != asked:
+            sys.stderr.write("mlkem768 wycheproof %s: %s asked, %s passed\n"
+                % (name, asked, passed[name]))
+            return 1
+    # mlkem_768_test.json's seeds of other than 64 bytes are for an API
+    # that takes a seed; this one takes none. Pinned, so a new file that
+    # moves more cases out of reach is seen.
+    print("mlkem768 wycheproof seeds of another length, not asked (the "
+        "library takes no seed): %s" % not_asked)
+    if not_asked != 20:
+        sys.stderr.write("mlkem768 wycheproof: %s not asked, pinned at 20\n"
+            % not_asked)
+        return 1
     minimums = {
         "mlkem_768_keygen_seed_test.json": 100,
         "mlkem_768_test.json": 201,
@@ -2652,7 +2710,9 @@ def diff_mlkem():
             if error:
                 sys.stderr.write("mlkem768 openssl: %s\n" % error)
                 return 1
-        print("mlkem768 openssl both ways, 3 key pairs each")
+        print("mlkem768 openssl both ways, 3 key pairs each, and %s changed "
+            "ciphertexts per key, each rejected to the same key by both"
+            % len(MLKEM_FLIPS))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return finish()

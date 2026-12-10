@@ -758,6 +758,71 @@ TEST(Mlkem768, GeneratorFailureWipesEveryOutput) {
 }
 #endif
 
+/* Section 7.3 asks decapsulation for the key's length and its hash check,
+ * nothing more, and ByteDecode12 reads every coefficient modulo q. A key
+ * whose s holds c + q in place of c (every one of its 768 coefficients below
+ * 4096 - q, at once) is the same key, so it decapsulates an honest
+ * ciphertext and a changed one exactly as the original does; and a key whose
+ * embedded encapsulation key has a coefficient of q or more, with the hash
+ * of that key stored, is decapsulated, while encapsulation to that embedded
+ * key is refused by section 7.2. OpenSSL refuses both at import; this
+ * library follows the standard, and the design document says so. */
+TEST(Mlkem768, DecapsulationKeyIsReadModuloQ) {
+  Fixture f(11);
+  auto coef = [](const Bytes & b, size_t off, size_t i) -> unsigned {
+    const unsigned char * p = b.data() + off + 3 * (i / 2);
+    return i % 2 == 0 ? (p[0] | ((p[1] & 15u) << 8))
+                      : ((p[1] >> 4) | (static_cast<unsigned>(p[2]) << 4));
+  };
+  auto set = [](Bytes * b, size_t off, size_t i, unsigned v) {
+    unsigned char * p = b->data() + off + 3 * (i / 2);
+    if (i % 2 == 0) {
+      p[0] = static_cast<unsigned char>(v);
+      p[1] = static_cast<unsigned char>((p[1] & 0xf0u) | (v >> 8));
+    } else {
+      p[1] = static_cast<unsigned char>((p[1] & 0x0fu) | ((v & 15u) << 4));
+      p[2] = static_cast<unsigned char>(v >> 4);
+    }
+  };
+  Bytes wide = f.dk;
+  size_t raised = 0;
+  for (size_t i = 0; i < 768; i++) {
+    unsigned c = coef(f.dk, 0, i);
+    if (c + kQ < 4096) {
+      set(&wide, 0, i, c + kQ);
+      raised++;
+    }
+  }
+  ASSERT_GT(raised, 100u);
+  ASSERT_NE(wide, f.dk);
+  Bytes ss(kSs);
+  ASSERT_EQ(gsec_mlkem768_decaps(wide.data(), kDk, f.ct.data(), kCt,
+      ss.data()), GSEC_OK);
+  EXPECT_EQ(ss, f.key);
+  Bytes changed = f.ct;
+  changed[700] ^= 0x10;
+  Bytes want(kSs);
+  ASSERT_EQ(gsec_mlkem768_decaps(f.dk.data(), kDk, changed.data(), kCt,
+      want.data()), GSEC_OK);
+  ASSERT_EQ(gsec_mlkem768_decaps(wide.data(), kDk, changed.data(), kCt,
+      ss.data()), GSEC_OK);
+  EXPECT_EQ(ss, want);
+  EXPECT_NE(ss, f.key);
+
+  /* The embedded encapsulation key starts at 1152; its first coefficient
+   * becomes c + q (or 4095 when c + q does not fit) and its hash is
+   * stored. */
+  Bytes embedded = f.dk;
+  unsigned c0 = coef(f.dk, 1152, 0);
+  set(&embedded, 1152, 0, c0 + kQ < 4096 ? c0 + kQ : 4095u);
+  sha3_256(embedded.data() + 1152, kEk, embedded.data() + 1152 + kEk);
+  ASSERT_EQ(gsec_mlkem768_decaps(embedded.data(), kDk, f.ct.data(), kCt,
+      ss.data()), GSEC_OK);
+  Bytes ct(kCt);
+  EXPECT_EQ(gsec_mlkem768_encaps(embedded.data() + 1152, kEk, ct.data(),
+      ss.data()), GSEC_ERR_CORRUPT);
+}
+
 #if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
 namespace {
 
