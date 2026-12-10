@@ -492,24 +492,30 @@ one-shot digest and a streaming digest of the same bytes differ. `make test`
 does not run the fuzzers.
 
 The two ML-KEM-768 harnesses are the exception: `make test` replays their
-seeds, each one whole, at every truncation length and with one bit flipped
-every 41 bytes, through the same function the fuzzer calls, built without
-libFuzzer (`tests/unit/test_fuzz_mlkem768.cpp`). `fuzz_mlkem768_decaps`
-makes a key pair and an honest ciphertext from d, z and m in its input and
-reads the rest as a difference XORed into that ciphertext. It traps unless the
-honest ciphertext gives the encapsulated key, a 1088-byte ciphertext gives
-`GSEC_OK` with the same key twice (the honest key when the difference is zero,
-J(z || c) otherwise), and any other length gives `GSEC_ERR_INVALID` with the
-output wiped. A changed ciphertext that re-encrypted to itself would also be
-accepted, and finding one is the problem the scheme rests on.
-`fuzz_mlkem768_ek` reads its input as an encapsulation key, decodes its
-coefficients itself, and traps unless encapsulation refuses it with
-`GSEC_ERR_CORRUPT` exactly when a coefficient is at least q, refuses every
-other length with `GSEC_ERR_INVALID`, wipes both outputs on either refusal,
-and, for a key it accepts, gives the ciphertext the deterministic
-encapsulation gives for the same m. Their seeds are an
-honest and a rejected ciphertext under keyGen vector 26's seeds, and a valid
-and an over-modulus key from the ACVP encapsulation-key-check set.
+seeds, each one whole, at every truncation length from empty to one byte
+short, and with one bit flipped every 41 bytes, through the same function the
+fuzzer calls, built without libFuzzer (`tests/unit/test_fuzz_mlkem768.cpp`),
+and it counts the runs. `fuzz_mlkem768_decaps` makes a key pair and an honest
+ciphertext from d, z and m in its input and reads the rest as a difference
+XORed into that ciphertext. It traps unless the honest ciphertext gives the
+encapsulated key, any other length gives `GSEC_ERR_INVALID` with the output
+wiped, and a 1088-byte ciphertext gives `GSEC_OK` with the same key twice:
+the honest key when the difference is zero, and otherwise never the honest
+key and always J(z || c). A changed ciphertext that was itself the encryption
+of the message it decrypts to would give that message's key, which is
+correct, and the harness would trap on it; a mutation reaches one with
+negligible probability, and such a trap is told apart by encapsulating the
+decrypted message. `fuzz_mlkem768_ek` reads m and then an encapsulation key
+from its input, answers encapsulation's draw with that m through a
+`getrandom` of its own (the library's objects are linked into the program),
+decodes the coefficients itself, and traps unless encapsulation refuses the
+key with `GSEC_ERR_CORRUPT` exactly when a coefficient is at least q,
+refuses every other length with `GSEC_ERR_INVALID`, wipes both outputs on
+either refusal, and, for a key it accepts, gives exactly the ciphertext and
+shared secret the deterministic encapsulation gives for that key and m. The
+decapsulation seeds are an honest and a rejected ciphertext under keyGen
+vector 26's seeds; the key seeds are a valid and an over-modulus key from the
+ACVP encapsulation-key-check set, each after the m of encapsulation vector 26.
 
 Each harness has one hand-built seed, named `*.seed` and derived from the
 vectors. `make fuzz-run-<name>` hands that

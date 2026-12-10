@@ -2,8 +2,8 @@
  * @file
  *
  * The two ML-KEM-768 fuzz harnesses, run by `make test` on their committed
- * seeds and on mutations of them made here: every truncation length a
- * stride apart, and a byte flipped at a stride. A harness traps on a broken
+ * seeds and on mutations of them made here: every truncation length, from
+ * empty to one byte short, and one bit flipped every 41 bytes. A harness traps on a broken
  * property, which ends this program, so a failure is not quiet.
  *
  * The harnesses are compiled here as they are, with their entry point
@@ -59,7 +59,7 @@ size_t replay(const std::string & name, Harness one) {
   for (const auto & seed : seeds(name)) {
     EXPECT_EQ(one(seed.data(), seed.size()), 0);
     runs++;
-    for (size_t len = 0; len < seed.size(); len += 97) {
+    for (size_t len = 0; len < seed.size(); len++) {
       one(seed.data(), len);
       runs++;
     }
@@ -77,12 +77,18 @@ size_t replay(const std::string & name, Harness one) {
 
 TEST(FuzzMlkem768, DecapsSeedsReplay) {
   ASSERT_GE(seeds("mlkem768_decaps").size(), 2u);
-  EXPECT_GT(replay("mlkem768_decaps", fuzz_mlkem768_decaps_one), 40u);
+  /* Two seeds of 96 + 1088 bytes: each whole, at 1184 truncations, and
+   * with 29 flips. */
+  EXPECT_EQ(replay("mlkem768_decaps", fuzz_mlkem768_decaps_one),
+      2u * (1u + 1184u + 29u));
 }
 
 TEST(FuzzMlkem768, EncapsulationKeySeedsReplay) {
   ASSERT_GE(seeds("mlkem768_ek").size(), 2u);
-  EXPECT_GT(replay("mlkem768_ek", fuzz_mlkem768_ek_one), 40u);
+  /* Two seeds of 32 + 1184 bytes: each whole, at 1216 truncations, and
+   * with 30 flips. */
+  EXPECT_EQ(replay("mlkem768_ek", fuzz_mlkem768_ek_one),
+      2u * (1u + 1216u + 30u));
 }
 
 int main(int argc, char ** argv) {

@@ -14,10 +14,14 @@
  * - The honest ciphertext decapsulates to the key encapsulation gave.
  * - The ciphertext asked about, at the difference's length, is
  *   GSEC_ERR_INVALID with the output wiped unless it is 1088 bytes; at 1088
- *   it is GSEC_OK, twice the same, and the honest key when the difference is
- *   zero, J(z || c) otherwise, computed here from SHAKE256. (A change that
- *   happens to make another valid ciphertext for the same key would also be
- *   accepted; finding one is the problem ML-KEM rests on.)
+ *   it is GSEC_OK, twice the same, the honest key when the difference is
+ *   zero, and otherwise never the honest key (encryption is deterministic in
+ *   m, so another ciphertext cannot carry it) and J(z || c), computed here
+ *   from SHAKE256. A changed ciphertext that was itself the encryption of
+ *   the message it decrypts to would decapsulate to that message's key, not
+ *   J(z || c), and this harness would trap on a correct answer; a mutation
+ *   lands on one with negligible probability, and such a trap is told apart
+ *   by hand, by encapsulating the decrypted message.
  * - The same key with one byte of its encapsulation key changed fails the
  *   hash check, GSEC_ERR_CORRUPT, with the output wiped.
  *
@@ -104,7 +108,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     sha3_finish(&j);
     sha3_squeeze(&j, reject, sizeof reject);
     if (changed == 0 ? !mlkem_decaps_same(got, key, sizeof got)
-        : !mlkem_decaps_same(got, reject, sizeof got)) {
+        : mlkem_decaps_same(got, key, sizeof got) ||
+          !mlkem_decaps_same(got, reject, sizeof got)) {
       __builtin_trap();
     }
   }
