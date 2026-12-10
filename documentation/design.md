@@ -349,6 +349,20 @@ parts of the key marked (the encryption key s and z), on a ciphertext that
 re-encrypts and on one that does not. Key generation marks rho public at the
 point it is derived, because it goes into the encapsulation key.
 
+memcheck, which the gate runs, reports a conditional jump or a memory
+address computed from a marked byte. It does not report a conditional move,
+and at `-O2` both GCC and clang compile a short secret if/else to one: a
+masked subtraction rewritten as `(r >> 31) ? r + Q : r`, a CBD coefficient
+chosen by `x >= y`, and the key chosen by `if (same)` all pass `check-ct`.
+That code is constant time on x86-64 as compiled, but the C does not promise
+it elsewhere, so `check-ct-O0` runs the same cases over an unoptimized build,
+where the branch the source wrote stays a branch, and each of those three is
+reported there. A table indexed by a secret byte and an early exit from the
+ciphertext comparison are reported at both levels. memcheck also says
+nothing about a division, whose time depends on its operands on many
+processors; `check-secret` refuses a division or remainder by q anywhere
+under `src/`, and ML-KEM divides by multiplying.
+
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
 from the caller, and section 3.3 keeps them for testing; they are hidden in
 the shared library and declared in no public header, and `make check-symbols`

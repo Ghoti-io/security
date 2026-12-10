@@ -40,6 +40,11 @@ PATTERNS = [
     # on 32-bit PowerPC; bit 32 of the difference is the same answer.
     ("compared carry", re.compile(
         r"\(uint(?:32|64)_t\)\(\w+ [<>] [\w>.\[\]-]+\)")),
+    # A division or remainder by the ML-KEM modulus. A divide instruction's
+    # time depends on its operands on many processors, and memcheck reports
+    # no such instruction, so ML-KEM reduces and divides by multiplication.
+    ("divide by q", re.compile(
+        r"[/%]=?\s*\(?\s*(?:Q|MLKEM_Q|3329u?)\b")),
 ]
 
 # The file a pattern is the subject of rather than a defect in.
@@ -60,6 +65,10 @@ PLANT = [
     ("naked mask", "return (bn_limb)0 - (bn_limb)(bit & 1u);"),
     ("naked mask", "return 0u - (word >> 31);"),
     ("compared carry", "borrow = (uint64_t)(d > r->v[i]);"),
+    ("divide by q", "t = x / Q;"),
+    ("divide by q", "r = (x << d) % (Q);"),
+    ("divide by q", "x %= 3329u;"),
+    ("divide by q", "return y / MLKEM_Q;"),
 ]
 
 
@@ -94,8 +103,8 @@ def main():
         for problem in problems:
             print("  " + problem, file=sys.stderr)
         return 1
-    print("check-secret: no memcmp, userspace generator, printf, or naked mask "
-          "under src/")
+    print("check-secret: no memcmp, userspace generator, printf, naked mask, "
+          "or division by q under src/")
     return 0
 
 

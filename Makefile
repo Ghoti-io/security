@@ -244,7 +244,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
-	check-stack-levels
+	check-stack-levels check-ct-O0
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -361,7 +361,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels
+.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0
 .PHONY: check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
@@ -501,7 +501,7 @@ check-fuzz-ub: ## Fail unless the fuzz flags make undefined behaviour a failing 
 	fi
 	@printf 'check-fuzz-ub: planted undefined behaviour fails the run, and the control does not\n'
 
-check-secret: ## Fail if src/ calls memcmp, a userspace generator, or printf
+check-secret: ## Fail if src/ calls memcmp, a userspace generator, or printf, or divides by q
 	@python3 tools/check-secret.py
 
 check-mirror: ## Fail if a P-384 file is not its P-256 file renamed
@@ -641,7 +641,12 @@ ifeq ($(OS_NAME), Linux)
 			"$$want" "$$out" >&2; \
 		exit 1; \
 	fi; \
-	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'
+	if ! printf '%s\n' "$$out" | grep -q '^ct-mlkem: checked$$'; then \
+		printf 'check-ct: the ML-KEM-768 cases did not run:\n%s\n' "$$out" >&2; \
+		exit 1; \
+	fi; \
+	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'; \
+	printf 'check-ct: ML-KEM-768 keygen, encaps and decaps (both arms) checked\n'
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/leak 2>&1); \
 	rc=$$?; \
 	if [ $$rc -eq 0 ]; then \
@@ -666,6 +671,25 @@ ifeq ($(OS_NAME), Linux)
 		BUILD_DIR=$(BUILD_DIR)/clang-ct
 else
 	@printf 'check-ct-clang: skipped (Linux only)\n'
+endif
+
+# The same gate over unoptimized code. memcheck reports a conditional jump or
+# an address that depends on a secret, and not a conditional move: at -O2
+# both GCC and clang compile a short secret if/else (`(r >> 31) ? r + Q : r`
+# in place of the masked subtraction) to cmov, which memcheck passes, and
+# which is constant time on x86-64 but is not what the C promises on another
+# target. At -O0 the compiler keeps the branch the source wrote, so a secret
+# branch in the source is reported here whatever a later optimizer does with
+# it. Valgrind also says nothing about a division's operands, which is what
+# check-secret's division rule is for.
+check-ct-O0: ## check-ct over unoptimized code, where a source-level branch stays a branch
+ifeq ($(OS_NAME), Linux)
+	@out=$$($(MAKE) --no-print-directory -s check-ct EXTRA_CFLAGS=-O0 \
+		BUILD_DIR=$(BUILD_DIR)/O0-ct 2>&1); rc=$$?; \
+	printf '%s\n' "$$out" | sed 's/^check-ct:/check-ct-O0:/'; \
+	exit $$rc
+else
+	@printf 'check-ct-O0: skipped (Linux only)\n'
 endif
 
 ####################################################################

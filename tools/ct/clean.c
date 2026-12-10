@@ -341,6 +341,7 @@ int main(void) {
     }
     gsec_wipe(seed, sizeof seed);
     gsec_wipe(dk, sizeof dk);
+    fprintf(stderr, "ct-mlkem: checked\n");
   }
   /* AES and GHASH on every implementation this host can run. The
    * instruction paths are opaque to memcheck: it sees a poisoned key go in
