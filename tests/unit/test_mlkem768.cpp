@@ -36,7 +36,7 @@ extern "C" {
 #endif
 
 #if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
-#include <pthread.h>
+#include "stack_scan.h"
 #endif
 
 using gsectest::Bytes;
@@ -872,7 +872,7 @@ void prf(const unsigned char s[32], unsigned char b, unsigned char out[128]) {
 
 /* Outputs live off the painted stack, so a copy of a secret found on it is
  * residue. */
-void * one_call(void * arg) {
+void one_call(void * arg) {
   Residue * r = static_cast<Residue *>(arg);
   static unsigned char ek[kEk];
   static unsigned char dk[kDk];
@@ -910,12 +910,6 @@ void * one_call(void * arg) {
   default:
     break;
   }
-  return nullptr;
-}
-
-bool contains(const unsigned char * hay, size_t n, const unsigned char * needle,
-    size_t m) {
-  return std::search(hay, hay + n, needle, needle + m) != hay + n;
 }
 
 }  /* namespace */
@@ -927,7 +921,11 @@ bool contains(const unsigned char * hay, size_t n, const unsigned char * needle,
  * randomness r and its seven PRF outputs; y in the NTT domain, e1 and e2;
  * the key K; and the rejection key K-bar. The public calls draw the
  * fixture's d || z and m through the replaced generator, so every needle is
- * something the call really held. */
+ * something the call really held.
+ *
+ * Some needles of e1, e2 and mu are nearly all zeros, so a match means
+ * something only inside the stack the call used; stack_scan.h says where
+ * that ends. */
 TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
   Fixture f(8);
   Bytes bad = f.ct;
@@ -1005,7 +1003,12 @@ TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
 
   const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
       "decaps of a rejected ciphertext", "keygen", "encaps"};
-  std::vector<unsigned char> stack(kStack);
+  gsectest::ScanStack stack(kStack);
+  /* The scan is shown a call that does leave a needle before it is trusted
+   * to say that no other one did. */
+  stack.run(gsectest::leave_on_stack, &needles.front().second);
+  ASSERT_TRUE(stack.holds(needles.front().second))
+      << "the scan cannot see what a call leaves";
   for (int call = 0; call < 6; call++) {
     SCOPED_TRACE(names[call]);
     Residue r{&f, &bad, {}, call};
@@ -1016,20 +1019,9 @@ TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
       continue;
     }
 #endif
-    std::fill(stack.begin(), stack.end(), 0xa5);
-    pthread_attr_t attr;
-    pthread_t thread;
-    ASSERT_EQ(pthread_attr_init(&attr), 0);
-    ASSERT_EQ(pthread_attr_setstack(&attr, stack.data(), stack.size()), 0);
-    ASSERT_EQ(pthread_create(&thread, &attr, one_call, &r), 0);
-    ASSERT_EQ(pthread_join(thread, nullptr), 0);
-    pthread_attr_destroy(&attr);
+    stack.run(one_call, &r);
+    ASSERT_FALSE(HasFatalFailure());
     ASSERT_TRUE(r.ok);
-    size_t untouched = 0;
-    while (untouched < stack.size() && stack[untouched] == 0xa5) {
-      untouched++;
-    }
-    ASSERT_LT(untouched, stack.size()) << "the call did not run here";
     /* The deepest bytes the call reached are its callees' frames, and they
      * hold what no needle names: return addresses, saved registers, spilled
      * temporaries, and at -O0 every scalar a loop kept, products of secret
@@ -1039,19 +1031,16 @@ TEST(Mlkem768, NoSecretIsLeftOnTheStack) {
      * address and saved registers in the lowest few dozen bytes; the
      * kilobyte above those 128 must be zero, and it is not when the clear is
      * missing or does not reach as deep as the callees went. */
-    size_t from = std::min(untouched + size_t(128), stack.size());
-    size_t to = std::min(from + size_t(1024), stack.size());
-    size_t residue = static_cast<size_t>(std::count_if(
-        stack.begin() + static_cast<std::ptrdiff_t>(from),
-        stack.begin() + static_cast<std::ptrdiff_t>(to),
-        [](unsigned char c) { return c != 0; }));
+    size_t from = std::min(stack.deepest() + size_t(128), stack.top());
+    size_t to = std::min(from + size_t(1024), stack.top());
+    size_t residue = static_cast<size_t>(std::count_if(stack.data() + from,
+        stack.data() + to, [](unsigned char c) { return c != 0; }));
     EXPECT_EQ(residue, 0u) << "nonzero bytes in the kilobyte above the "
-        "deepest 128 the call reached (" << stack.size() - untouched
+        "deepest 128 the call reached (" << stack.top() - stack.deepest()
         << " deep in all)";
     std::string found;
     for (const auto & needle : needles) {
-      if (contains(stack.data(), stack.size(), needle.second.data(),
-          needle.second.size())) {
+      if (stack.holds(needle.second)) {
         found += " [" + needle.first + "]";
       }
     }

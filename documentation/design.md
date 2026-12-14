@@ -433,6 +433,17 @@ spill slot in key generation's own frame, out of the clear's reach, which no
 other level did, so that copy is now made by an out-of-line helper whose frame
 is cleared.
 
+Both stack tests scan from the bottom of the buffer to the frame of the
+function that makes the call, and no further (`tests/stack_scan.h`). Above
+that frame the C library keeps the thread's descriptor and thread-local
+storage, which hold values of the machine and not of the call. The
+restartable-sequences area there records the number of the CPU the thread is
+on, and on CPU 13 of an x86-64 host, under a kernel that leaves the area's
+flags zero, those bytes are a chunk of `e1` that is all zeros but one
+coefficient: the test failed there with nothing left on the stack, and passed
+under a kernel that sets a flag. Each scan is first shown a call that does
+leave a needle, and fails if it cannot see it.
+
 `make bench` prints a row for each of the three calls. Measured with GCC 16.2.0
 at `-O2` on a 32-thread x86-64 build host shared with other work (load average
 up to 2.7), operations per second, the median of three runs, at `bd4736e`; X25519 (one

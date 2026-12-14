@@ -32,7 +32,7 @@
 #include <sys/auxv.h>
 #endif
 #if !defined(_WIN32)
-#include <pthread.h>
+#include "stack_scan.h"
 #endif
 
 extern "C" {
@@ -546,7 +546,7 @@ struct Residue {
 /* One one-shot call, which expands a schedule in a local context and must
  * wipe it before it returns. One per thread: a later call at the same depth
  * would overwrite what an earlier one left. */
-void * one_shot(void * arg) {
+void one_shot(void * arg) {
   Residue * r = static_cast<Residue *>(arg);
   const Bytes & key = *r->key;
   unsigned char block[16] = {9};
@@ -594,12 +594,6 @@ void * one_shot(void * arg) {
     break;
   }
   r->ok = result == GSEC_OK;
-  return nullptr;
-}
-
-bool contains(const unsigned char * hay, size_t n, const unsigned char * needle,
-    size_t m) {
-  return std::search(hay, hay + n, needle, needle + m) != hay + n;
 }
 
 }  /* namespace */
@@ -613,7 +607,7 @@ bool contains(const unsigned char * hay, size_t n, const unsigned char * needle,
  * shares and which is GHASH of the nonce under H. */
 TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
   Random random;
-  std::vector<unsigned char> stack(kStack);
+  gsectest::ScanStack stack(kStack);
   for (size_t key_len : {16u, 24u, 32u}) {
     Bytes key = random(key_len);
     Schedule want(key);
@@ -662,28 +656,21 @@ TEST_P(AesWipeOnEveryImpl, NoScheduleIsLeftOnTheStack) {
     ghash_store(j0, &y);
     add("J0 of the long nonce", j0, 12, 12);
     ASSERT_GT(needles.size(), 2u * want.rounds);
+    /* The scan is shown a call that does leave a needle before it is trusted
+     * to say that no other one did. */
+    stack.run(gsectest::leave_on_stack, &needles.front().second);
+    ASSERT_TRUE(stack.holds(needles.front().second))
+        << "the scan cannot see what a call leaves";
 
     for (int call = 0; call < kOneShots; call++) {
       SCOPED_TRACE(kOneShotNames[call]);
       Residue r{&key, call};
-      std::fill(stack.begin(), stack.end(), 0xa5);
-      pthread_attr_t attr;
-      pthread_t thread;
-      ASSERT_EQ(pthread_attr_init(&attr), 0);
-      ASSERT_EQ(pthread_attr_setstack(&attr, stack.data(), stack.size()), 0);
-      ASSERT_EQ(pthread_create(&thread, &attr, one_shot, &r), 0);
-      ASSERT_EQ(pthread_join(thread, nullptr), 0);
-      pthread_attr_destroy(&attr);
+      stack.run(one_shot, &r);
+      ASSERT_FALSE(HasFatalFailure());
       ASSERT_TRUE(r.ok);
-      size_t untouched = 0;
-      while (untouched < stack.size() && stack[untouched] == 0xa5) {
-        untouched++;
-      }
-      ASSERT_LT(untouched, stack.size()) << "the call did not run here";
       std::string found;
       for (const auto & needle : needles) {
-        if (contains(stack.data(), stack.size(), needle.second.data(),
-            needle.second.size())) {
+        if (stack.holds(needle.second)) {
           found += " [" + needle.first + "]";
         }
       }
