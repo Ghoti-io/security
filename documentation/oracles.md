@@ -43,14 +43,14 @@ container or on the host (`GHOTI_ORACLE=host`).
 | What | Pin |
 | --- | --- |
 | Base | `docker.io/library/debian:13-slim` at `sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c` |
-| Package | `openssl=3.5.7-1~deb13u2` and `libssl-dev` at the same version, from the `trixie-security` suite the base image already lists. `libcrypt-dev=1:4.4.38-1` is libxcrypt, for bcrypt. `libc6-dev=2.41-12+deb13u4` and `gcc=4:14.2.0-1` compile the four helpers in the image. A second source line for that suite is rejected, because the image signs it with `debian-archive-keyring.pgp`. Main may still be on an older openssl, and an unpinned install would take it. |
+| Archive | `snapshot.debian.org` at `20260918T000000Z`: `trixie`, `trixie-updates` and `trixie-security`. A snapshot does not move, so the package pins go on resolving. |
+| Package | `openssl=3.5.7-1~deb13u2` and `libssl-dev` at the same version, `trixie-security` revisions. `libcrypt-dev=1:4.4.38-1` is libxcrypt, for bcrypt. `libc6-dev=2.41-12+deb13u4` and `gcc=4:14.2.0-1` compile the four helpers in the image. Main may still be on an older openssl, and an unpinned install would take it. |
 | Reported version | `OpenSSL 3.5.7` followed by a space. `OpenSSL 3.5.70` does not match. |
 | Wycheproof | C2SP commit `3fa63dd0344abb611f1fb1d77e119938603ea230` |
 | Corpus | SHA-256 of `testvectors_v1/aes_gcm_test.json` at that commit, in `tools/oracle/containers/CORPUS` |
 
-The apt pin stops resolving when the archive drops that revision. That
-failure is the pin working: the alternative is an oracle that moved and a
-diff that changed meaning with it.
+Raising a pin is deliberate, and moves the snapshot with it: an oracle that
+moved on its own would change the meaning of a difference.
 
 `tools/oracle/containers/IMAGES` is the registry `docs.sh` reads. The
 version column is what the reference must report. For OpenSSL that is the

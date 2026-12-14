@@ -39,6 +39,7 @@ CONTAINERFILE = ROOT / "tools" / "oracle" / "containers" / "openssl" / "Containe
 DEBIAN_DIGEST = (
     "sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c")
 OPENSSL_APT = "openssl=3.5.7-1~deb13u2"
+SNAPSHOT = "ARG SNAPSHOT=20260918T000000Z"
 WYCHEPROOF = "3fa63dd0344abb611f1fb1d77e119938603ea230"
 IMAGE = "localhost/ghoti-security-oracle-openssl:3.5.7"
 
@@ -300,7 +301,7 @@ def main():
             fail("%s is not in the vector MANIFEST" % row["vectors"])
 
     text = CONTAINERFILE.read_text(encoding="utf-8")
-    for needle in (DEBIAN_DIGEST, OPENSSL_APT, WYCHEPROOF, "LANG=C.UTF-8",
+    for needle in (DEBIAN_DIGEST, OPENSSL_APT, SNAPSHOT, WYCHEPROOF, "LANG=C.UTF-8",
             "trixie-security", "libcrypt-dev=1:4.4.38-1",
             "libssl-dev=3.5.7-1~deb13u2", "libc6-dev=2.41-12+deb13u4",
             "gcc=4:14.2.0-1", "rc2-evp", "ed25519-evp"):
