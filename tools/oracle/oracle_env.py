@@ -33,12 +33,17 @@ import subprocess
 import sys
 import tempfile
 
+import lifetime
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 IMAGES = os.path.join(HERE, "containers", "IMAGES")
 
 MODE = os.environ.get("GHOTI_ORACLE_MODE", "container")
 ENGINE = os.environ.get("GHOTI_CONTAINER_ENGINE", "docker")
+# The most a reference's container lives, enforced inside it (lifetime.py): far
+# past any gate's use of one, so it ends only a container nothing else will.
+LIFETIME = 3600
 
 
 class OracleUnavailable(Exception):
@@ -165,9 +170,9 @@ def _as_caller(image):
     scratch = tempfile.mkdtemp(prefix="gsec-owner-")
     try:
         made = os.path.join(scratch, "owner")
-        finished = subprocess.run([ENGINE, "run", "--rm", "--network", "none",
-            "--volume", "%s:%s:rw" % (scratch, scratch), image,
-            "touch", made], capture_output=True, text=True)
+        finished = subprocess.run(lifetime.command(ENGINE, image, ["touch", made],
+            LIFETIME, ["--network", "none", "--volume", "%s:%s:rw" % (scratch, scratch)]),
+            capture_output=True, text=True)
         if finished.returncode != 0 or not os.path.exists(made):
             raise OracleUnavailable(
                 "%s cannot write a file into a mounted directory (exit %s)\n%s"
@@ -195,12 +200,12 @@ def command(name, argv=None, scratch=None):
     if MODE == "host":
         return list(inner)
     image = pins()[name][0]
-    argv_out = [ENGINE, "run", "--rm", "-i"] + _as_caller(image) + [
+    opts = ["-i"] + _as_caller(image) + [
             "--network", "none",
             "--volume", "%s:%s:ro" % (ROOT, ROOT)]
     for path in ([scratch] if isinstance(scratch, str) else (scratch or [])):
-        argv_out += ["--volume", "%s:%s:rw" % (path, path)]
-    return argv_out + ["--workdir", ROOT, image] + list(inner)
+        opts += ["--volume", "%s:%s:rw" % (path, path)]
+    return lifetime.command(ENGINE, image, inner, LIFETIME, opts + ["--workdir", ROOT])
 
 
 def version(name):
