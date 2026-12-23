@@ -24,6 +24,7 @@ random	implemented	self	-
 sha256	implemented	openssl	tests/data/vectors/sha256.vec
 sha384	implemented	openssl	tests/data/vectors/sha384.vec
 sha512	implemented	openssl	tests/data/vectors/sha512.vec
+sha512_256	implemented	openssl	tests/data/vectors/sha512_256.vec
 sha1	implemented	openssl	tests/data/vectors/sha1.vec
 hmac	implemented	openssl	tests/data/vectors/hmac.vec
 hkdf	implemented	openssl	tests/data/vectors/hkdf.vec

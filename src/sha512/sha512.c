@@ -23,9 +23,10 @@
  *
  * SHA-512 compression is additions, rotations, and bitwise functions from
  * FIPS 180-4 section 6.4. SHA-384 is that compression with the initial
- * value from section 5.3.4 and a 48-byte digest. The round constants are
- * indexed by the round number. The message schedule is arithmetic on the
- * block. Neither indexes memory with a message byte.
+ * value from section 5.3.4 and a 48-byte digest, and SHA-512/256 is it with
+ * the initial value from section 5.3.6.2 and a 32-byte digest. The round
+ * constants are indexed by the round number. The message schedule is
+ * arithmetic on the block. Neither indexes memory with a message byte.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -33,12 +34,16 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
+#include <ghoti.io/security/sha512_256.h>
 
 #define GSEC_SHA512_MAGIC 0x53484135u
 #define GSEC_SHA384_MAGIC 0x53483338u
+#define GSEC_SHA512_256_MAGIC 0x53483532u
 
 _Static_assert(GSEC_SHA384_BLOCK_LEN == GSEC_SHA512_BLOCK_LEN,
     "SHA-384 and SHA-512 share one block size");
+_Static_assert(GSEC_SHA512_256_BLOCK_LEN == GSEC_SHA512_BLOCK_LEN,
+    "SHA-512/256 and SHA-512 share one block size");
 
 static const uint64_t K[80] = {
   0x428a2f98d728ae22u, 0x7137449123ef65cdu,
@@ -291,6 +296,23 @@ GSEC_Result gsec_sha384_init(GSEC_Sha384 * ctx) {
   return GSEC_OK;
 }
 
+GSEC_Result gsec_sha512_256_init(GSEC_Sha512_256 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  ctx->state[0] = 0x22312194fc2bf72cu;
+  ctx->state[1] = 0x9f555fa3c84c64c2u;
+  ctx->state[2] = 0x2393b86b6f53b151u;
+  ctx->state[3] = 0x963877195940eabdu;
+  ctx->state[4] = 0x96283ee2a88effe3u;
+  ctx->state[5] = 0xbe5e1e2553863992u;
+  ctx->state[6] = 0x2b0199fc2c85b8aau;
+  ctx->state[7] = 0x0eb72ddc81c52ca2u;
+  ctx->magic = GSEC_SHA512_256_MAGIC;
+  return GSEC_OK;
+}
+
 GSEC_Result gsec_sha512_update(GSEC_Sha512 * ctx, const void * data, size_t n) {
   GSEC_Result result;
 
@@ -309,6 +331,21 @@ GSEC_Result gsec_sha384_update(GSEC_Sha384 * ctx, const void * data, size_t n) {
   GSEC_Result result;
 
   if (ctx == NULL || ctx->magic != GSEC_SHA384_MAGIC) {
+    return GSEC_ERR_INVALID;
+  }
+  result = wide_update(ctx->state, &ctx->nbits_hi, &ctx->nbits_lo, ctx->block,
+      &ctx->block_len, data, n);
+  if (result == GSEC_ERR_LIMIT) {
+    gsec_wipe(ctx, sizeof *ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha512_256_update(GSEC_Sha512_256 * ctx, const void * data,
+    size_t n) {
+  GSEC_Result result;
+
+  if (ctx == NULL || ctx->magic != GSEC_SHA512_256_MAGIC) {
     return GSEC_ERR_INVALID;
   }
   result = wide_update(ctx->state, &ctx->nbits_hi, &ctx->nbits_lo, ctx->block,
@@ -341,6 +378,19 @@ GSEC_Result gsec_sha384_final(GSEC_Sha384 * ctx, unsigned char * out) {
   }
   wide_final(ctx->state, ctx->nbits_hi, ctx->nbits_lo, ctx->block,
       &ctx->block_len, out, GSEC_SHA384_DIGEST_LEN);
+  gsec_wipe(ctx, sizeof *ctx);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha512_256_final(GSEC_Sha512_256 * ctx, unsigned char * out) {
+  if (ctx == NULL || ctx->magic != GSEC_SHA512_256_MAGIC) {
+    return GSEC_ERR_INVALID;
+  }
+  if (out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  wide_final(ctx->state, ctx->nbits_hi, ctx->nbits_lo, ctx->block,
+      &ctx->block_len, out, GSEC_SHA512_256_DIGEST_LEN);
   gsec_wipe(ctx, sizeof *ctx);
   return GSEC_OK;
 }
@@ -379,6 +429,26 @@ GSEC_Result gsec_sha384(const void * data, size_t n, unsigned char * out) {
     return result;
   }
   result = gsec_sha384_final(&ctx, out);
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha512_256(const void * data, size_t n, unsigned char * out) {
+  GSEC_Sha512_256 ctx;
+  GSEC_Result result;
+
+  result = gsec_sha512_256_init(&ctx);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = gsec_sha512_256_update(&ctx, data, n);
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+    return result;
+  }
+  result = gsec_sha512_256_final(&ctx, out);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
   }

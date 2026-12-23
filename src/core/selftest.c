@@ -52,6 +52,7 @@
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
+#include <ghoti.io/security/sha512_256.h>
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
 #include <ghoti.io/security/ecdh_p256.h>
@@ -172,7 +173,8 @@ GSEC_Result gsec_selftest(void) {
     }
   }
 
-  /* RFC 6234 sections 8.3 and 8.4. Same two messages, both widths. */
+  /* RFC 6234 sections 8.3 and 8.4, and for SHA-512/256 the CAVP file's empty
+   * message and NIST's example of "abc". The same two messages, each width. */
   {
     static const unsigned char sha512_empty[GSEC_SHA512_DIGEST_LEN] = {
       0xcf, 0x83, 0xe1, 0x35, 0x7e, 0xef, 0xb8, 0xbd,
@@ -210,11 +212,25 @@ GSEC_Result gsec_selftest(void) {
       0x80, 0x86, 0x07, 0x2b, 0xa1, 0xe7, 0xcc, 0x23,
       0x58, 0xba, 0xec, 0xa1, 0x34, 0xc8, 0x25, 0xa7
     };
+    static const unsigned char sha512_256_empty[GSEC_SHA512_256_DIGEST_LEN] = {
+      0xc6, 0x72, 0xb8, 0xd1, 0xef, 0x56, 0xed, 0x28,
+      0xab, 0x87, 0xc3, 0x62, 0x2c, 0x51, 0x14, 0x06,
+      0x9b, 0xdd, 0x3a, 0xd7, 0xb8, 0xf9, 0x73, 0x74,
+      0x98, 0xd0, 0xc0, 0x1e, 0xce, 0xf0, 0x96, 0x7a
+    };
+    static const unsigned char sha512_256_abc[GSEC_SHA512_256_DIGEST_LEN] = {
+      0x53, 0x04, 0x8e, 0x26, 0x81, 0x94, 0x1e, 0xf9,
+      0x9b, 0x2e, 0x29, 0xb7, 0x6b, 0x4c, 0x7d, 0xab,
+      0xe4, 0xc2, 0xd0, 0xc6, 0x34, 0xfc, 0x6d, 0x46,
+      0xe0, 0xe2, 0xf1, 0x31, 0x07, 0xe7, 0xaf, 0x23
+    };
     static const unsigned char abc_msg[3] = {0x61, 0x62, 0x63};
     unsigned char dig512[GSEC_SHA512_DIGEST_LEN];
     unsigned char dig384[GSEC_SHA384_DIGEST_LEN];
+    unsigned char dig512_256[GSEC_SHA512_256_DIGEST_LEN];
     GSEC_Sha512 ctx512;
     GSEC_Sha384 ctx384;
+    GSEC_Sha512_256 ctx512_256;
 
     result = gsec_sha512(NULL, 0, dig512);
     if (result != GSEC_OK) {
@@ -276,6 +292,38 @@ GSEC_Result gsec_selftest(void) {
     }
     result = gsec_equal(dig384, sha384_abc, sizeof dig384);
     gsec_wipe(dig384, sizeof dig384);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+
+    result = gsec_sha512_256(NULL, 0, dig512_256);
+    if (result != GSEC_OK) {
+      return result;
+    }
+    result = gsec_equal(dig512_256, sha512_256_empty, sizeof dig512_256);
+    gsec_wipe(dig512_256, sizeof dig512_256);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+
+    result = gsec_sha512_256_init(&ctx512_256);
+    if (result != GSEC_OK) {
+      return result;
+    }
+    for (i = 0; i < sizeof abc_msg; i++) {
+      result = gsec_sha512_256_update(&ctx512_256, abc_msg + i, 1);
+      if (result != GSEC_OK) {
+        gsec_wipe(&ctx512_256, sizeof ctx512_256);
+        return result;
+      }
+    }
+    result = gsec_sha512_256_final(&ctx512_256, dig512_256);
+    if (result != GSEC_OK) {
+      gsec_wipe(&ctx512_256, sizeof ctx512_256);
+      return result;
+    }
+    result = gsec_equal(dig512_256, sha512_256_abc, sizeof dig512_256);
+    gsec_wipe(dig512_256, sizeof dig512_256);
     if (result != GSEC_OK) {
       return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
     }

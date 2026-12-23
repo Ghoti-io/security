@@ -24,15 +24,15 @@
  * Umbrella header for the Ghoti.io Security library.
  *
  * Primitives only: comparison, wiping, the entropy call, SHA-256, SHA-512,
- * SHA-384, SHA-1, MD5, HMAC over the SHA hashes, HKDF, PBKDF2, AES,
- * AES-CTR, AES-CBC, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519
- * (pure, context, and prehash), P-256 and P-384 ECDH,
- * ECDSA P-256, ECDSA P-384, RSA signatures and encryption, scrypt, bcrypt,
- * and Argon2 (version 0x13 and version 0x10). DES, two-key and three-key
- * Triple DES, RC2, and RC4 are included because old file formats still name
- * them. The certificate encodings (DER, PEM, PKCS#8, PKCS#12, X.509, CRLs, and
- * OCSP) are the certificate library's, which depends on this one. The
- * handshake is not here either. See documentation/design.md.
+ * SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA hashes other than
+ * SHA-512/256, HKDF, PBKDF2, AES, AES-CTR, AES-CBC, AES-GCM,
+ * ChaCha20-Poly1305, X25519, Ed25519 (pure, context, and prehash), P-256 and
+ * P-384 ECDH, ECDSA P-256, ECDSA P-384, RSA signatures and encryption, scrypt,
+ * bcrypt, and Argon2 (version 0x13 and version 0x10). DES, two-key and
+ * three-key Triple DES, RC2, and RC4 are included because old file formats
+ * still name them. The certificate encodings (DER, PEM, PKCS#8, PKCS#12,
+ * X.509, CRLs, and OCSP) are the certificate library's, which depends on this
+ * one. The handshake is not here either. See documentation/design.md.
  */
 
 #ifndef GHOTI_IO_GSEC_SECURITY_H
@@ -70,6 +70,7 @@
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
+#include <ghoti.io/security/sha512_256.h>
 #include <ghoti.io/security/x25519.h>
 
 #endif /* GHOTI_IO_GSEC_SECURITY_H */

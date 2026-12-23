@@ -87,10 +87,11 @@ Those two checks judge the oracle. The messages after them judge
 lengths 55 through 65, a thousand `a` bytes, and the bytes 0 through 255.
 Each is hashed in one call and in chunks of 1 and of 64. The helper is
 `examples/sha256.c`, which `make check-oracle` builds and passes as
-`GSEC_SHA256_BIN`. SHA-512 and SHA-384 use `examples/hash.c`
-(`GSEC_HASH_BIN`) the same way, with chunks of 1 and of 128, and with the
-padding lengths 111 through 129. SHA-1 uses the same helper, with the
-SHA-256 padding lengths and chunks of 1 and of 64. `tools/oracle/primitives.txt`
+`GSEC_SHA256_BIN`. SHA-512, SHA-384, and SHA-512/256 use `examples/hash.c`
+(`GSEC_HASH_BIN`) the same way, with chunks of 1 and of 128, with the
+padding lengths 111 through 129, and with NIST's 112-byte two-block message.
+SHA-1 uses the same helper, with the SHA-256 padding lengths and chunks of 1
+and of 64. `tools/oracle/primitives.txt`
 lists those rows as `implemented` with judge `openssl`. AES-GCM and
 ChaCha20-Poly1305 are judged by the pinned Wycheproof files, because
 `openssl enc` does not implement an AEAD. The ChaCha20-Poly1305 row's
@@ -177,7 +178,7 @@ hand-edited expected digest would not have.
 
 The parser rejects a truncated hex string, an odd number of digits, an
 uppercase digit, a boolean expectation, and a length that does not match
-the bytes. `equal`, the five hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
+the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
 `rsa_oaep`, `rsaes_pkcs1`, and `mlkem768` each have a file;
@@ -186,6 +187,10 @@ the bytes. `equal`, the five hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
 They and the ML-KEM files are NIST's ACVP sets, converted by
 `tools/acvp_vec.py`, whose header in each file names the ACVP-Server commit
-and the SHA-256 of each JSON file it read. A
+and the SHA-256 of each JSON file it read. `sha512_256_cavp.vec` is a second
+file for SHA-512/256: NIST's CAVP short messages, 33 of its 128 long ones, and
+its Monte Carlo chain, converted by `tools/cavp_sha_vec.py`, whose header names
+the archive's SHA-256. The ACVP set for that hash has no message shorter than
+215 bytes, and the padding boundaries are below that. A
 later primitive adds a file in the same commit as the function, and names
 it on the registry row.

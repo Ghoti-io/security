@@ -35,6 +35,7 @@
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
+#include <ghoti.io/security/sha512_256.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -270,6 +271,15 @@ int main(void) {
     gsec_poison(secret, sizeof secret);
     if (gsec_sha384(secret, sizeof secret, digest) != GSEC_OK) {
       return 9;
+    }
+    gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char digest[GSEC_SHA512_256_DIGEST_LEN];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_sha512_256(secret, sizeof secret, digest) != GSEC_OK) {
+      return 51;
     }
     gsec_wipe(digest, sizeof digest);
   }

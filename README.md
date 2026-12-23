@@ -72,7 +72,7 @@ every one of them.
 | Encrypt a message so that tampering is detected | [`aes_gcm.h`](include/ghoti.io/security/aes_gcm.h) or [`chacha20_poly1305.h`](include/ghoti.io/security/chacha20_poly1305.h) |
 | Store a password | [`argon2.h`](include/ghoti.io/security/argon2.h), type `GSEC_ARGON2_ID` |
 | Make a key, a salt or a nonce | [`random.h`](include/ghoti.io/security/random.h) |
-| Hash data | [`sha256.h`](include/ghoti.io/security/sha256.h), [`sha384.h`](include/ghoti.io/security/sha384.h), [`sha512.h`](include/ghoti.io/security/sha512.h) |
+| Hash data | [`sha256.h`](include/ghoti.io/security/sha256.h), [`sha384.h`](include/ghoti.io/security/sha384.h), [`sha512.h`](include/ghoti.io/security/sha512.h), [`sha512_256.h`](include/ghoti.io/security/sha512_256.h) |
 | Prove a message came from someone who shares my key | [`hmac.h`](include/ghoti.io/security/hmac.h) |
 | Turn one strong secret into several keys | [`hkdf.h`](include/ghoti.io/security/hkdf.h) |
 | Turn a password into a key | [`pbkdf2.h`](include/ghoti.io/security/pbkdf2.h) |

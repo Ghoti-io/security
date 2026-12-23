@@ -87,11 +87,21 @@ def matches(function, ident):
     return function == prefix or function.startswith(prefix + "_")
 
 
+def belongs(function, ident, rows):
+    """Whether ident is the row that owns function: the longest id it matches.
+
+    sha512 is a prefix of sha512_256, so matching alone would let either
+    hash's functions stand in for a missing sha512.
+    """
+    owners = [row["id"] for row in rows if matches(function, row["id"])]
+    return bool(owners) and max(owners, key=len) == ident
+
+
 def classify(functions, rows):
     problems = []
     claimed = set()
     for row in rows:
-        hit = sorted(fn for fn in functions if matches(fn, row["id"]))
+        hit = sorted(fn for fn in functions if belongs(fn, row["id"], rows))
         if row["status"] == "implemented":
             if not hit:
                 problems.append(
@@ -160,12 +170,12 @@ def check_selftest(rows):
             continue
         ident = row["id"]
         if ident in SELFTEST_EXCLUDED:
-            if any(matches(fn, ident) for fn in called):
+            if any(belongs(fn, ident, rows) for fn in called):
                 problems.append(
                     "%s is in SELFTEST_EXCLUDED and gsec_selftest calls it; "
                     "drop the exclusion" % ident)
             continue
-        if not any(matches(fn, ident) for fn in called):
+        if not any(belongs(fn, ident, rows) for fn in called):
             problems.append(
                 "gsec_selftest calls nothing matching %s: add a known answer, "
                 "or add it to SELFTEST_EXCLUDED with the reason" % ident)
@@ -220,6 +230,8 @@ def main():
         "gsec_sha384_final",
         "gsec_sha512", "gsec_sha512_init", "gsec_sha512_update",
         "gsec_sha512_final",
+        "gsec_sha512_256", "gsec_sha512_256_init", "gsec_sha512_256_update",
+        "gsec_sha512_256_final",
         "gsec_aes_encrypt", "gsec_aes_encrypt_init", "gsec_aes_encrypt_block",
         "gsec_aes_encrypt_wipe",
         "gsec_aes_decrypt", "gsec_aes_decrypt_block",
@@ -264,6 +276,12 @@ def main():
     planted = classify(present | {"gsec_x448"}, rows)
     if not any("x448" in item and "excluded" in item for item in planted):
         fail("a planted gsec_x448 was not rejected: %r" % planted)
+    only = {fn for fn in present
+            if fn.startswith("gsec_sha512_256")
+            or not fn.startswith("gsec_sha512")}
+    if not any(item.startswith("sha512 is implemented and no")
+               for item in classify(only, rows)):
+        fail("SHA-512/256's functions were taken for a missing SHA-512")
 
     functions = declarations()
     missing = sorted(FOUNDATION - functions)

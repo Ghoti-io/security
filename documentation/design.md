@@ -2,8 +2,8 @@
 
 Phase 0 is implemented (2026-09-26): the skeleton, the constant-time gate,
 the vector corpus, constant-time compare, and the entropy and explicit-zero
-calls. SHA-256, SHA-512, SHA-384, SHA-1, MD5, HMAC over the SHA
-hashes, and HKDF and PBKDF2 are implemented. MD5 does not provide collision
+calls. SHA-256, SHA-512, SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA
+hashes other than SHA-512/256, and HKDF and PBKDF2 are implemented. MD5 does not provide collision
 resistance; the declaration says so, and HMAC does not take it. HKDF is the high-entropy derivation and
 PBKDF2 is the slow one; they are different functions. AES-128, AES-192, and
 AES-256 encrypt and decrypt one block; the substitution is table-free. CTR
@@ -128,6 +128,7 @@ crash rather than a silent corruption.
 | `gsec_sha256_init`, `gsec_sha256_update`, `gsec_sha256_final`, `gsec_sha256` | FIPS 180-4 SHA-256. The message length is public. Message bytes are not a branch condition and not a table index. Final wipes the context. A bit length that does not fit in 64 bits wipes it and returns `GSEC_ERR_LIMIT`. |
 | `gsec_selftest` | A known answer, or a round trip where the primitive has a writer, for each implemented primitive except the ones in `check_foundation.py`'s `SELFTEST_EXCLUDED` - RSA verification, whose answer is `rsa_pss.vec` and `rsa_pkcs1.vec`. That gate is what makes this sentence true: the claim used to be unenforced and had stopped being accurate, missing ECDSA P-384 signing, and the decrypt direction of both AEADs and of CBC. The DER and PEM known answers went to `gcert_selftest` with the code. Signing's known answer is a 512-bit key. The entropy call folds the output with XOR and then wipes it, and branches on whether any byte was written, which is public. |
 | `gsec_sha512`, `gsec_sha384`, `gsec_sha1`, `gsec_md5` | The same shape as SHA-256. SHA-384 is SHA-512's compression with the FIPS 180-4 initial value. SHA-1 and MD5 do not provide collision resistance. MD5 is not a MAC. |
+| `gsec_sha512_256` | The same shape again: SHA-512's compression with the initial value of FIPS 180-4 section 5.3.6.2 and a 32-byte digest, so not a cut-off SHA-512. Its caller is HTTP Digest authentication (RFC 7616), which names it and uses the plain hash. HMAC, HKDF, PBKDF2, RSA, and ECDSA do not take it, and SHA-512/224 is not here: neither has a caller. |
 | `gsec_hmac`, `gsec_hmac_verify` | HMAC over SHA-256, SHA-512, SHA-384, or SHA-1. A key longer than the block is hashed first. Verify returns `GSEC_ERR_MISMATCH` when a tag of the digest length differs, and `GSEC_ERR_INVALID` when the length is wrong. |
 | `gsec_hkdf` | HKDF: extract, then expand. A salt of length zero is HashLen zero bytes. An output longer than 255 digests is `GSEC_ERR_LIMIT`. |
 | `gsec_pbkdf2` | PBKDF2. Zero iterations are `GSEC_ERR_INVALID`. A different function from `gsec_hkdf`. |
@@ -610,6 +611,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 15 | P-384 ECDH and RSA encryption are implemented | TLS 1.2 names both: the curve for key agreement, and RSA key transport for a peer that offers no ECDHE. RSAES-PKCS1-v1_5 and RSAES-OAEP. A new encryption is OAEP, and a new key agreement is X25519 or P-256 |
 | 16 | Encrypted PKCS#8, PKCS#12, a CRL, a basic OCSP response, and certificate issuance are implemented | What a caller holding a key file and checking a chain needs. PBES2 with AES for a new key or bag; PBES1 and the PKCS#12 PBE schemes are opened so an old file can be read, which is why RC2 and two-key Triple DES are public. **Moved to the `certificate` library on 2026-10-06** |
 | 17 | ML-KEM-768 is implemented | TLS 1.3's X25519MLKEM768 group. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
+| 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

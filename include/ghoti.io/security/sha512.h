@@ -33,7 +33,8 @@
  *
  * SHA-384 is the same compression with a different initial value and a
  * shorter digest. It is ::gsec_sha384, not a truncation of this function's
- * output.
+ * output. SHA-512/256 is another, with its own initial value again. It is
+ * ::gsec_sha512_256.
  */
 
 #ifndef GHOTI_IO_GSEC_SHA512_H
