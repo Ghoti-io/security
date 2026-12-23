@@ -1,251 +1,299 @@
 # Ghoti.io Security
 
-Cryptographic primitives in C. Hashes, message authentication, key
-derivation, symmetric encryption, key agreement, signatures, password
-hashes, and the kernel generator. Certificates and the encodings they
-travel in - DER, PEM, PKCS#8, PKCS#12, X.509, a revocation list, and an
-OCSP response - are the [certificate](https://github.com/Ghoti-io/certificate)
-library's, which depends on this one: they lived here until 2026-10-06. A
-handshake does not live here either.
+The cryptographic building blocks other programs are made from: hashes,
+encryption, signatures, key agreement, password hashing and secure random
+bytes. Each is a plain function call over buffers you own.
 
-## Algorithms
+It is written in C17, works from C++, and is part of the
+[Ghoti.io suite](https://github.com/Ghoti-io/suite). For certificates, key files
+and PEM, see [Ghoti.io Certificate](https://github.com/Ghoti-io/certificate).
+For a secure connection, see [Ghoti.io TLS](https://github.com/Ghoti-io/tls).
 
-This is what the library implements. A scheme that should not be used
-for new work says so here and names the alternative. The headers say
-the same thing next to the function. Known-answer files and what
-`make check-oracle` runs are in
-[documentation/oracles.md](documentation/oracles.md).
+> These are low-level tools. They compute the right answer, but it is up to you
+> to pick the right one, keep keys secret and never repeat a nonce. Read
+> [Good to know](#good-to-know) before you encrypt anything. The code has had no
+> outside security audit, and it comes with no warranty.
 
-### Hashes
+**Contents:** [A first look](#a-first-look) · [Get it](#get-it) · [What's in the box](#whats-in-the-box) · [More examples](#more-examples) · [Good to know](#good-to-know) · [Learn more](#learn-more) · [Platforms](#platforms-and-status) · [Working on Security](#working-on-security)
 
-| Algorithm | |
-| --- | --- |
-| SHA-256, SHA-384, SHA-512 | One-shot and streaming. |
-| SHA-1 | For ZIP and an old certificate. A new digest is SHA-256. |
-| MD5 | For an ICC profile identifier and an old certificate. A new digest is SHA-256. HMAC does not take it. |
+## A first look
 
-### Message authentication and derivation
-
-| Algorithm | |
-| --- | --- |
-| HMAC | SHA-256, SHA-384, or SHA-512. SHA-1 checks an old MAC. |
-| HKDF | High-entropy input. |
-| PBKDF2 | A key from a password. It is not HKDF, and it is not a password hash. A new derivation uses SHA-256 or stronger. |
-
-### Symmetric ciphers
-
-| Algorithm | |
-| --- | --- |
-| AES-128, AES-192, AES-256 | One block. |
-| AES-CTR | The NIST counter, or the WinZip counter. It does not authenticate. A caller that needs a tag uses AES-GCM. |
-| AES-CBC | No padding and no tag. A caller that needs a tag uses AES-GCM. |
-| AES-GCM | One shot, at 128, 192, and 256 bits. |
-| ChaCha20-Poly1305 | One shot. A 32-byte key and a 12-byte nonce. |
-| DES, two-key and three-key Triple DES | For an old file. A new cipher is AES-GCM or ChaCha20-Poly1305. |
-| RC2 | For PKCS#12 and PBES1. A new cipher is AES-GCM or ChaCha20-Poly1305. |
-| RC4 | For an old file. A new cipher is AES-GCM or ChaCha20-Poly1305. |
-
-### Key agreement and signatures
-
-| Algorithm | |
-| --- | --- |
-| X25519 | A 32-byte scalar. |
-| Ed25519 | Pure, a context, or the SHA-512 prehash. |
-| P-256 and P-384 ECDH | The scalar and the point. |
-| ECDSA P-256 and P-384 | RFC 6979. SHA-256 on P-256, SHA-384 on P-384. |
-| RSA signatures | PKCS#1 v1.5 and PSS. A new RSA signature is PSS with SHA-256 or stronger. MD5 and SHA-1 verify so an old certificate can be rejected for the algorithm. |
-| RSAES-PKCS1-v1_5 | TLS 1.2 key transport. A new encryption is OAEP. A new key agreement is X25519 or P-256. |
-| RSAES-OAEP | One hash for the label and for MGF1, or the two hashes separately. |
-| ML-KEM-768 | FIPS 203 key encapsulation, the post-quantum half of TLS 1.3's X25519MLKEM768. Encapsulation and decapsulation check their inputs as section 7 requires. A ciphertext that does not decrypt gives the implicit-rejection key, not an error. |
-
-### Password hashes
-
-These store a password. The salt is the caller's. A new store uses
-Argon2id.
-
-| Algorithm | |
-| --- | --- |
-| Argon2 | `gsec_argon2` is version `0x13`. Argon2id is the type for a new store. Version `0x10` checks an old hash. |
-| scrypt | A store that already uses scrypt. |
-| bcrypt | `$2b$`, `$2y$`, `$2a$`, and `$2x$`, to check an old hash. A new store uses Argon2id. |
-
-### Keys and certificates
-
-Not here. DER, PEM, PKCS#8, PKCS#12, X.509, a revocation list, and OCSP are
-the [certificate](https://github.com/Ghoti-io/certificate) library's. DES, RC2,
-RC4 and the older hashes stay here because the old schemes those formats name
-still need them.
-
-## Before you call it
-
-- A comparison of secret bytes goes through `gsec_equal`. It returns `GSEC_OK` or `GSEC_ERR_MISMATCH`. A wrong tag is a status, not a boolean, and `GSEC_OK` is the only success. `memcmp` anywhere under `src/` fails `make test`.
-- `gsec_wipe` overwrites a region through a volatile store, so a later optimisation pass cannot delete the write.
-- Verification returns `GSEC_ERR_MISMATCH` when the tag, MAC, or signature does not match.
-- `gsec_result_string` returns one of a fixed set of static strings. There is no function that prints a key.
-- `NULL` for an allocator is cutil's default. `NULL` for limits is `gsec_limits_default`, which caps one `gsec_random_bytes` call at 1 MiB, and the memory and work one password hash may ask for. The cap on the password-based derivation a file can ask for went to the certificate library with the code that reads such files.
-- A zero length is success and does not read the pointers. A null pointer with a positive length is `GSEC_ERR_INVALID`.
-- `gsec_random_bytes` waits for the kernel generator: `getrandom` without `GRND_NONBLOCK` on Linux, `getentropy` on macOS, and `BCryptGenRandom` on Windows. A failure wipes what was already written and returns `GSEC_ERR_IO`. There is no userspace generator behind that failure.
-- `gsec_random_open` returns a cutil `GCU_Random` whose draws call `gsec_random_bytes` with the default cap. Release it with `gcu_random_free`. A key still goes through `gsec_random_bytes`, which is the call that takes a limit. The handle does not keep unused kernel bytes.
-- A nonce is the caller's, except where the algorithm defines it. ECDSA signing uses RFC 6979. Ed25519 signing is deterministic. Reusing a GCM or ChaCha20-Poly1305 nonce under one key destroys authentication.
-- `gsec_selftest` runs a known answer for each primitive an embedder can call at startup. It does not print, and it does not return the bytes it used.
-
-## Examples
+This program, `show.c`, prints the SHA-256 hash of some text:
 
 ```c
-#include <ghoti.io/security/security.h>
+#include <ghoti.io/security/sha256.h>
 #include <stdio.h>
 
 int main(void) {
-  unsigned char key[32];
-  GSEC_Result result = gsec_random_bytes(key, sizeof key, NULL);
+  unsigned char digest[GSEC_SHA256_DIGEST_LEN];
 
+  GSEC_Result result = gsec_sha256("hello", 5, digest);
   if (result != GSEC_OK) {
-    fprintf(stderr, "entropy: %s\n", gsec_result_string(result));
+    fprintf(stderr, "sha256: %s\n", gsec_result_string(result));
     return 1;
   }
-  result = gsec_selftest();
-  gsec_wipe(key, sizeof key);
-  return result == GSEC_OK ? 0 : 1;
+
+  for (size_t i = 0; i < sizeof digest; i++) {
+    printf("%02x", digest[i]);
+  }
+  printf("\n");
+  return 0;
 }
 ```
 
-It prints nothing. A zero exit status is the self-test succeeding.
-`examples/equal.c` compares two hex strings and prints `equal` or
-`mismatch`. `examples/selftest.c` runs `gsec_selftest`. More programs
-under `examples/` exercise one algorithm each.
+It prints:
 
-## Compile and link
+```
+2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+```
 
-Once the library is installed, pkg-config carries the include path, the
-library, and its dependency:
+## Get it
+
+Security comes with the Ghoti.io suite. Follow the
+[suite's instructions](https://github.com/Ghoti-io/suite) to build and install
+the libraries, then compile your program with:
 
 ```bash
 cc -o show show.c $(pkg-config --cflags --libs ghoti.io-security-0)
 ```
 
-The module name ends in the major version, `-0` for this release, so two
-majors can be installed side by side. A build made with `make BRANCH=-dev`
-installs `ghoti.io-security-dev` instead.
+The suite's "Use a library in your program" section covers the setup this
+command needs.
 
-## Building the library
+## What's in the box
 
-[cutil](https://github.com/Ghoti-io/cutil) must already be installed
-where pkg-config can see it. A dependency it cannot find is a hard error
-naming the fix.
+All headers live under `<ghoti.io/security/...>`, and `security.h` includes
+every one of them.
 
-```bash
-make
-make test
-sudo make install
+### For new work
+
+| I want to... | Header |
+| --- | --- |
+| Encrypt a message so that tampering is detected | [`aes_gcm.h`](include/ghoti.io/security/aes_gcm.h) or [`chacha20_poly1305.h`](include/ghoti.io/security/chacha20_poly1305.h) |
+| Store a password | [`argon2.h`](include/ghoti.io/security/argon2.h), type `GSEC_ARGON2_ID` |
+| Make a key, a salt or a nonce | [`random.h`](include/ghoti.io/security/random.h) |
+| Hash data | [`sha256.h`](include/ghoti.io/security/sha256.h), [`sha384.h`](include/ghoti.io/security/sha384.h), [`sha512.h`](include/ghoti.io/security/sha512.h) |
+| Prove a message came from someone who shares my key | [`hmac.h`](include/ghoti.io/security/hmac.h) |
+| Turn one strong secret into several keys | [`hkdf.h`](include/ghoti.io/security/hkdf.h) |
+| Turn a password into a key | [`pbkdf2.h`](include/ghoti.io/security/pbkdf2.h) |
+| Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS) |
+| Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h) |
+| Do that in a way meant to withstand quantum computers | [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) |
+| Encrypt to an RSA key | [`rsa.h`](include/ghoti.io/security/rsa.h) (OAEP) |
+| Compare secrets, or erase them from memory | [`secret.h`](include/ghoti.io/security/secret.h) |
+| Check the library works on this machine at startup | [`selftest.h`](include/ghoti.io/security/selftest.h) |
+
+### Pieces that need more around them
+
+These encrypt but do not detect tampering. Unless a format or protocol you have
+to match calls for one, use `aes_gcm.h` or `chacha20_poly1305.h` instead.
+
+| Header | What it is |
+| --- | --- |
+| [`aes_ctr.h`](include/ghoti.io/security/aes_ctr.h) | AES in counter mode, with the standard counter or WinZip's |
+| [`aes_cbc.h`](include/ghoti.io/security/aes_cbc.h) | AES in CBC mode, with no padding |
+| [`aes.h`](include/ghoti.io/security/aes.h) | AES on a single 16-byte block |
+
+### Only for reading old data
+
+Do not use these for anything new. They are here because old files,
+certificates and password databases still name them.
+
+| Header | Use this instead |
+| --- | --- |
+| [`md5.h`](include/ghoti.io/security/md5.h), [`sha1.h`](include/ghoti.io/security/sha1.h) | SHA-256 |
+| [`des.h`](include/ghoti.io/security/des.h) (with Triple DES), [`rc2.h`](include/ghoti.io/security/rc2.h), [`rc4.h`](include/ghoti.io/security/rc4.h) | AES-GCM or ChaCha20-Poly1305 |
+| [`bcrypt.h`](include/ghoti.io/security/bcrypt.h), [`scrypt.h`](include/ghoti.io/security/scrypt.h) | Argon2id |
+| [`rsa.h`](include/ghoti.io/security/rsa.h) (PKCS#1 v1.5) | PSS to sign, OAEP to encrypt |
+
+## More examples
+
+### Encrypt a message, then decrypt it
+
+```c
+#include <ghoti.io/security/aes_gcm.h>
+#include <ghoti.io/security/random.h>
+#include <ghoti.io/security/secret.h>
+#include <stdio.h>
+
+int main(void) {
+  const char message[] = "meet at noon";
+  unsigned char key[32];    // Secret. 32 bytes selects AES-256.
+  unsigned char nonce[12];  // Not secret, but never use one twice with a key.
+  unsigned char sealed[sizeof message];
+  unsigned char tag[16];    // Send the nonce and the tag along with the text.
+  char opened[sizeof message];
+
+  GSEC_Result result = gsec_random_bytes(key, sizeof key, NULL);
+  if (result == GSEC_OK) {
+    result = gsec_random_bytes(nonce, sizeof nonce, NULL);
+  }
+  if (result == GSEC_OK) {
+    result = gsec_aes_gcm_encrypt(key, sizeof key, nonce, sizeof nonce, NULL, 0,
+        message, sizeof message, sealed, tag, sizeof tag);
+  }
+  if (result == GSEC_OK) {
+    result = gsec_aes_gcm_decrypt(key, sizeof key, nonce, sizeof nonce, NULL, 0,
+        sealed, sizeof sealed, opened, tag, sizeof tag);
+  }
+  gsec_wipe(key, sizeof key);
+
+  if (result != GSEC_OK) {  // GSEC_ERR_MISMATCH means it was tampered with.
+    fprintf(stderr, "failed: %s\n", gsec_result_string(result));
+    return 1;
+  }
+  printf("%s\n", opened);
+  return 0;
+}
 ```
 
-From the parent of a suite checkout, which installs cutil first:
+It prints `meet at noon`. To encrypt many messages with one key, prepare the
+key once with `gsec_aes_gcm_init()`.
+
+### Store a password and check it later
+
+```c
+#include <ghoti.io/security/argon2.h>
+#include <ghoti.io/security/random.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+  const char * password = "correct horse";
+  unsigned char salt[16];
+  char stored[256];
+  size_t length = 0;
+
+  // 64 MiB of memory (65536 KiB), 3 passes, 4 lanes, a 32-byte hash.
+  if (gsec_random_bytes(salt, sizeof salt, NULL) != GSEC_OK
+      || gsec_argon2_phc(GSEC_ARGON2_VERSION_13, GSEC_ARGON2_ID, password,
+             strlen(password), salt, sizeof salt, NULL, 0, NULL, 0, 65536, 3, 4,
+             32, stored, sizeof stored, &length, NULL) != GSEC_OK) {
+    fprintf(stderr, "could not hash the password\n");
+    return 1;
+  }
+
+  // Save `stored`: it holds the settings, the salt and the hash.
+  const char * guess = "wrong horse";
+  GSEC_Result result = gsec_argon2_phc_verify(stored, length, guess,
+      strlen(guess), NULL, 0, NULL, 0, NULL);
+  if (result == GSEC_OK) {
+    printf("welcome\n");
+  }
+  else if (result == GSEC_ERR_MISMATCH) {
+    printf("wrong password\n");
+  }
+  else {
+    fprintf(stderr, "could not check: %s\n", gsec_result_string(result));
+  }
+  return 0;
+}
+```
+
+It prints `wrong password`.
+
+There is a small program for each algorithm in [`examples/`](examples).
+
+## Good to know
+
+- **Compare with `GSEC_OK`, never with true.** `GSEC_OK` is zero and is the only
+  success. A tag, signature or password that does not match is
+  `GSEC_ERR_MISMATCH`. A malformed signature or key can give
+  `GSEC_ERR_INVALID` instead, so treat everything except `GSEC_OK` as a
+  refusal.
+- **Never repeat a nonce with the same key.** With AES-GCM and
+  ChaCha20-Poly1305, one repeat is enough to let someone forge messages. The
+  library cannot notice it. The Ed25519 and ECDSA signing functions need no
+  nonce from you.
+- **Check random bytes before you use them.** If `gsec_random_bytes()` fails,
+  the buffer is erased, not random. It reads only the operating system's
+  generator, with no fallback, and returns at most 1 MiB per call by default.
+- **You hold the keys, so you erase them.** Call `gsec_wipe()` when you are done:
+  a plain `memset()` can be removed by the compiler. Compare secrets with
+  `gsec_equal()`, because `memcmp()` can leak where they differ through timing.
+- **Password hashing has limits.** By default one Argon2 or scrypt call may use
+  256 MiB. Settings above a limit give `GSEC_ERR_LIMIT`. To change one, start
+  from `gsec_limits_default()` and pass your own `GSEC_Limits`. Lower them if
+  the stored hashes come from someone you don't trust.
+- **RSA keys are your responsibility.** There is no function to generate one,
+  the largest size is 4096 bits, and there is no smallest size: a 512-bit key,
+  which is far too weak, is accepted. (The Certificate library refuses weak keys
+  when it checks a certificate chain.) A private-key operation uses about 22 KB
+  of stack, so it does not fit a thread with an 8 or 16 KB stack.
+- **Threads can call any function at once**, as long as they don't share a
+  buffer or a context that is being changed. Several threads may share one
+  prepared AES-GCM key (`GSEC_Aes_Gcm`).
+
+### What is protected against timing attacks
+
+Code that takes a different path depending on a secret can leak it through how
+long it takes.
+
+- **Checked by an automated test:** AES and its modes, ChaCha20-Poly1305, the SHA
+  hashes, HMAC, HKDF, PBKDF2, X25519, Ed25519, ECDH, ECDSA, RSA with a private
+  key, ML-KEM-768 and `gsec_equal()`. The test runs sample calls under Valgrind on
+  Linux and fails if a branch or a memory address depends on a secret. That is
+  not a proof, and it does not measure time or cover every compiler and
+  processor. On arm64, the path that uses the processor's own AES instructions
+  has not been through it.
+- **Not constant-time:** Argon2id, Argon2d, scrypt, bcrypt, DES, Triple DES, RC2
+  and RC4. The password hashes read memory in an order that depends on the
+  password, by design. Argon2i does not, but the test does not cover it either.
+
+## Learn more
+
+- [Design](documentation/design.md): what each function promises, and how the
+  algorithms are built
+- [Oracles](documentation/oracles.md): the other implementations and published
+  test files the results are compared with
+- [Security policy](SECURITY.md): behavior that is deliberate, and how to report
+  a problem
+
+For the full reference, run `make docs` and open `docs/html/index.html`.
+
+## Platforms and status
+
+Security has not had its first release, so its API can still change. Everything
+in the tables above is implemented.
+
+Results are compared with published test values, OpenSSL and the Wycheproof
+test files; [Oracles](documentation/oracles.md) says which algorithm is compared
+with what.
+
+| Platform | State |
+| --- | --- |
+| Linux | The main platform, tested with every change |
+| Windows | Cross-built, and the random number call and self-test run under Wine; not tested on a real Windows machine |
+| macOS | Has build support, but no confirmed test results |
+
+## Working on Security
+
+Security needs [CUtil](https://github.com/Ghoti-io/cutil) (memory allocation and
+the random number interface), which the suite installs for you. The tests also
+need [GoogleTest](https://github.com/google/googletest), Python 3 and Valgrind.
+
+From the directory that holds `suite/` and `libs/`, after a local install:
 
 ```bash
-./suite/install.sh
 export PKG_CONFIG_PATH="$PWD/.local/share/pkgconfig"
 make -C libs/security test PREFIX="$PWD/.local"
 ```
 
-`make test` is the suite: the unit tests, and the symbol, aliasing, stamp,
-secret, hardening, depfile, static-analysis, foundation, constant-time and
-fuzz-flag gates. Each of those is written so that it fails when the thing it
-guards stops being true - most of them by planting a violation and requiring
-it to be reported. `make help` lists the rest.
-
-| Target | What it does |
+| Command | What it does |
 | --- | --- |
-| `make test-asan` | Rebuild with ASan and UBSan and run the suite |
-| `make test-valgrind` | Run the suite under Valgrind |
-| `make check-ct` | The constant-time gate. Needs memcheck |
-| `make analyze` | GCC's `-fanalyzer` over `src/`, slower than the gate |
-| `make check-oracle` | Differentials against pinned OpenSSL and Wycheproof, in a container |
-| `make oracle-build` | Build that container |
-| `make fuzz` | Build and run the libFuzzer harnesses |
-| `make docs` | The Doxygen manual, into `./docs` |
-
-`make test` does not run a container. `make check-oracle` fails if the
-image is missing.
-
-## The API
-
-Everything is prefixed `gsec_` / `GSEC_`, under `<ghoti.io/security/...>`.
-`<ghoti.io/security/security.h>` is the umbrella.
-
-- **`secret.h`** — `gsec_equal`, `gsec_wipe`, and the marks the constant-time gate reads. In a normal build the marks do nothing.
-- **`random.h`** — `gsec_random_bytes` and `gsec_random_open`.
-- **`sha256.h`**, **`sha384.h`**, **`sha512.h`**, **`sha1.h`**, **`md5.h`** — one hash each. Each has `init`, `update`, `final`, and a one-shot.
-- **`hmac.h`**, **`hkdf.h`**, **`pbkdf2.h`** — MAC and the two derivations.
-- **`aes.h`**, **`aes_ctr.h`**, **`aes_cbc.h`**, **`aes_gcm.h`**, **`chacha20_poly1305.h`**, **`des.h`**, **`rc2.h`**, **`rc4.h`** — one cipher or mode.
-- **`x25519.h`**, **`ed25519.h`**, **`ecdh_p256.h`**, **`ecdh_p384.h`**, **`ecdsa_p256.h`**, **`ecdsa_p384.h`**, **`rsa.h`**, **`mlkem768.h`** — agreement, signatures, RSA encryption, and key encapsulation.
-- **`scrypt.h`**, **`bcrypt.h`**, **`argon2.h`** — password hashes for storage.
-- **`selftest.h`** — `gsec_selftest`.
-- **`allocator.h`** — `GSEC_Allocator`, which is cutil's `GCU_Allocator`.
-- **`core.h`** — the result codes and `GSEC_Limits`.
-
-[Algorithms](#algorithms) is what is implemented.
-[Before you call it](#before-you-call-it) is what that changes about a call.
-
-## Dependencies
-
-Found through pkg-config, and the installed `.pc` file names it, so a
-program that links `ghoti.io-security-0` links this too.
-
-- [ghoti.io-cutil](https://github.com/Ghoti-io/cutil) — the allocator.
-  `random.h` includes cutil's `random.h`, so a caller of `gsec_random_open`
-  gets the `GCU_Random` type.
-
-## Documentation
-
-| Page | What it settles |
-| --- | --- |
-| [documentation/design.md](documentation/design.md) | What a call has to guarantee, and how the gates enforce it |
-| [documentation/oracles.md](documentation/oracles.md) | The pinned OpenSSL 3.5.7 and Wycheproof image, and which primitive each file judges |
-
-`make docs` builds the manual from the headers.
-
-## Status
-
-The algorithms in the tables above are implemented. Known-answer files are in
-[documentation/oracles.md](documentation/oracles.md). The Windows
-`BCryptGenRandom` path was cross-compiled for win64 and run under wine on
-2026-09-29, which is not a real Windows machine; the suite repository's
-`tools/xwin/` (https://github.com/Ghoti-io/suite) is how.
-
-`make test` is 40 test programs, 233 tests and seventeen gates, measured at
-`4d99475` on 2026-12-10 with GCC 16.2.0: 216 tests passed and 17 skipped, the
-arm64 AES implementation's, which an x86-64 host cannot run. `make
-check-oracle` is clean at that commit, ML-KEM-768 included. `make test-asan`
-and `make test-valgrind` were clean before ML-KEM-768 and SHA-3 were added
-(2026-12-10), and every fuzz harness then in the library ran without a trap -
-which means something it did not mean before 2026-09-28, because the fuzz build
-now turns undefined behaviour into a failing run rather than a printed
-diagnostic and a zero exit. Owed: ML-KEM-768 and SHA-3 under `make
-test-asan` and `make test-valgrind`, and a fuzz campaign for the two ML-KEM-768
-harnesses, which have run only as `make test`'s seed replay and as short
-libFuzzer runs.
-
-The library was audited on 2026-09-28 by a reader who had not written it, and
-the findings were fixed in the fifteen commits from `6b268eb` to `c4112a7`.
-What that changed, for anyone who had already read this file (the certificate
-functions named here moved to the certificate library on 2026-10-06, and are
-`gcert_` there): `gsec_x509_path`
-refuses MD5 and SHA-1 links, RSA keys under 2048 bits and an expired anchor,
-and takes an extendedKeyUsage purpose; `gsec_pkcs12_open` refuses an archive
-with no MacData; `gsec_ocsp_status` reports the times that make a replayed
-response visible; and `gsec_pkcs8_decrypt` and `gsec_pkcs12_open` take a
-`GSEC_Limits *` so the caller bounds the derivation work a file can ask for.
+| `make test` | Runs the tests and the timing check |
+| `make test-asan` | Runs the tests with memory and undefined-behavior checks |
+| `make test-valgrind` | Runs the tests under Valgrind |
+| `make check-oracle` | Compares results with OpenSSL and Wycheproof (needs a container; run `make oracle-build` first) |
+| `make fuzz` | Builds and runs the fuzzers (needs Clang) |
+| `make bench` | Prints how fast each algorithm is on your machine |
+| `make help` | Lists everything else |
 
 ## License
 
 LGPL-3.0-only. See [COPYING.LESSER](COPYING.LESSER) for the license, and
 [COPYING](COPYING) for the GPL text it is written as additional permissions
 on top of.
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md), which also lists
-the behaviour that is deliberate - the broken algorithms an old format still
-needs, what is not constant-time and why - and what this library guarantees
-about threads.
 
 Contributions are not being accepted at this time; see
 [CONTRIBUTING.md](CONTRIBUTING.md) for what is useful instead.
