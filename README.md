@@ -229,8 +229,8 @@ There is a small program for each algorithm in [`examples/`](examples).
 Code that takes a different path depending on a secret can leak it through how
 long it takes.
 
-- **Checked by an automated test:** AES and its modes, ChaCha20-Poly1305, the SHA
-  hashes, HMAC, HKDF, PBKDF2, X25519, Ed25519, ECDH, ECDSA, RSA with a private
+- **Checked by an automated test:** AES and its modes, ChaCha20-Poly1305, MD5, the
+  SHA hashes, HMAC, HKDF, PBKDF2, X25519, Ed25519, ECDH, ECDSA, RSA with a private
   key, ML-KEM-768 and `gsec_equal()`. The test runs sample calls under Valgrind on
   Linux and fails if a branch or a memory address depends on a secret. That is
   not a proof, and it does not measure time or cover every compiler and

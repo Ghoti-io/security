@@ -28,13 +28,17 @@ list is here so that the reason is found before the effort is spent.
 
 - **MD5, SHA-1, DES, RC2 and RC4 exist.** Old formats name them: a ZIP file,
   an ICC profile identifier, PKCS#12, PBES1. They are reachable so that a file
-  that uses them can be read, each header says what to use instead, and none
-  of them is constant-time. The certificate library's path validation refuses
-  MD5 and SHA-1 in a chain, which is the place where the choice is a trust
-  decision rather than a caller's.
-- **The password hashes are not constant-time.** scrypt, bcrypt and Argon2
-  index memory from the password by design; that is what makes them memory
-  hard. They are excluded from `make check-ct` for that reason.
+  that uses them can be read, and each header says what to use instead. The
+  certificate library's path validation refuses MD5 and SHA-1 in a chain, which
+  is the place where the choice is a trust decision rather than a caller's.
+- **DES, Triple DES, RC2 and RC4 are not constant-time.** They index tables by
+  bytes of the key or values made from it, and are not in `make check-ct`. MD5
+  and SHA-1 are in it: what is broken about those two is collision resistance,
+  not their timing.
+- **The password hashes are not constant-time.** scrypt, bcrypt, Argon2d and
+  Argon2id index memory from the password by design, and are left out of
+  `make check-ct` for that reason. Argon2i does not, but it is not in
+  `make check-ct` either.
 - **Nonces are the caller's**, except where the algorithm defines them. A
   repeated GCM or ChaCha20-Poly1305 nonce under one key destroys
   authentication, and both declarations say so.

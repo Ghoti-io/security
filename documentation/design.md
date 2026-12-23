@@ -616,6 +616,5 @@ does. ECDSA signing uses RFC 6979 so the nonce is a
 function of the key and the message. Verification accepts the encodings the
 world produces, including a high `s`; signing emits the strict form.
 
-The phase table above is the order. The argument for the set and for the
-name stays with the suite's planning notes until the phase it describes
-ships, and what has shipped is this file.
+The phase table above is the order the set was built in, and its last column
+is why each part is in it. Every phase has shipped.
