@@ -20,6 +20,8 @@
 /* The inside of a key, to damage one. */
 #include "../../src/rsa/rsa_key.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -227,6 +229,97 @@ TEST(RsaKey, DecryptsWhatThePublicKeyEncrypted) {
         GSEC_OK);
     EXPECT_EQ(Bytes(out.begin(), out.begin() + got), plain);
   }
+}
+
+/* Big-endian arithmetic, for making numbers that are nearly a key's. */
+Bytes add(const Bytes & a, const Bytes & b) {
+  Bytes out(std::max(a.size(), b.size()) + 1, 0);
+  unsigned carry = 0;
+  for (size_t i = 0; i < out.size(); i++) {
+    if (i < a.size()) {
+      carry += a[a.size() - 1 - i];
+    }
+    if (i < b.size()) {
+      carry += b[b.size() - 1 - i];
+    }
+    out[out.size() - 1 - i] = static_cast<uint8_t>(carry);
+    carry >>= 8;
+  }
+  return out;
+}
+
+/* Without leading zeros. */
+Bytes trim(const Bytes & a) {
+  size_t i = 0;
+  while (i < a.size() && a[i] == 0) {
+    i++;
+  }
+  return Bytes(a.begin() + i, a.end());
+}
+
+bool less(const Bytes & a, const Bytes & b) {
+  const Bytes x = trim(a);
+  const Bytes y = trim(b);
+  return x.size() != y.size() ? x.size() < y.size() : x < y;
+}
+
+/* a - b, for a at least b. */
+Bytes sub(const Bytes & a, const Bytes & b) {
+  Bytes out(a.size(), 0);
+  int borrow = 0;
+  for (size_t i = 0; i < out.size(); i++) {
+    int v = a[a.size() - 1 - i] - borrow -
+        (i < b.size() ? b[b.size() - 1 - i] : 0);
+    borrow = v < 0;
+    out[out.size() - 1 - i] = static_cast<uint8_t>(v + (borrow << 8));
+  }
+  return out;
+}
+
+Bytes half(const Bytes & a) {
+  Bytes out(a.size(), 0);
+  unsigned rest = 0;
+  for (size_t i = 0; i < a.size(); i++) {
+    const unsigned v = (rest << 8) | a[i];
+    out[i] = static_cast<uint8_t>(v >> 1);
+    rest = v & 1u;
+  }
+  return out;
+}
+
+/* dP + (p - 1) / 2, reduced. e is odd, so e times it is 1 + (p - 1) / 2
+ * modulo p - 1, not 1. When p is 1 or 7 modulo 8, 2 is a square modulo p and
+ * this exponent still takes 2 where the right one does. */
+Bytes shifted_exponent(const Bytes & exponent, const Bytes & prime) {
+  const Bytes order = sub(prime, Bytes{1});
+  Bytes out = add(exponent, half(order));
+  if (!less(out, order)) {
+    out = sub(out, order);
+  }
+  return trim(out);
+}
+
+TEST(RsaKey, ACrtExponentThatIsNotTheInverseOfEIsRefused) {
+  int hidden_p = 0;
+  int hidden_q = 0;
+  for (const Key & k : keys()) {
+    SCOPED_TRACE(k.name);
+    for (int which = 0; which < 2; which++) {
+      SCOPED_TRACE(which);
+      const Bytes & prime = which == 0 ? k.p : k.q;
+      const unsigned low = prime.back() & 7u;
+      (which == 0 ? hidden_p : hidden_q) += low == 1 || low == 7;
+      Key bad = k;
+      Bytes & exponent = which == 0 ? bad.dp : bad.dq;
+      exponent = shifted_exponent(exponent, prime);
+      Private priv(bad);
+      EXPECT_EQ(priv.made, GSEC_ERR_INVALID);
+      EXPECT_EQ(priv.key, nullptr);
+    }
+  }
+  /* The primes for which a test run of the key on 2 does not see it. */
+  EXPECT_GT(hidden_p, 0);
+  EXPECT_GT(hidden_q, 0);
 }
 
 /* Each number wrong by itself, and the pairs that could cover for each other. */

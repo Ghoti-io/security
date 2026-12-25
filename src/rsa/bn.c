@@ -391,6 +391,35 @@ void bn_reduce(bn * out, const bn_limb * a, int n, const bn_mont * ctx) {
   gsec_wipe(t, sizeof t[0] * (size_t)(2 * len + 2));
 }
 
+void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod) {
+  bn_limb r[BN_LIMBS];
+  bn_limb d[BN_LIMBS];
+  int width = mod->n;
+  size_t bytes = sizeof r[0] * (size_t)width;
+  int bit;
+  int i;
+
+  memset(r, 0, bytes);
+  for (bit = len * BN_LIMB_BITS - 1; bit >= 0; bit--) {
+    bn_limb carry = (a[bit / BN_LIMB_BITS] >> (bit % BN_LIMB_BITS)) & 1u;
+    uint32_t borrow;
+
+    /* Twice r and the bit is below twice mod, since r is below mod. */
+    for (i = 0; i < width; i++) {
+      bn_limb next = r[i] >> (BN_LIMB_BITS - 1);
+
+      r[i] = (bn_limb)(r[i] << 1) | carry;
+      carry = next;
+    }
+    borrow = sub_n(d, r, mod->v, width);
+    cmov(r, d, width, bn_fold(carry) | (borrow ^ 1u));
+  }
+  memcpy(out->v, r, bytes);
+  set_width(out, width);
+  gsec_wipe(r, bytes);
+  gsec_wipe(d, bytes);
+}
+
 void bn_modsub(bn * out, const bn * a, const bn * b, const bn_mont * ctx) {
   int len = ctx->mod.n;
   uint32_t borrow = sub_n(out->v, a->v, b->v, len);

@@ -78,6 +78,7 @@
 #define bn_mul_add GHOTIIO_SECURITY(bn_mul_add)
 #define bn_nonzero GHOTIIO_SECURITY(bn_nonzero)
 #define bn_reduce GHOTIIO_SECURITY(bn_reduce)
+#define bn_rem_ct GHOTIIO_SECURITY(bn_rem_ct)
 #define bn_same GHOTIIO_SECURITY(bn_same)
 #define bn_to_be GHOTIIO_SECURITY(bn_to_be)
 #define ec_burn GHOTIIO_SECURITY(ec_burn)

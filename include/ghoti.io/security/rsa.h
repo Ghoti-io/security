@@ -517,8 +517,9 @@ GSEC_API GSEC_Result gsec_rsa_public_key_oaep_encrypt(
  *
  * The key is checked: @p n is @p p times @p q, @p qinv is the inverse of @p q
  * modulo @p p, @p d, @p dp, @p dq and @p qinv are nonzero and below the
- * modulus or prime they belong to, and a private operation on a fixed value is
- * undone by @p e. @p p and @p q are not tested for being prime, and @p d is
+ * modulus or prime they belong to, @p e times @p dp is 1 modulo @p p - 1,
+ * @p e times @p dq is 1 modulo @p q - 1, and a private operation on a fixed
+ * value is undone by @p e. @p p and @p q are not tested for being prime, and @p d is
  * not compared with @p dp and @p dq; it is used where ::GSEC_RsaPrivateKey
  * must answer as the one-shot functions do, in the message
  * ::gsec_rsa_private_key_pkcs1_v15_decrypt gives for a bad padding. The time

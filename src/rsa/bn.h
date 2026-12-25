@@ -25,7 +25,7 @@
  * most 4096 bits.
  *
  * bn_modexp walks a public exponent and branches on its bits. bn_modexp_ct,
- * bn_modinv_ct, bn_modmul, bn_reduce, bn_modsub, bn_mont_mul and
+ * bn_modinv_ct, bn_modmul, bn_reduce, bn_rem_ct, bn_modsub, bn_mont_mul and
  * bn_mul_add take the same time for every value of a given width, so secret
  * moduli, exponents, and values go through those. The width of a number (its
  * limb count) is public everywhere.
@@ -113,6 +113,13 @@ void bn_mont_mul(bn * out, const bn * a, const bn * b, const bn_mont * ctx);
  * below m * R.
  */
 void bn_reduce(bn * out, const bn_limb * a, int len, const bn_mont * ctx);
+
+/*
+ * a mod m for any m but zero, even ones included, where a is len limbs long.
+ * It takes one bit of a at a time, so it is for checking a key and not for an
+ * operation with one.
+ */
+void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod);
 
 /* a - b mod m. Both are below m. */
 void bn_modsub(bn * out, const bn * a, const bn * b, const bn_mont * ctx);

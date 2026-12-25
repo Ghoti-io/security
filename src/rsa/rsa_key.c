@@ -27,8 +27,9 @@
  * not changed after it is made, so any number of threads may use one.
  *
  * A private key is checked when it is made: n is p * q, qInv is the inverse
- * of q modulo p, and a private operation on a fixed value is undone by the
- * public exponent. That does not show that p and q are prime.
+ * of q modulo p, e dP is 1 modulo p - 1 and e dQ is 1 modulo q - 1, and a
+ * private operation on a fixed value is undone by the public exponent. None of
+ * that shows that p and q are prime.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -180,8 +181,58 @@ static int consistent(const rsa_public * pub, rsa_crt * crt) {
   return good;
 }
 
-/* Whether a private operation on 2 is undone by the public exponent. It is
- * the check that dP and dQ belong to e. */
+/* p - 1, for a prime p. It is odd, so no borrow is involved. */
+static void order_of(bn * out, const bn_mont * prime) {
+  *out = prime->mod;
+  out->v[0] ^= 1u;
+}
+
+/* 1 when e times exponent is 1 modulo prime - 1 (RFC 8017 section 3.2), which
+ * is what makes it the exponent that undoes e modulo the prime. Trying the key
+ * on a value does not show that: a value's order can divide a proper part of
+ * prime - 1, and then an exponent that is wrong by that part passes. */
+static uint32_t undoes_e(const rsa_public * pub, const bn_mont * prime,
+    const bn * exponent) {
+  bn_limb product[2 * BN_LIMBS];
+  bn order;
+  bn wide = *exponent;
+  bn e;
+  bn zero;
+  bn rest;
+  int width;
+  int limbs;
+  uint32_t good;
+
+  order_of(&order, prime);
+  /* At most GSEC_RSA_EXPONENT_MAX bytes, which every bn holds. */
+  (void)bn_from_be(&e, pub->e, pub->e_len);
+  width = e.n > exponent->n ? e.n : exponent->n;
+  limbs = exponent->n + e.n;
+  limbs = limbs < 2 * width ? limbs : 2 * width;
+  wide.n = width;
+  e.n = width;
+  memset(&zero, 0, sizeof zero);
+  zero.n = width;
+  bn_mul_add(product, limbs, &wide, &e, &zero);
+  bn_rem_ct(&rest, product, limbs, &order);
+  rest.v[0] ^= 1u;
+  good = bn_nonzero(&rest) ^ 1u;
+  gsec_wipe(product, sizeof product[0] * (size_t)limbs);
+  gsec_wipe(&order, sizeof order);
+  gsec_wipe(&wide, sizeof wide);
+  gsec_wipe(&rest, sizeof rest);
+  return good;
+}
+
+/* Whether dP and dQ go with e. */
+static int exponents_agree(const GSEC_RsaPrivateKey * key) {
+  return rsa_publish(undoes_e(&key->pub, &key->crt.p, &key->crt.dp) &
+      undoes_e(&key->pub, &key->crt.q, &key->crt.dq));
+}
+
+/* Whether a private operation on 2 is undone by the public exponent: a run of
+ * the arithmetic the key will be used with, which also refuses most keys whose
+ * p or q is not prime. */
 static int round_trips(const GSEC_RsaPrivateKey * key) {
   rsa_private priv;
   bn two;
@@ -253,6 +304,9 @@ static GSEC_Result fill(GSEC_RsaPrivateKey * key,
         parts->qinv_len);
   }
   if (result == GSEC_OK && !consistent(&key->pub, &key->crt)) {
+    result = GSEC_ERR_INVALID;
+  }
+  if (result == GSEC_OK && !exponents_agree(key)) {
     result = GSEC_ERR_INVALID;
   }
   if (result == GSEC_OK && !round_trips(key)) {

@@ -136,6 +136,15 @@ Bytes pow_mod(const Bytes & a, const Bytes & e, const Bytes & m) {
     NS::bn_to_be(r.data(), r.size(), &out);                                   \
     return r;                                                                 \
   }                                                                           \
+  Bytes NS##_rem(const Bytes & a, const Bytes & m) {                          \
+    NS::bn x, mod, out;                                                       \
+    Bytes r(m.size());                                                        \
+    EXPECT_EQ(NS::bn_from_be(&x, a.data(), a.size()), 1);                     \
+    EXPECT_EQ(NS::bn_from_be(&mod, m.data(), m.size()), 1);                   \
+    NS::bn_rem_ct(&out, x.v, x.n, &mod);                                      \
+    NS::bn_to_be(r.data(), r.size(), &out);                                   \
+    return r;                                                                 \
+  }                                                                           \
   Bytes NS##_inverse(const Bytes & a, const Bytes & m) {                      \
     NS::bn x, mod, out;                                                       \
     NS::bn_mont ctx;                                                          \
@@ -483,6 +492,42 @@ TEST(Bn, TheWidestModulus) {
   narrow::bn y;
   EXPECT_EQ(native::bn_from_be(&x, wide.data(), wide.size()), 0);
   EXPECT_EQ(narrow::bn_from_be(&y, wide.data(), wide.size()), 0);
+}
+
+/* The remainder a key is checked with, whose modulus is p - 1 and so even. */
+TEST(Bn, RemaindersByEvenAndOddModuli) {
+  std::mt19937 random(20261225);
+  for (size_t mod_len : {1u, 4u, 7u, 8u, 9u, 16u, 65u, 256u}) {
+    for (size_t a_len : {1u, 8u, 33u, 512u}) {
+      for (int round = 0; round < 6; round++) {
+        SCOPED_TRACE(testing::Message()
+            << mod_len << " " << a_len << " " << round);
+        Bytes m(mod_len);
+        Bytes a(a_len);
+        for (unsigned char & c : m) {
+          c = static_cast<unsigned char>(round == 5 ? 0xff : random());
+        }
+        for (unsigned char & c : a) {
+          c = static_cast<unsigned char>(round >= 4 ? 0xff : random());
+        }
+        m[0] |= 0x80;
+        m.back() = static_cast<unsigned char>(
+            round % 2 == 0 ? m.back() & ~1u : m.back() | 1u);
+        if (mod_len == 1 && round == 4) {
+          m = {2};
+        }
+        Bytes expect(mod_len, 0);
+        for (size_t i = a.size() * 8; i-- > 0;) {
+          expect = add_mod(expect, expect, m);
+          if (bit(a, i)) {
+            expect = add_mod(expect, one(mod_len), m);
+          }
+        }
+        EXPECT_EQ(native_rem(a, m), expect);
+        EXPECT_EQ(narrow_rem(a, m), expect);
+      }
+    }
+  }
 }
 
 TEST(Bn, AnEvenOrEmptyModulusIsRefused) {
