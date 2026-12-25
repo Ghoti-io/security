@@ -52,6 +52,11 @@
  * given and the length the parameter set fixes. Every other failure wipes
  * every output.
  *
+ * The outputs are `void *` and carry no capacity, and the calls of the three
+ * sets take the same types: each output must have room for this set's length.
+ * A buffer sized with another set's length compiles here, and one that is too
+ * small is overrun.
+ *
  * A key pair used once, as TLS uses one, is wiped by the caller after that use
  * (::gsec_wipe on the decapsulation key). The decapsulation key and the shared
  * secret are secret; the encapsulation key and the ciphertext are not.
