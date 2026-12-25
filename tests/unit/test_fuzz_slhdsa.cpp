@@ -89,6 +89,12 @@ static size_t runs_of(const std::string & name, size_t cut, size_t flip) {
 
 TEST(FuzzSlhdsa, VerifySeedsReplay) {
   ASSERT_GE(seeds("slhdsa_verify").size(), 3u);
+  /* Each seed is a signature that verifies, which is what reaches the harness's
+   * arm that adds a byte to the message. */
+  for (const auto & seed : seeds("slhdsa_verify")) {
+    EXPECT_EQ(fuzz_slhdsa_verify_one(seed.data(), seed.size()), 0);
+    EXPECT_EQ(fuzz_slhdsa_verify_result, GSEC_OK);
+  }
   EXPECT_EQ(replay("slhdsa_verify", fuzz_slhdsa_verify_one, 97, 997),
       runs_of("slhdsa_verify", 97, 997));
 }

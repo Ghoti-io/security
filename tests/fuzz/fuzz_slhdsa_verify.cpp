@@ -39,6 +39,10 @@ const SlhdsaShape slhdsa_shapes[12] = {
 
 }  /* namespace */
 
+/* What the first verification of the last input returned, for the replay test
+ * to see that its seeds still verify. */
+GSEC_Result fuzz_slhdsa_verify_result;
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   if (size < 3) {
     return 0;
@@ -71,6 +75,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
               msg.data(), msg.size(), sig.data(), sig.size(), ctx.data(), c);
   };
   GSEC_Result result = verify();
+  fuzz_slhdsa_verify_result = result;
   /* SHA-256 and SHAKE128 give 128 bits, too few past n of 16. */
   bool weak = s.n > 16 && (form == GSEC_SLHDSA_PREHASH_SHA256 ||
       form == GSEC_SLHDSA_PREHASH_SHAKE128);
