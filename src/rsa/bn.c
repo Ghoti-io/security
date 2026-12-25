@@ -491,15 +491,12 @@ static uint32_t same_index(uint32_t a, uint32_t b) {
   return ((a ^ b) - 1u) >> 31;
 }
 
-/* The WINDOW_BITS bits of exp that start at bit, which is public. */
-static uint32_t window_at(const bn * exp, int bit, int len) {
-  int idx = bit / BN_LIMB_BITS;
-  int shift = bit % BN_LIMB_BITS;
-  bn_limb w = exp->v[idx] >> shift;
+/* The WINDOW_BITS bits of exp that start at bit, which is public and a
+ * multiple of WINDOW_BITS. A limb is a whole number of windows, so none lies
+ * across two limbs. */
+static uint32_t window_at(const bn * exp, unsigned bit) {
+  bn_limb w = exp->v[bit / BN_LIMB_BITS] >> (bit % BN_LIMB_BITS);
 
-  if (shift > BN_LIMB_BITS - WINDOW_BITS && idx + 1 < len) {
-    w |= (bn_limb)(exp->v[idx + 1] << (BN_LIMB_BITS - shift));
-  }
   return (uint32_t)w & (uint32_t)(WINDOW_SIZE - 1);
 }
 
@@ -527,8 +524,7 @@ void bn_modexp_ct(bn * out, const bn * base, const bn * exp,
   bn_limb acc[BN_LIMBS];
   int len = ctx->mod.n;
   size_t bytes = sizeof acc[0] * (size_t)len;
-  int total = len * BN_LIMB_BITS;
-  int bit = ((total - 1) / WINDOW_BITS) * WINDOW_BITS;
+  unsigned bit = (unsigned)len * BN_LIMB_BITS - WINDOW_BITS;
   int i;
 
   memcpy(table, ctx->one.v, bytes);
@@ -540,12 +536,13 @@ void bn_modexp_ct(bn * out, const bn * base, const bn * exp,
       mont_mul(table + i * len, table + (i - 1) * len, table + len, ctx, t);
     }
   }
-  select_entry(acc, table, len, window_at(exp, bit, len));
-  for (bit -= WINDOW_BITS; bit >= 0; bit -= WINDOW_BITS) {
+  select_entry(acc, table, len, window_at(exp, bit));
+  while (bit > 0) {
+    bit -= WINDOW_BITS;
     for (i = 0; i < WINDOW_BITS; i++) {
       mont_sqr(acc, acc, ctx, t);
     }
-    select_entry(pick, table, len, window_at(exp, bit, len));
+    select_entry(pick, table, len, window_at(exp, bit));
     mont_mul(acc, acc, pick, ctx, t);
   }
   memset(pick, 0, bytes);

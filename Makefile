@@ -1062,11 +1062,17 @@ endif
 # fails test-asan while `make test` passes; that went unseen until someone ran
 # test-asan, because nothing else built the tree. So `make test` builds every
 # ASan+UBSan test program, the sanitized library objects, the test objects and
-# the links, without running them: running is test-asan's job. Linux only,
-# where the sanitizer is part of the toolchain.
+# the links, without running them: running is test-asan's job. A build that
+# adds the sanitizers to the ordinary flags keeps -O2, and GCC warns about
+# other things there, so the library alone is built that way too, in a tree of
+# its own. Linux only, where the sanitizer is part of the toolchain.
 check-sanitizer-build: ## Fail if the ASan+UBSan test programs stop building
 ifeq ($(OS_NAME), Linux)
 check-sanitizer-build: $(ASAN_TEST_EXECUTABLES)
+	@$(MAKE) --no-print-directory BUILD_DIR=$(BUILD_DIR)/O2-asan \
+		EXTRA_CFLAGS="$(filter-out -O1,$(ASAN_UBSAN_FLAGS))" TEST_GATES= \
+		$(BUILD_DIR)/O2-asan/apps/$(STATIC_TARGET) > /dev/null
+	@printf 'The library builds with ASan+UBSan at -O2.\n'
 	@printf 'The ASan+UBSan test programs build.\n'
 else
 	@printf 'check-sanitizer-build: skipped (Linux only)\n'
