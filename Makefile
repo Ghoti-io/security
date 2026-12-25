@@ -537,14 +537,15 @@ endif
 # One harness with the overflow in it, built with the flags the fuzzers use,
 # and required to exit nonzero. A control harness without the overflow must
 # exit 0, because a gate that fails for some other reason - a missing clang,
-# a link error - is measuring nothing. Skipped, loudly, when clang is absent;
-# there is nothing to gate then.
+# a link error - is measuring nothing. So without clang++ this gate fails,
+# except on Windows, where the toolchains that build this library need not
+# carry it and it is reported as skipped.
+FUZZ_CXX ?= clang++
+ifeq ($(OS_NAME)$(shell which $(FUZZ_CXX) 2>/dev/null),Windows)
 check-fuzz-ub: ## Fail unless the fuzz flags make undefined behaviour a failing run
-	@if [ -z "$(FUZZ_CC_OK)" ]; then \
-		printf 'check-fuzz-ub: no %s, so the fuzz flags are not gated here\n' \
-			'$(FUZZ_CXX)' >&2; \
-		exit 0; \
-	fi
+	@printf 'check-fuzz-ub: skipped (no %s on this Windows host)\n' '$(FUZZ_CXX)'
+else
+check-fuzz-ub: ## Fail unless the fuzz flags make undefined behaviour a failing run
 	@mkdir -p $(BUILD_DIR)/fuzzub
 	@printf '#include <cstddef>\n#include <cstdint>\nextern "C" int LLVMFuzzerTestOneInput(const uint8_t * d, size_t n) {\n  static int v = 0x7ffffff0;\n  if (n > 0) { v += d[0] | 0x10; }\n  return v == 0 ? 0 : 0;\n}\n' > $(BUILD_DIR)/fuzzub/ub.cpp
 	@printf '#include <cstddef>\n#include <cstdint>\nextern "C" int LLVMFuzzerTestOneInput(const uint8_t * d, size_t n) {\n  static unsigned v = 0u;\n  if (n > 0) { v += d[0]; }\n  return v == 0u ? 0 : 0;\n}\n' > $(BUILD_DIR)/fuzzub/clean.cpp
@@ -569,6 +570,7 @@ check-fuzz-ub: ## Fail unless the fuzz flags make undefined behaviour a failing 
 		exit 1; \
 	fi
 	@printf 'check-fuzz-ub: planted undefined behaviour fails the run, and the control does not\n'
+endif
 
 check-secret: ## Fail if src/ calls memcmp, a userspace generator, or printf, or divides by q
 	@python3 tools/check-secret.py
@@ -704,7 +706,12 @@ $(CT_APP)/leak: tools/ct/leak.c $(CT_FLAGS_STAMP)
 	@mkdir -p $(@D)
 	$(CC) $(CT_CFLAGS) -o $@ $<
 
-check-ct: $(CT_APP)/clean $(CT_APP)/leak ## Fail unless memcheck sees a planted leak and not gsec_equal
+# Its programs need valgrind's headers, so elsewhere nothing is built for it.
+ifeq ($(OS_NAME), Linux)
+check-ct: $(CT_APP)/clean $(CT_APP)/leak
+endif
+
+check-ct: ## Fail unless memcheck sees a planted leak and not gsec_equal
 ifeq ($(OS_NAME), Linux)
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/clean 2>&1); \
 	rc=$$?; \
