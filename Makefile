@@ -721,8 +721,13 @@ ifeq ($(OS_NAME), Linux)
 		printf 'check-ct: the ML-KEM-768 cases did not run:\n%s\n' "$$out" >&2; \
 		exit 1; \
 	fi; \
+	if ! printf '%s\n' "$$out" | grep -q '^ct-mldsa: checked$$'; then \
+		printf 'check-ct: the ML-DSA cases did not run:\n%s\n' "$$out" >&2; \
+		exit 1; \
+	fi; \
 	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'; \
-	printf 'check-ct: ML-KEM-768 keygen, encaps and decaps (both arms) checked\n'
+	printf 'check-ct: ML-KEM-768 keygen, encaps and decaps (both arms) checked\n'; \
+	printf 'check-ct: ML-DSA keygen, sign and public, all three parameter sets, checked\n'
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/leak 2>&1); \
 	rc=$$?; \
 	if [ $$rc -eq 0 ]; then \
@@ -1000,24 +1005,27 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # The stack-residue scans look for secrets the compiler copied where no wipe
 # by name reaches, and what the compiler copies depends on the optimization
 # level: a copy of z that GCC made at -O1 was found by no build `make test`
-# then ran. So `make test` also builds the library and the ML-KEM-768 test at
+# then ran. So `make test` also builds the library and the tests that scan at
 # -O0 and at -O1, each in a tree of its own (the release tree is -O2), and
 # runs the scans there.
 STACK_LEVELS := O0 O1
 STACK_SCAN_FILTER := *LeftOnTheStack*
+STACK_SCAN_TESTS := testMlkem768 testMldsa
 
 check-stack-levels: ## Run the stack-residue scans with the library at -O0 and -O1
 ifeq ($(OS_NAME), Linux)
 	@for level in $(STACK_LEVELS); do \
 		dir=./build/$(BUILD)-stack-$$level; \
-		$(MAKE) --no-print-directory BUILD_DIR=$$dir EXTRA_CFLAGS=-$$level \
-			TEST_GATES= $$dir/apps/testMlkem768$(EXE_EXTENSION) > /dev/null || exit 1; \
-		LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/testMlkem768$(EXE_EXTENSION) \
-			--gtest_brief=1 --gtest_filter='$(STACK_SCAN_FILTER)' > $$dir/stack-scan.log 2>&1 \
-			|| { cat $$dir/stack-scan.log; exit 1; }; \
-		grep -q '\[  PASSED  \] 1 test' $$dir/stack-scan.log \
-			|| { cat $$dir/stack-scan.log; printf 'check-stack-levels: the scan did not run at -%s\n' $$level >&2; exit 1; }; \
-		printf 'check-stack-levels: ML-KEM-768 stack scan passes at -%s\n' $$level; \
+		for test in $(STACK_SCAN_TESTS); do \
+			$(MAKE) --no-print-directory BUILD_DIR=$$dir EXTRA_CFLAGS=-$$level \
+				TEST_GATES= $$dir/apps/$$test$(EXE_EXTENSION) > /dev/null || exit 1; \
+			LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/$$test$(EXE_EXTENSION) \
+				--gtest_brief=1 --gtest_filter='$(STACK_SCAN_FILTER)' > $$dir/$$test.log 2>&1 \
+				|| { cat $$dir/$$test.log; exit 1; }; \
+			grep -q '\[  PASSED  \] 1 test' $$dir/$$test.log \
+				|| { cat $$dir/$$test.log; printf 'check-stack-levels: the scan of %s did not run at -%s\n' $$test $$level >&2; exit 1; }; \
+			printf 'check-stack-levels: the %s stack scan passes at -%s\n' $$test $$level; \
+		done; \
 	done
 else
 	@printf 'check-stack-levels: skipped (Linux only)\n'
@@ -1123,6 +1131,8 @@ $(eval $(call fuzz-rule,fuzz_chacha20_poly1305,chacha20_poly1305))
 $(eval $(call fuzz-rule,fuzz_x25519,x25519))
 $(eval $(call fuzz-rule,fuzz_mlkem768_decaps,mlkem768_decaps))
 $(eval $(call fuzz-rule,fuzz_mlkem768_ek,mlkem768_ek))
+$(eval $(call fuzz-rule,fuzz_mldsa_verify,mldsa_verify))
+$(eval $(call fuzz-rule,fuzz_mldsa_sk,mldsa_sk))
 $(eval $(call fuzz-rule,fuzz_ed25519,ed25519))
 $(eval $(call fuzz-rule,fuzz_ecdh_p256,ecdh_p256))
 $(eval $(call fuzz-rule,fuzz_ecdh_p384,ecdh_p384))
@@ -1141,7 +1151,7 @@ $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek mldsa_verify mldsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 
@@ -1217,6 +1227,17 @@ $(ORACLE_MLKEM): examples/mlkem768.c $(ORACLE)/mlkem768_main.c \
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/mlkem768_main.c $@.example.o \
 		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
+# The same for ML-DSA: tools/oracle/mldsa_main.c adds signing with given
+# randomness and signing of a message representative.
+ORACLE_MLDSA := $(APP_DIR)/oracle-mldsa/mldsa$(EXE_EXTENSION)
+
+$(ORACLE_MLDSA): examples/mldsa.c $(ORACLE)/mldsa_main.c \
+		$(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -Dmain=example_main -c $< -o $@.example.o
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/mldsa_main.c $@.example.o \
+		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
+
 check-oracle-aes: $(ORACLE_AES_BINS) ## Hold every AES implementation to OpenSSL and Wycheproof
 	@i=0; \
 	while :; do \
@@ -1277,7 +1298,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) \
-		$(ORACLE_MLKEM) ## Fail if OpenSSL and this library disagree
+		$(ORACLE_MLKEM) $(ORACLE_MLDSA) ## Fail if OpenSSL and this library disagree
 	@GHOTI_ORACLE_REQUIRED=1 GSEC_SHA256_BIN="$(APP_DIR)/examples/sha256$(EXE_EXTENSION)" \
 		GSEC_HASH_BIN="$(APP_DIR)/examples/hash$(EXE_EXTENSION)" \
 		GSEC_HMAC_BIN="$(APP_DIR)/examples/hmac$(EXE_EXTENSION)" \
@@ -1303,6 +1324,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_ECDH_P384_BIN="$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION)" \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
 		GSEC_MLKEM768_BIN="$(ORACLE_MLKEM)" \
+		GSEC_MLDSA_BIN="$(ORACLE_MLDSA)" \
 		$(ORACLE_RUN) openssl,wycheproof,libcrypt -- python3 $(ORACLE)/openssl_kat.py
 
 ####################################################################

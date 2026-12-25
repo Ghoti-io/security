@@ -29,6 +29,7 @@
 #include <ghoti.io/security/ed25519.h>
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/x25519.h>
+#include <ghoti.io/security/mldsa.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/sha1.h>
@@ -42,6 +43,7 @@
 #include <valgrind/memcheck.h>
 
 #include "../../src/aes/aes_impl.h"
+#include "../../src/mldsa/mldsa.h"
 #include "../../src/mlkem/mlkem.h"
 #include "../../src/sha3/sha3.h"
 
@@ -352,6 +354,60 @@ int main(void) {
     gsec_wipe(seed, sizeof seed);
     gsec_wipe(dk, sizeof dk);
     fprintf(stderr, "ct-mlkem: checked\n");
+  }
+  /* ML-DSA, each parameter set. The secrets are the seed, and in signing and
+   * in recovering a public key K, s1, s2 and t0, with rnd. rho, tr, the
+   * message and the public key are public. The signing loop's branch on a
+   * rejected attempt is declared where it is made, and four messages give
+   * both arms of it. */
+  {
+    static unsigned char pk[GSEC_MLDSA87_PK_LEN];
+    static unsigned char sk[GSEC_MLDSA87_SK_LEN];
+    static unsigned char sig[GSEC_MLDSA87_SIG_LEN];
+    const MldsaParams * sets[3] = {&mldsa44_params, &mldsa65_params,
+        &mldsa87_params};
+    const GSEC_Allocator * alloc = gsec_allocator_default();
+    unsigned n;
+
+    for (n = 0; n < 3; n++) {
+      const MldsaParams * p = sets[n];
+      unsigned char xi[32];
+      unsigned char rnd[MLDSA_RND_LEN];
+      unsigned char message[4] = {0, 0, 0, 0};
+      unsigned turn;
+
+      memset(xi, 0x42, sizeof xi);
+      gsec_poison(xi, sizeof xi);
+      if (mldsa_keygen_internal(p, alloc, xi, pk, sk) != GSEC_OK) {
+        return 50;
+      }
+      for (turn = 0; turn < 4; turn++) {
+        memset(rnd, (int)turn, sizeof rnd);
+        gsec_poison(rnd, sizeof rnd);
+        /* K, and everything after tr. */
+        gsec_poison(sk + 32, 32);
+        gsec_poison(sk + 128, p->sk_len - 128);
+        message[0] = (unsigned char)turn;
+        if (mldsa_sign_internal(p, alloc, sk, NULL, 0, message,
+                sizeof message, rnd, sig) != GSEC_OK) {
+          return 51;
+        }
+        gsec_unpoison(sk, p->sk_len);
+        if (mldsa_verify_internal(p, alloc, pk, NULL, 0, message,
+                sizeof message, sig) != GSEC_OK) {
+          return 52;
+        }
+      }
+      gsec_poison(sk + 32, 32);
+      gsec_poison(sk + 128, p->sk_len - 128);
+      if (mldsa_public_internal(p, alloc, sk, pk) != GSEC_OK) {
+        return 53;
+      }
+      gsec_wipe(xi, sizeof xi);
+      gsec_wipe(rnd, sizeof rnd);
+      gsec_wipe(sk, sizeof sk);
+    }
+    fprintf(stderr, "ct-mldsa: checked\n");
   }
   /* AES and GHASH on every implementation this host can run. The
    * instruction paths are opaque to memcheck: it sees a poisoned key go in

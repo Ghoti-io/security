@@ -270,6 +270,44 @@ int main(int argc, char ** argv) {
     gsec_wipe(dk, sizeof dk);
     gsec_wipe(ss, sizeof ss);
   }
+  {
+    static unsigned char pk[GSEC_MLDSA87_PK_LEN];
+    static unsigned char sk[GSEC_MLDSA87_SK_LEN];
+    static unsigned char sig[GSEC_MLDSA87_SIG_LEN];
+    unsigned char seed[GSEC_MLDSA_SEED_LEN] = {1};
+
+    need(gsec_mldsa44_keygen_from_seed(seed, pk, sk), "mldsa44 keygen");
+    RATE("mldsa44 keygen", gsec_mldsa44_keygen_from_seed(seed, pk, sk));
+    /* The signing loop's turns depend on the message, so the message changes
+     * from call to call and the rate is the mean over them. */
+    RATE("mldsa44 sign", (seed[1]++, gsec_mldsa44_sign_deterministic(sk,
+        GSEC_MLDSA44_SK_LEN, seed, sizeof seed, NULL, 0, sig)));
+    need(gsec_mldsa44_sign_deterministic(sk, GSEC_MLDSA44_SK_LEN, seed,
+        sizeof seed, NULL, 0, sig), "mldsa44 sign");
+    RATE("mldsa44 verify", gsec_mldsa44_verify(pk, GSEC_MLDSA44_PK_LEN,
+        seed, sizeof seed, sig, GSEC_MLDSA44_SIG_LEN, NULL, 0));
+    need(gsec_mldsa65_keygen_from_seed(seed, pk, sk), "mldsa65 keygen");
+    RATE("mldsa65 keygen", gsec_mldsa65_keygen_from_seed(seed, pk, sk));
+    /* The signing loop's turns depend on the message, so the message changes
+     * from call to call and the rate is the mean over them. */
+    RATE("mldsa65 sign", (seed[1]++, gsec_mldsa65_sign_deterministic(sk,
+        GSEC_MLDSA65_SK_LEN, seed, sizeof seed, NULL, 0, sig)));
+    need(gsec_mldsa65_sign_deterministic(sk, GSEC_MLDSA65_SK_LEN, seed,
+        sizeof seed, NULL, 0, sig), "mldsa65 sign");
+    RATE("mldsa65 verify", gsec_mldsa65_verify(pk, GSEC_MLDSA65_PK_LEN,
+        seed, sizeof seed, sig, GSEC_MLDSA65_SIG_LEN, NULL, 0));
+    need(gsec_mldsa87_keygen_from_seed(seed, pk, sk), "mldsa87 keygen");
+    RATE("mldsa87 keygen", gsec_mldsa87_keygen_from_seed(seed, pk, sk));
+    /* The signing loop's turns depend on the message, so the message changes
+     * from call to call and the rate is the mean over them. */
+    RATE("mldsa87 sign", (seed[1]++, gsec_mldsa87_sign_deterministic(sk,
+        GSEC_MLDSA87_SK_LEN, seed, sizeof seed, NULL, 0, sig)));
+    need(gsec_mldsa87_sign_deterministic(sk, GSEC_MLDSA87_SK_LEN, seed,
+        sizeof seed, NULL, 0, sig), "mldsa87 sign");
+    RATE("mldsa87 verify", gsec_mldsa87_verify(pk, GSEC_MLDSA87_PK_LEN,
+        seed, sizeof seed, sig, GSEC_MLDSA87_SIG_LEN, NULL, 0));
+    gsec_wipe(sk, sizeof sk);
+  }
   RATE("pbkdf2-sha256 10000, 8-byte pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, key,
       8, nonce, 16, 10000, tag, 32, NULL));
   RATE("pbkdf2-sha256 1000, 1 KiB pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, input,

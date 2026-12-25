@@ -42,9 +42,9 @@ PATTERNS = [
         r"\(uint(?:32|64)_t\)\(\w+ [<>] [\w>.\[\]-]+\)")),
     # A division or remainder by the ML-KEM modulus. A divide instruction's
     # time depends on its operands on many processors, and memcheck reports
-    # no such instruction, so ML-KEM reduces and divides by multiplication.
+    # no such instruction, so ML-KEM and ML-DSA reduce and divide by multiplication.
     ("divide by q", re.compile(
-        r"[/%]=?\s*\(?\s*(?:Q|MLKEM_Q|3329u?)\b")),
+        r"[/%]=?\s*\(?\s*(?:Q|MLKEM_Q|MLDSA_Q|3329u?|8380417u?)\b")),
 ]
 
 # The file a pattern is the subject of rather than a defect in.
@@ -69,6 +69,8 @@ PLANT = [
     ("divide by q", "r = (x << d) % (Q);"),
     ("divide by q", "x %= 3329u;"),
     ("divide by q", "return y / MLKEM_Q;"),
+    ("divide by q", "t = x % MLDSA_Q;"),
+    ("divide by q", "t = x / 8380417u;"),
 ]
 
 

@@ -27,8 +27,8 @@
  * across the suite means an allocator written for any library works with all
  * of them.
  *
- * No function here takes one. Argon2 and scrypt are the only calls that
- * allocate, they use ::gsec_allocator_default, and they free everything
+ * No function here takes one. Argon2, scrypt and ML-DSA are the only calls
+ * that allocate, they use ::gsec_allocator_default, and they free everything
  * before they return.
  */
 

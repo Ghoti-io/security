@@ -118,6 +118,7 @@ COVERED = (
     "rsa_pkcs1_v15", "rsa_oaep",
     "scrypt", "bcrypt", "argon2",
     "mlkem768",
+    "mldsa44", "mldsa65", "mldsa87",
 )
 SEEN = set()
 
@@ -2717,6 +2718,295 @@ def diff_mlkem():
         print("mlkem768 openssl both ways, 3 key pairs each, and %s changed "
             "ciphertexts per key, each rejected to the same key by both"
             % len(MLKEM_FLIPS))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return diff_mldsa()
+
+
+# ML-DSA, the three parameter sets. Wycheproof's nine files run through the
+# library, by way of tools/oracle/mldsa_main.c, which adds signing with given
+# randomness and of a message representative to the example program; the
+# public keys and seed-form private keys those files give in DER are also
+# held to the RFC 9881 framing this script builds. Then OpenSSL and this
+# library work from each other's keys: the same key pair from the same seed,
+# the same deterministic signature, and each verifying the other's hedged one.
+MLDSA_SETS = (
+    # set, arc under 2.16.840.1.101.3.4.3, pk, sk, sig
+    (44, 17, 1312, 2560, 2420),
+    (65, 18, 1952, 4032, 3309),
+    (87, 19, 2592, 4896, 4627),
+)
+MLDSA_KINDS = ("verify", "sign_seed", "sign_noseed")
+MLDSA_MINIMUMS = {
+    (44, "verify"): 180, (44, "sign_seed"): 86, (44, "sign_noseed"): 73,
+    (65, "verify"): 210, (65, "sign_seed"): 105, (65, "sign_noseed"): 78,
+    (87, "verify"): 241, (87, "sign_seed"): 96, (87, "sign_noseed"): 69,
+}
+MLDSA_ROUNDS = 3
+
+
+def mldsa_algorithm(arc):
+    return der(0x30, bytes.fromhex("06096086480165030403") + bytes([arc]))
+
+
+def mldsa_spki(arc, pk):
+    """SubjectPublicKeyInfo (RFC 9881 section 4): the raw public key, no
+    parameters."""
+    return der(0x30, mldsa_algorithm(arc) + der(0x03, b"\0" + pk))
+
+
+def mldsa_pkcs8(arc, form):
+    """PKCS#8 around one of RFC 9881 section 6's three private key forms,
+    already encoded."""
+    return der(0x30, der(0x02, b"\0") + mldsa_algorithm(arc)
+        + der(0x04, form))
+
+
+def mldsa_run(binary, *args):
+    proc = subprocess.run([binary] + [str(a) if a != "" else "-"
+        for a in args], capture_output=True, text=True)
+    return proc.returncode, proc.stdout.split()
+
+
+def mldsa_wycheproof_case(binary, bits, kind, group, case):
+    """One case. Returns an error string, or None."""
+    valid = case["result"] == "valid"
+    flags = case.get("flags", [])
+    if case["result"] not in ("valid", "invalid"):
+        return "result %s" % case["result"]
+    ctx = case.get("ctx", "")
+    if kind == "verify":
+        code, out = mldsa_run(binary, bits, "verify", group["publicKey"],
+            case["msg"], case["sig"], ctx)
+        if valid:
+            return None if code == 0 and out == ["verified"] \
+                else "a valid signature exited %s" % code
+        if set(flags) & {"IncorrectPublicKeyLength",
+                "IncorrectSignatureLength", "InvalidContext"}:
+            want = (1,)
+        elif "InvalidHintsEncoding" in flags:
+            want = (4,)
+        elif "InfinityNormViolation" in flags:
+            want = (5,)
+        else:
+            want = (4, 5)
+        return None if code in want else "exited %s, not %s" % (code, want)
+    if kind == "sign_seed":
+        if len(group["privateSeed"]) != 64:
+            # A group of its own for each wrong length; there is no key.
+            if valid:
+                return "a valid seed of %s bytes" % (
+                    len(group["privateSeed"]) // 2)
+            code, keys = mldsa_run(binary, bits, "seed", group["privateSeed"])
+            return None if code == 1 and not keys \
+                else "a seed of a wrong length exited %s" % code
+        code, keys = mldsa_run(binary, bits, "seed", group["privateSeed"])
+        if code != 0 or len(keys) != 2 or \
+                not compare.hex_equal(keys[0], group["publicKey"]):
+            return "the seed's key pair exited %s or differs" % code
+        sk = keys[1]
+    else:
+        sk = group["privateKey"] if "privateKey" in group \
+            else case["privateKey"]
+    if "Internal" in flags:
+        code, out = mldsa_run(binary, bits, "sign-mu", sk, case["mu"],
+            case.get("rnd", "00" * 32))
+    elif "Randomized" in flags:
+        code, out = mldsa_run(binary, bits, "sign-rnd", sk, case["msg"], ctx,
+            case["rnd"])
+    else:
+        code, out = mldsa_run(binary, bits, "sign-det", sk, case["msg"], ctx)
+    if not valid:
+        want = 4 if "InvalidPrivateKey" in flags else 1
+        return None if code == want else "exited %s, not %s" % (code, want)
+    if code != 0 or len(out) != 1 or \
+            not compare.hex_equal(out[0], case["sig"]):
+        return "signing exited %s or gave another signature" % code
+    return None
+
+
+def mldsa_wycheproof(binary):
+    for bits, arc, pk_len, _, _ in MLDSA_SETS:
+        for kind in MLDSA_KINDS:
+            name = "mldsa_%s_%s_test.json" % (bits, kind)
+            if check_wycheproof_file("/opt/wycheproof/testvectors_v1/" + name,
+                    "testvectors_v1/" + name):
+                return 1
+            data = load_wycheproof(name)
+            if data is None:
+                return 1
+            checked = 0
+            for group in data["testGroups"]:
+                framed = group.get("publicKeyDer")
+                if framed and len(group["publicKey"]) == 2 * pk_len and \
+                        bytes.fromhex(framed) != mldsa_spki(arc,
+                            bytes.fromhex(group["publicKey"])):
+                    sys.stderr.write("%s: publicKeyDer is framed another "
+                        "way\n" % name)
+                    return 1
+                framed = group.get("privateKeyPkcs8")
+                if framed and bytes.fromhex(framed) != mldsa_pkcs8(arc,
+                        der(0x80, bytes.fromhex(group["privateSeed"]))):
+                    sys.stderr.write("%s: privateKeyPkcs8 is framed another "
+                        "way\n" % name)
+                    return 1
+                for case in group["tests"]:
+                    error = mldsa_wycheproof_case(binary, bits, kind, group,
+                        case)
+                    if error:
+                        sys.stderr.write("mldsa%s %s tc %s: %s\n" % (
+                            bits, name, case["tcId"], error))
+                        return 1
+                    checked += 1
+            print("mldsa%s wycheproof %s: %s cases, all passed" % (
+                bits, name, checked))
+            if not enough(name, checked, MLDSA_MINIMUMS[(bits, kind)]):
+                return 1
+    return 0
+
+
+def mldsa_openssl_round(binary, scratch, sizes, round_number):
+    """One key pair from each side. Returns an error string, or None."""
+    bits, arc, pk_len, sk_len, sig_len = sizes
+
+    def run(argv):
+        return subprocess.run(oracle_env.command("openssl", argv,
+            scratch=scratch), capture_output=True)
+
+    def path(name):
+        return os.path.join(scratch, "%s-%s-%s" % (name, bits, round_number))
+
+    def write(name, data):
+        with open(path(name), "wb") as handle:
+            handle.write(data)
+        return path(name)
+
+    def read(name):
+        with open(path(name), "rb") as handle:
+            return handle.read()
+
+    message = os.urandom(1 + 997 * round_number)
+    context = ("", "ghoti", "c" * 255)[round_number % 3]
+    message_path = write("msg", message)
+    context_opt = ["-pkeyopt", "context-string:" + context] if context else []
+
+    # OpenSSL generates; this library makes the same pair from its seed.
+    made = run(["openssl", "genpkey", "-algorithm", "ML-DSA-%s" % bits,
+        "-out", path("key")])
+    if made.returncode != 0:
+        return "openssl genpkey: " + made.stderr.decode("utf-8", "replace")
+    shown = run(["openssl", "pkey", "-in", path("key"), "-noout", "-text"])
+    if shown.returncode != 0:
+        return "openssl pkey -text failed"
+    text = shown.stdout.decode("utf-8", "replace")
+    seed = openssl_text_block(text, "seed")
+    pk = openssl_text_block(text, "pub")
+    sk = openssl_text_block(text, "priv")
+    if seed is None or pk is None or sk is None or len(seed) != 32 or \
+            len(pk) != pk_len or len(sk) != sk_len:
+        return "openssl did not print an ML-DSA-%s key" % bits
+    code, keys = mldsa_run(binary, bits, "seed", seed.hex())
+    if code != 0 or len(keys) != 2 or \
+            not compare.hex_equal(keys[0], pk.hex()) or \
+            not compare.hex_equal(keys[1], sk.hex()):
+        return "OpenSSL's seed gives another key pair here (%s)" % code
+    code, out = mldsa_run(binary, bits, "public", sk.hex())
+    if code != 0 or len(out) != 1 or not compare.hex_equal(out[0], pk.hex()):
+        return "the public key recovered from OpenSSL's sk differs (%s)" % code
+    # OpenSSL signs, hedged; this library verifies.
+    signed = run(["openssl", "pkeyutl", "-sign", "-inkey", path("key"),
+        "-rawin", "-in", message_path, "-out", path("sig")] + context_opt)
+    if signed.returncode != 0:
+        return "openssl sign: " + signed.stderr.decode("utf-8", "replace")
+    theirs = read("sig")
+    code, out = mldsa_run(binary, bits, "verify", pk.hex(), message.hex(),
+        theirs.hex(), context.encode().hex())
+    if code != 0:
+        return "OpenSSL's signature does not verify here (%s)" % code
+    changed = bytearray(theirs)
+    changed[len(changed) // 2] ^= 1
+    code, out = mldsa_run(binary, bits, "verify", pk.hex(), message.hex(),
+        bytes(changed).hex(), context.encode().hex())
+    if code not in (4, 5):
+        return "a changed signature of OpenSSL's exited %s" % code
+    # The deterministic signatures are the same bytes.
+    signed = run(["openssl", "pkeyutl", "-sign", "-inkey", path("key"),
+        "-rawin", "-in", message_path, "-out", path("det"),
+        "-pkeyopt", "deterministic:1"] + context_opt)
+    if signed.returncode != 0:
+        return "openssl sign: " + signed.stderr.decode("utf-8", "replace")
+    code, out = mldsa_run(binary, bits, "sign-det", sk.hex(), message.hex(),
+        context.encode().hex())
+    if code != 0 or len(out) != 1 or \
+            not compare.hex_equal(out[0], read("det").hex()):
+        return "the deterministic signatures differ (%s)" % code
+    # This library generates and signs; OpenSSL reads and verifies.
+    code, ours = mldsa_run(binary, bits, "keygen")
+    if code != 0 or len(ours) != 3:
+        return "keygen exited %s" % code
+    seed, pk, sk = (bytes.fromhex(x) for x in ours)
+    spki = write("spki", mldsa_spki(arc, pk))
+    forms = (
+        ("seed", der(0x80, seed)),
+        ("expandedKey", der(0x04, sk)),
+        ("both", der(0x30, der(0x04, seed) + der(0x04, sk))),
+    )
+    code, out = mldsa_run(binary, bits, "sign", sk.hex(), message.hex(),
+        context.encode().hex())
+    if code != 0 or len(out) != 1:
+        return "sign exited %s" % code
+    write("ours", bytes.fromhex(out[0]))
+    verify = ["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
+        "-inkey", spki, "-rawin", "-sigfile", path("ours")] + context_opt
+    if run(verify + ["-in", message_path]).returncode != 0:
+        return "OpenSSL refuses our signature"
+    if run(verify + ["-in", write("other", message + b"x")]).returncode == 0:
+        return "OpenSSL accepts our signature over another message"
+    for name, form in forms:
+        key = write("pk8-" + name, mldsa_pkcs8(arc, form))
+        shown = run(["openssl", "pkey", "-inform", "DER", "-in", key,
+            "-noout", "-text"])
+        if shown.returncode != 0:
+            return "openssl refuses our %s key: %s" % (
+                name, shown.stderr.decode("utf-8", "replace"))
+        text = shown.stdout.decode("utf-8", "replace")
+        if openssl_text_block(text, "pub") != pk or \
+                openssl_text_block(text, "priv") != sk:
+            return "OpenSSL reads another key pair from our %s form" % name
+        signed = run(["openssl", "pkeyutl", "-sign", "-keyform", "DER",
+            "-inkey", key, "-rawin", "-in", message_path, "-out",
+            path("det-" + name), "-pkeyopt", "deterministic:1"]
+            + context_opt)
+        if signed.returncode != 0:
+            return "openssl sign with our %s key failed" % name
+        code, out = mldsa_run(binary, bits, "sign-det", sk.hex(),
+            message.hex(), context.encode().hex())
+        if code != 0 or len(out) != 1 or not compare.hex_equal(out[0],
+                read("det-" + name).hex()):
+            return "the deterministic signatures differ for our key"
+    return None
+
+
+def diff_mldsa():
+    saw("mldsa44", "mldsa65", "mldsa87")
+    binary = os.environ.get("GSEC_MLDSA_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_MLDSA_BIN is not set\n")
+        return 1
+    if mldsa_wycheproof(binary):
+        return 1
+    scratch = tempfile.mkdtemp(prefix="gsec-mldsa-")
+    try:
+        for sizes in MLDSA_SETS:
+            for round_number in range(MLDSA_ROUNDS):
+                error = mldsa_openssl_round(binary, scratch, sizes,
+                    round_number)
+                if error:
+                    sys.stderr.write("mldsa%s openssl: %s\n" % (
+                        sizes[0], error))
+                    return 1
+            print("mldsa%s openssl both ways, %s key pairs each way"
+                % (sizes[0], MLDSA_ROUNDS))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return finish()

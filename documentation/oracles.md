@@ -163,6 +163,21 @@ and as a PKCS#8 key in its expanded form. OpenSSL reading the encapsulation key
 inside that decapsulation key back as the one this library wrote is part of the
 check.
 
+ML-DSA runs Wycheproof's nine ML-DSA files (verify, sign from a seed, and sign
+from an expanded key, for each parameter set), each hashed in `CORPUS`. The
+helper is `examples/mldsa.c` linked with `tools/oracle/mldsa_main.c`, which
+adds signing with given randomness and of a message representative. Every case
+is asked and must pass, and a refusal must be the right one: a wrong length or
+a context too long as `GSEC_ERR_INVALID`, a bad hint encoding or private key
+as `GSEC_ERR_CORRUPT`, a z out of bounds as `GSEC_ERR_MISMATCH`. The DER
+public keys and seed-form private keys in those files are compared with the
+RFC 9881 framing the script builds. Then, for each set, three key pairs each
+way with OpenSSL: from a seed OpenSSL drew, this library makes the same public
+and private key, the same deterministic signature, and each verifies the
+other's hedged one; and OpenSSL reads this library's key in the seed,
+expandedKey and both forms, makes the same deterministic signature with each,
+and accepts this library's hedged signature and not one over another message.
+
 A host-mode run (`GHOTI_ORACLE=host`) uses the `openssl` on `PATH` and still
 requires the version string. It is a way to run the probe without a
 container. It is not a second pin: the container is the one `check-oracle`
@@ -181,11 +196,12 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_oaep`, `rsaes_pkcs1`, and `mlkem768` each have a file;
+`rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mldsa44`, `mldsa65` and `mldsa87` each
+have a file;
 `mlkem768_tr1` is NIST's revised ML-KEM set, run beside it. So do `sha3_256`,
 `sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
 hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
-They and the ML-KEM files are NIST's ACVP sets, converted by
+They and the ML-KEM and ML-DSA files are NIST's ACVP sets, converted by
 `tools/acvp_vec.py`, whose header in each file names the ACVP-Server commit
 and the SHA-256 of each JSON file it read. `sha512_256_cavp.vec` is a second
 file for SHA-512/256: NIST's CAVP short messages, 33 of its 128 long ones, and

@@ -34,6 +34,10 @@ blinding does not change the signature bytes. The PSS salt is the
 caller's. ML-KEM-768 is FIPS 203: key generation, encapsulation and
 decapsulation, with the input checks of section 7 on every call and implicit
 rejection in constant time. Its caller is TLS 1.3's X25519MLKEM768 group.
+ML-DSA-44, -65 and -87 are FIPS 204: pure ML-DSA, hedged or deterministic,
+with a context string. Its callers are X.509 certificates (RFC 9881) and TLS
+1.3's mldsa44, mldsa65 and mldsa87 signature schemes (draft-ietf-tls-mldsa),
+in the `certificate` and `tls` libraries.
 A modulus past 4096 bits is rejected. The primitive
 registry in `tools/oracle/primitives.txt` is the list of what may be
 declared, and it now holds no `pending` row. The phases in section 7 are
@@ -94,8 +98,10 @@ phases that allocate.
 
 ### The stack an embedder has to have
 
-Everything but `scrypt` and `argon2` works in automatic storage, so the
-cost is stack rather than heap, and the RSA private path is the deep one.
+Everything but `scrypt`, `argon2` and ML-DSA works in automatic storage, so the
+cost is stack rather than heap (ML-DSA's matrix and vectors, 112 KiB for an
+ML-DSA-87 signature, come from the default allocator, and are
+wiped before they are freed), and the RSA private path is the deep one.
 Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 9,984 bytes in one
 frame, most of it the window table, `rsa_blinded` 6,896,
 `gsec_rsa_private_pss_sign` 4,000, `gsec_rsa_oaep_mgf_decrypt` 3,360. The
@@ -159,6 +165,10 @@ crash rather than a silent corruption.
 | `gsec_mlkem768_keygen` | FIPS 203 ML-KEM-768 key generation, with d and z from the kernel generator. The encapsulation key is 1184 bytes and the decapsulation key 2400. Outputs that overlap are `GSEC_ERR_INVALID`; a generator failure is `GSEC_ERR_IO`. Both outputs are wiped on any failure. |
 | `gsec_mlkem768_encaps` | Encapsulation to a peer's key, with m from the kernel generator: a 1088-byte ciphertext and a 32-byte shared secret. A key of the wrong length is `GSEC_ERR_INVALID`, and one with a coefficient not below q (the modulus check of section 7.2) is `GSEC_ERR_CORRUPT`. Neither output may overlap the key or the other output (`GSEC_ERR_INVALID`, and the key is left as it was); both are wiped on any other failure. The key is copied once, and the copy is what is checked and used. |
 | `gsec_mlkem768_decaps` | Decapsulation. A key or ciphertext of the wrong length is `GSEC_ERR_INVALID`; a key whose stored hash is not the hash of its encapsulation key (section 7.3) is `GSEC_ERR_CORRUPT`. A ciphertext that does not re-encrypt is not an error: the result is the implicit-rejection key J(z ‖ c), chosen by a mask, so neither the return value nor the time says which. The output may not overlap either input (`GSEC_ERR_INVALID`, and the input is left as it was); it is wiped on any other failure. |
+| `gsec_mldsa44_keygen`, `_keygen_from_seed` (and `65`, `87`) | FIPS 204 key generation from a 32-byte seed, drawn from the kernel generator or given. `keygen` returns the seed, which is the form of the private key to store (RFC 9881 section 6). The public and private keys are 1312 and 2560 bytes (44), 1952 and 4032 (65), 2592 and 4896 (87). |
+| `gsec_mldsa44_public` (and `65`, `87`) | Checks an expanded private key against itself (s1 and s2 in range, t0 and tr the ones the rest gives) and recovers its public key. A key that fails is `GSEC_ERR_CORRUPT`. Nothing in the key ties K to the rest, so no check sees a changed K. |
+| `gsec_mldsa44_sign`, `_sign_deterministic` (and `65`, `87`) | FIPS 204 ML-DSA.Sign with a context of at most 255 bytes: hedged with 32 bytes from the kernel generator, or with none. The signature is 2420, 3309 or 4627 bytes. A coefficient of s1 or s2 out of range is `GSEC_ERR_CORRUPT`; t0 and tr are not checked here. No output may overlap an input; a failure wipes the signature. |
+| `gsec_mldsa44_verify` (and `65`, `87`) | ML-DSA.Verify. A wrong length, or a context past 255 bytes, is `GSEC_ERR_INVALID`; a hint that is not the one encoding of a hint (algorithm 21) is `GSEC_ERR_CORRUPT`; a coefficient of z at or above gamma1 - beta, or a challenge that does not match, is `GSEC_ERR_MISMATCH`. |
 | `gsec_allocator_default` | cutil's default allocator. |
 | `gsec_limits_default` | Fills the default caps. NULL is ignored. |
 | `gsec_result_string` | Static string, including for a value outside the enum. |
@@ -369,8 +379,8 @@ where the branch the source wrote stays a branch, and each of those three is
 reported there. A table indexed by a secret byte and an early exit from the
 ciphertext comparison are reported at both levels. memcheck also says
 nothing about a division, whose time depends on its operands on many
-processors; `check-secret` refuses a division or remainder by q anywhere
-under `src/`, and ML-KEM divides by multiplying.
+processors; `check-secret` refuses a division or remainder by either q anywhere
+under `src/`, and ML-KEM and ML-DSA divide by multiplying.
 
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
 from the caller, and section 3.3 keeps them for testing; they are hidden in
@@ -484,8 +494,56 @@ draw of m, the one moment between check and use it can reach).
 A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
 key), is wiped by its caller after that use. The combination of this shared
 secret with X25519's is the TLS library's, not this one's. ML-KEM-512 and
-ML-KEM-1024 are not here, and neither is ML-DSA: none has a caller, and each
-would arrive as a registry row of its own.
+ML-KEM-1024 are not here: neither has a caller, and each would arrive as a
+registry row of its own.
+
+### How ML-DSA is built
+
+Each step is the algorithm of the same name in FIPS 204, written from its
+pseudocode. A coefficient is a `uint32_t` held in [0, q) between operations.
+A product is reduced by Montgomery reduction, with one factor of a pointwise
+product in Montgomery form; `Power2Round` shifts, and `Decompose` divides by
+2*gamma2 by multiplying by its reciprocal, which the unit test compares with
+the definition for every value below q. Nothing divides by q. SHAKE is the
+library's own, the one ML-KEM uses.
+
+The branches and addresses that depend on a secret are the ones the standard
+has: rejection sampling of s1 and s2, which shows how many half bytes were
+rejected and not which values were kept; the challenge sampled from c-tilde,
+which is a hash of the message representative and the commitment; and whether
+an attempt of the signing loop was rejected. Each is declared to the
+constant-time gate where it is made, and everything else is held to it. The
+number of attempts, and so the time of a signature, varies with the key and
+the message, as the standard describes. Each of the loop's two branches takes
+one bit, folded from all the checks before it, so a rejection does not say
+which coefficient caused it.
+
+A check that almost never decides an attempt on its own cannot be tested by
+signing at random: the hint count and the bound on c t0 are each tested with a
+message found by search, for which that check alone refuses an attempt.
+
+Signing and key generation wipe their working memory before freeing it, wipe
+their secret locals by name, and clear 4 KiB below their own frames.
+`tests/unit/test_mldsa.cpp` runs key generation, a signature and public-key
+recovery on a painted stack and looks for the seed, rho', K, rho'', the packed
+s1 and s2, and the first polynomials of s1 and y.
+
+Verification checks, in this order: the lengths, the encoding of the hint, the
+bound on z, and the challenge. Every byte string of the right length is a
+public key: the standard defines no check of one.
+
+There is no HashML-DSA, the pre-hash variant of section 5.4. RFC 9881 section
+8.3 forbids it in certificates and CRLs, and TLS 1.3 uses pure ML-DSA. There
+is no public call for an external message representative (mu). Both exist
+internally only as far as the test vectors need: the signing and verification
+of mu.
+
+The encodings around a key are not here. `certificate` owns the object
+identifiers (2.16.840.1.101.3.4.3.17, .18 and .19, with no parameters), the
+SubjectPublicKeyInfo, whose bit string is the raw public key, and the three
+private-key forms of RFC 9881: `seed` goes to `_keygen_from_seed`,
+`expandedKey` to `_public`, and `both` is consistent when the expanded key of
+the seed is `gsec_equal` to the other, which section 6 says to check.
 
 ### Where the representations come from
 
@@ -565,7 +623,17 @@ decapsulation seeds are an honest and a rejected ciphertext under keyGen
 vector 26's seeds; the key seeds are a valid and an over-modulus key from the
 ACVP encapsulation-key-check set, each after the m of encapsulation vector 26.
 
-Each harness has one hand-built seed, named `*.seed` and derived from the
+The ML-DSA harnesses are replayed the same way
+(`tests/unit/test_fuzz_mldsa.cpp`), with one seed per parameter set each.
+`fuzz_mldsa_verify` reads a public key, a signature, a context and a message,
+decides the lengths, the hint encoding and the bound on z itself, and traps
+unless verification refuses each with its code, and unless a signature that
+verifies fails over the message with a byte added. `fuzz_mldsa_sk` reads a
+private key, decides the range of s1 and s2 itself, and traps unless public-key
+recovery and signing refuse a bad one, and unless a recovered public key
+verifies what its private key signs.
+
+Each ML-KEM harness has one hand-built seed, named `*.seed` and derived from the
 vectors. `make fuzz-run-<name>` hands that
 directory to libFuzzer as its corpus, so a campaign writes its own units
 there too; `tests/fuzz/corpus/.gitignore` tracks the seeds and ignores
@@ -612,6 +680,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 16 | Encrypted PKCS#8, PKCS#12, a CRL, a basic OCSP response, and certificate issuance are implemented | What a caller holding a key file and checking a chain needs. PBES2 with AES for a new key or bag; PBES1 and the PKCS#12 PBE schemes are opened so an old file can be read, which is why RC2 and two-key Triple DES are public. **Moved to the `certificate` library on 2026-10-06** |
 | 17 | ML-KEM-768 is implemented | TLS 1.3's X25519MLKEM768 group. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
 | 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
+| 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

@@ -46,6 +46,9 @@ rsa_private	implemented	openssl	tests/data/vectors/rsa_private.vec
 rsa_pkcs1_v15	implemented	openssl	tests/data/vectors/rsaes_pkcs1.vec
 rsa_oaep	implemented	wycheproof	tests/data/vectors/rsa_oaep.vec
 mlkem768	implemented	nist	tests/data/vectors/mlkem768.vec
+mldsa44	implemented	nist	tests/data/vectors/mldsa44.vec
+mldsa65	implemented	nist	tests/data/vectors/mldsa65.vec
+mldsa87	implemented	nist	tests/data/vectors/mldsa87.vec
 
 # Not now. x448 stays excluded so the foundation check still has a plant.
 aes_cbc	implemented	openssl	tests/data/vectors/aes_cbc.vec

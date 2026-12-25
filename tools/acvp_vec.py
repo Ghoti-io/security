@@ -12,7 +12,8 @@
 
     acvp_vec.py <kind> <internalProjection.json> <commit> > tests/data/vectors/<file>.vec
 
-kind is sha3_256, sha3_512, shake128, shake256, mlkem768 or mlkem768_tr1.
+kind is sha3_256, sha3_512, shake128, shake256, mlkem768, mlkem768_tr1,
+mldsa44, mldsa65 or mldsa87.
 The JSON is gen-val/json-files/<set>/internalProjection.json from
 github.com/usnistgov/ACVP-Server at <commit>; its SHA-256 goes into the
 file's header beside the commit, so the file names exactly what it was made
@@ -26,6 +27,12 @@ What is left out is said in the header, with the count:
   counter for them to reach, and ML-KEM-768 never hashes more than the
   1,184 bytes of an encapsulation key.
 - Every ML-KEM case whose parameter set is not ML-KEM-768.
+- Each ML-DSA file takes the cases of its own parameter set, and leaves out
+  the pre-hash (HashML-DSA) ones, which this library does not have.
+
+An ML-DSA key pair and an ML-DSA signature that the library has to produce are
+written as their SHA3-256, which compares them as exactly as the bytes would
+and keeps the files a fraction of the size.
 
 SHAKE outputs whose length is not a whole number of bytes are kept: the
 ACVP hex puts the last byte's remaining bits at its top, and the test
@@ -43,6 +50,9 @@ SETS = {
     "shake256": "SHAKE-256-FIPS202",
     "mlkem768": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
     "mlkem768_tr1": "ML-KEM-encapDecap-FIPS203-tr1",
+    "mldsa44": "ML-DSA-44",
+    "mldsa65": "ML-DSA-65",
+    "mldsa87": "ML-DSA-87",
 }
 
 
@@ -149,6 +159,59 @@ def mlkem_cases(data, tr1):
     return kept, other, out
 
 
+def sha3(text):
+    return hashlib.sha3_256(bytes.fromhex(hexs(text))).hexdigest()
+
+
+def mldsa_cases(data, wanted):
+    """The cases of one parameter set from a keyGen, sigGen or sigVer file."""
+    out = []
+    kept = 0
+    other = 0
+    prehash = 0
+    mode = data["mode"]
+    for group in data["testGroups"]:
+        if group["parameterSet"] != wanted:
+            other += len(group["tests"])
+            continue
+        if group.get("preHash") == "preHash":
+            prehash += len(group["tests"])
+            continue
+        form = ""
+        if group.get("signatureInterface") == "internal":
+            form = "-mu" if group["externalMu"] else "-internal"
+        for case in group["tests"]:
+            out.append("")
+            out.append("case %s%s-%d" % (mode, form, case["tcId"]))
+            if mode == "keyGen":
+                out += ["kind keygen", "seed %s" % hexs(case["seed"]),
+                        "pk_sha3 %s" % sha3(case["pk"]),
+                        "sk_sha3 %s" % sha3(case["sk"])]
+                kept += 1
+                continue
+            sign = mode == "sigGen"
+            out.append("kind %s%s" % ("sign" if sign else "verify", form))
+            out.append("sk %s" % hexs(case["sk"]) if sign
+                       else "pk %s" % hexs(case["pk"]))
+            if form == "-mu":
+                out.append("mu %s" % hexs(case["mu"]))
+            else:
+                out.append("msg %s" % (hexs(case["message"]) or "-"))
+            if not form:
+                out.append("ctx %s" % (hexs(case["context"]) or "-"))
+            if sign:
+                if "rnd" in case:
+                    out.append("rnd %s" % hexs(case["rnd"]))
+                out.append("sig_sha3 %s" % sha3(case["signature"]))
+            else:
+                out.append("sig %s" % (hexs(case["signature"]) or "-"))
+                out.append("expect %s" %
+                           ("ok" if case["testPassed"] else "refused"))
+                out.append("# %s" % case["reason"])
+            kept += 1
+    return kept, other, prehash, out
+
+
 def main(argv):
     if len(argv) < 4 or argv[1] not in SETS:
         sys.stderr.write(__doc__)
@@ -175,6 +238,19 @@ def main(argv):
             body += b
         notes = ["%d cases; %d for ML-KEM-512 and ML-KEM-1024 left out."
                  % (kept, other)]
+    elif kind.startswith("mldsa"):
+        body = []
+        kept = 0
+        other = 0
+        prehash = 0
+        for data in datas:
+            k, o, p, b = mldsa_cases(data, SETS[kind])
+            kept += k
+            other += o
+            prehash += p
+            body += b
+        notes = ["%d cases; %d pre-hash and %d of the other parameter sets "
+                 "left out." % (kept, prehash, other)]
     else:
         if len(datas) != 1:
             raise SystemExit("one file for a hash set")
