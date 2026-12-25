@@ -959,7 +959,9 @@ ASAN_DEPFILES := $(ASAN_LIBOBJECTS:.o=.d) \
 ASAN_ARCHIVE := $(ASAN_APP_DIR)/$(STATIC_TARGET)
 ASAN_SECLIBRARY := -Wl,--whole-archive $(ASAN_ARCHIVE) -Wl,--no-whole-archive $(CUTIL_LIBS)
 ASAN_CFLAGS := $(CFLAGS) -U_FORTIFY_SOURCE $(ASAN_UBSAN_FLAGS) -DGSEC_BUILD
-ASAN_CXXFLAGS := $(CXXFLAGS) $(ASAN_UBSAN_FLAGS)
+# GSEC_TEST_ASAN tells a test that it is an ASan build: the stack-residue scans
+# skip there, because ASan moves locals off the stack they read.
+ASAN_CXXFLAGS := $(CXXFLAGS) $(ASAN_UBSAN_FLAGS) -DGSEC_TEST_ASAN
 ASAN_LDFLAGS := $(LDFLAGS) $(ASAN_UBSAN_FLAGS)
 ifeq ($(UNAME_S), Linux)
 	ASAN_CFLAGS += -fPIC
