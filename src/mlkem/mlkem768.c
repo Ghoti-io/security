@@ -67,11 +67,12 @@
  * name reaches (spilled temporaries, and at -O0 every scalar a loop kept,
  * products of secret coefficients among them). Its own locals are wiped by
  * name. The size is what the stack test shows: it fails when the deepest
- * kilobyte a call reached is not zero, which it is not at 3 KiB at -O0 and
- * -O2 with GCC 16 (the re-encryption under decapsulation goes deepest), and
- * it passes at 4 KiB at -O0, -O1 and -O2. A compiler that builds deeper
- * frames fails that test rather than leaving residue unseen. */
-#define MLKEM_SCRUB_BYTES 4096u
+ * kilobyte a call reached is not zero. On x86-64 with GCC 16 and Clang 19
+ * that happened at 4096 bytes (GCC at -O3, Clang at -O2 and -O3, where a
+ * piece of e2's sampling stayed behind) and at 4608 (Clang at -O3), and not
+ * at 5120; this is that with a kilobyte to spare. A compiler that builds
+ * deeper frames fails that test rather than leaving residue unseen. */
+#define MLKEM_SCRUB_BYTES 6144u
 
 typedef struct {
   uint16_t c[256];

@@ -1023,14 +1023,15 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # The stack-residue scans look for secrets the compiler copied where no wipe
 # by name reaches, and what the compiler copies depends on the optimization
 # level: a copy of z that GCC made at -O1 was found by no build `make test`
-# then ran. So `make test` also builds the library and the tests that scan at
-# -O0 and at -O1, each in a tree of its own (the release tree is -O2), and
+# then ran; and at -O3 GCC's frames under ML-KEM were deeper than the clear
+# below them. So `make test` also builds the library and the tests that scan at
+# -O0, -O1 and -O3, each in a tree of its own (the release tree is -O2), and
 # runs the scans there.
-STACK_LEVELS := O0 O1
+STACK_LEVELS := O0 O1 O3
 STACK_SCAN_FILTER := *LeftOnTheStack*
 STACK_SCAN_TESTS := testMlkem768 testMldsa testEc_stack
 
-check-stack-levels: ## Run the stack-residue scans with the library at -O0 and -O1
+check-stack-levels: ## Run the stack-residue scans with the library at -O0, -O1 and -O3
 ifeq ($(OS_NAME), Linux)
 	@for level in $(STACK_LEVELS); do \
 		dir=./build/$(BUILD)-stack-$$level; \

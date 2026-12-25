@@ -110,9 +110,9 @@ deepest chain is a private-key operation at roughly **22 KB**, with what
 4,288 bytes in one frame, decapsulation 2,896 (the decryption is inlined into
 it) above a re-encryption of about 4 KB (`kpke_encrypt` 3,216 with SampleNTT
 and Keccak under it), and encapsulation 1,280 for the public call's copy of
-the key above 1,472; each section 6 function then clears 4 KiB below its frame
-in a 4,128-byte frame of its own, so key generation, the deepest, needs about
-**8.6 KB**, and decapsulation and encapsulation about 7.
+the key above 1,472; each section 6 function then clears 6 KiB below its frame
+in a frame of its own a little over that size, so key generation, the deepest,
+needs about **10.6 KB**, and decapsulation and encapsulation about 9.
 
 A thread with an 8 or 16 KB stack cannot sign. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
@@ -428,7 +428,7 @@ caller who imports keys and wants the stricter check can encapsulate to the
 embedded encapsulation key, which section 7.2 refuses.
 
 Every local that held a secret is wiped by name before a function returns,
-and each section 6 function then clears 4 KiB below its own frame, where its
+and each section 6 function then clears 6 KiB below its own frame, where its
 helpers left what no name reaches: spilled temporaries, and at `-O0` every
 scalar a loop kept, products of secret coefficients among them.
 `tests/unit/test_mlkem768.cpp` runs each call on a stack it painted first and
@@ -440,10 +440,13 @@ for is what they held. It also requires the kilobyte above the deepest 128
 bytes the call reached (the clear's own call to `gsec_wipe`) to be zero,
 which is what sizes the clear: at 3 KiB that kilobyte held callee residue at
 `-O0` and `-O2` with GCC 16, the re-encryption under decapsulation going
-deepest, and at 4 KiB it is zero at `-O0`, `-O1` and `-O2`. Without the clear
-it holds 99 to 221 nonzero bytes, at every level. `make test` runs the scan
-on the release build (`-O2`) and, through `check-stack-levels`, on builds at
-`-O0` and `-O1`: at `-O1` GCC copied z into the decapsulation key through a
+deepest. 4 KiB was not enough either: with GCC 16 at `-O3`, and Clang 19 at
+`-O2` and `-O3`, part of e2's sampling stayed below it, and at 4,608 bytes
+Clang at `-O3` still left some. It is zero at 5 KiB with both compilers from
+`-O0` to `-O3` on x86-64, and the clear is 6 KiB. Without the clear it holds
+99 to 221 nonzero bytes, at every level. `make test` runs the scan on the
+release build (`-O2`) and, through `check-stack-levels`, on builds at `-O0`,
+`-O1` and `-O3`: at `-O1` GCC copied z into the decapsulation key through a
 spill slot in key generation's own frame, out of the clear's reach, which no
 other level did, so that copy is now made by an out-of-line helper whose frame
 is cleared.
@@ -464,7 +467,7 @@ at `-O2` on a 32-thread x86-64 build host shared with other work (load average
 up to 2.7), operations per second, the median of three runs, at `bd4736e`; X25519 (one
 scalar multiplication, `gsec_x25519_public`) on the same runs for scale. Key
 generation and encapsulation include the kernel generator call, all three the
-4 KiB clear below the frame, encapsulation the copy of its key, and
+6 KiB clear below the frame, encapsulation the copy of its key, and
 encapsulation and decapsulation the section 7 checks.
 
 ```
