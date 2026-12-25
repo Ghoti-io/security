@@ -313,6 +313,8 @@ TEST(AesDispatch, AContextForInstructionsTheHostLacksIsRefused) {
   }
   const unsigned char key[16] = {1, 2, 3};
   const unsigned char iv[12] = {4, 5, 6};
+  /* CTR takes a whole block, where GCM takes twelve bytes here. */
+  const unsigned char counter[16] = {4, 5, 6};
   unsigned char block[16] = {7};
   unsigned char tag[16];
   GSEC_Aes aes;
@@ -320,7 +322,7 @@ TEST(AesDispatch, AContextForInstructionsTheHostLacksIsRefused) {
   GSEC_Aes_Ctr ctr;
   ASSERT_EQ(gsec_aes_encrypt_init(&aes, key, sizeof key), GSEC_OK);
   ASSERT_EQ(gsec_aes_gcm_init(&gcm, key, sizeof key), GSEC_OK);
-  ASSERT_EQ(gsec_aes_ctr_init(&ctr, key, sizeof key, iv, GSEC_AES_CTR_BE),
+  ASSERT_EQ(gsec_aes_ctr_init(&ctr, key, sizeof key, counter, GSEC_AES_CTR_BE),
       GSEC_OK);
   ASSERT_EQ(aes.impl, impl);
 
