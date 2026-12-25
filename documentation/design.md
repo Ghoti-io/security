@@ -212,6 +212,12 @@ and B.-Y. Yang ("Fast constant-time gcd computation and modular inversion",
 TCHES 2019), a fixed number of them for the width. A limb is 32 bits where
 there is no 128-bit integer, and `tests/unit/test_bn.cpp` also runs that form.
 
+What a private operation or the key constructor computes from a secret is
+wiped by name before it returns. `tests/unit/test_rsa_stack.cpp` runs each on
+a stack it painted first and looks there for the key's numbers, what is made of
+them, and the message of a decryption; `check-stack-levels` repeats it with the
+library at `-O0`, `-O1` and `-O3`.
+
 A key object is allocated, is not changed after it is made, and is wiped when
 it is freed. There is no RSA key generation here.
 

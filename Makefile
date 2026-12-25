@@ -1036,7 +1036,7 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # runs the scans there.
 STACK_LEVELS := O0 O1 O3
 STACK_SCAN_FILTER := *LeftOnTheStack*
-STACK_SCAN_TESTS := testMlkem768 testMldsa testEc_stack
+STACK_SCAN_TESTS := testMlkem768 testMldsa testEc_stack testRsa_stack
 
 check-stack-levels: ## Run the stack-residue scans with the library at -O0, -O1 and -O3
 ifeq ($(OS_NAME), Linux)

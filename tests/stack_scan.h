@@ -36,9 +36,30 @@
 #include <cstdint>
 #include <cstring>
 #include <pthread.h>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace gsectest {
+
+/** What a scan looks for: a name and the bytes. */
+using Needles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
+
+/** A number as the library holds it in bytes and in limbs: each sixteen bytes
+ *  of it, in the order given and reversed. */
+inline void add_number(Needles & out, const std::string & what,
+    const void * data, size_t n) {
+  const unsigned char * p = static_cast<const unsigned char *>(data);
+  const std::vector<uint8_t> forward(p, p + n);
+  const std::vector<uint8_t> backward(forward.rbegin(), forward.rend());
+  for (size_t at = 0; at + 16 <= n; at += 16) {
+    out.emplace_back(what + "@" + std::to_string(at),
+        std::vector<uint8_t>(forward.begin() + at, forward.begin() + at + 16));
+    out.emplace_back(what + " reversed@" + std::to_string(at),
+        std::vector<uint8_t>(backward.begin() + at,
+            backward.begin() + at + 16));
+  }
+}
 
 class ScanStack {
  public:

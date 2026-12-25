@@ -73,7 +73,8 @@ extern "C" {
 namespace {
 
 using Bytes = std::vector<uint8_t>;
-using Needles = std::vector<std::pair<std::string, Bytes>>;
+using gsectest::Needles;
+using gsectest::add_number;
 
 constexpr size_t kStack = 256 * 1024;
 
@@ -84,20 +85,6 @@ Bytes hex(const std::string & text) {
         std::stoul(text.substr(i, 2), nullptr, 16)));
   }
   return out;
-}
-
-/* A number as the library holds it in bytes and in limbs. */
-void add_number(Needles & out, const std::string & what, const void * data,
-    size_t n) {
-  const unsigned char * p = static_cast<const unsigned char *>(data);
-  Bytes forward(p, p + n);
-  Bytes backward(forward.rbegin(), forward.rend());
-  for (size_t at = 0; at + 16 <= n; at += 16) {
-    out.emplace_back(what + "@" + std::to_string(at),
-        Bytes(forward.begin() + at, forward.begin() + at + 16));
-    out.emplace_back(what + " reversed@" + std::to_string(at),
-        Bytes(backward.begin() + at, backward.begin() + at + 16));
-  }
 }
 
 struct Call {
