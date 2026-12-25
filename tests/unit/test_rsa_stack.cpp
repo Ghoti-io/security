@@ -27,8 +27,9 @@
  * them, and the message of a decryption are looked for there, sixteen bytes
  * at a time, big-endian and as limbs.
  *
- * The blinding factor and what is computed from it are drawn inside the call,
- * so they are not looked for.
+ * On Linux the generator is replaced while a call runs, so the blinding
+ * factor is known, and it and what is computed from it are looked for too: its
+ * inverse, the blinded result, and the two halves of the remainder theorem.
  *
  * make check-stack-levels runs it with the library at -O0, -O1 and -O3.
  */
@@ -62,6 +63,37 @@ extern "C" {
 #include <cstring>
 #include <string>
 #include <vector>
+
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+namespace {
+
+/* While set, the generator gives the same bytes on every draw. */
+bool g_known_random = false;
+
+unsigned char known_byte(size_t i) {
+  return static_cast<unsigned char>(i * 37 + 11);
+}
+
+}  // namespace
+
+#if defined(__linux__)
+/* The library under test is linked in from the static archive, so this
+ * definition is the getrandom it calls. */
+extern "C" ssize_t getrandom(void * buf, size_t n, unsigned flags) {
+  if (g_known_random) {
+    for (size_t i = 0; i < n; i++) {
+      static_cast<unsigned char *>(buf)[i] = known_byte(i);
+    }
+    return static_cast<ssize_t>(n);
+  }
+  return syscall(SYS_getrandom, buf, n, flags);
+}
+#endif
 
 namespace {
 
@@ -156,14 +188,6 @@ Needles secrets_of(const Key & k, const GSEC_RsaPrivateKey * made) {
   Bytes hash(GSEC_SHA256_DIGEST_LEN, 0);
   EXPECT_EQ(gsec_sha256(d.data(), d.size(), hash.data()), GSEC_OK);
   gsectest::add_number(out, "hash of d", hash.data(), hash.size());
-  /* A value modulo the shorter prime is held at the wider one's width, so its
-   * top limbs are zero, and zeros are on every stack. */
-  out.erase(std::remove_if(out.begin(), out.end(),
-                [](const auto & piece) {
-                  return std::count(piece.second.begin(), piece.second.end(),
-                             0) > 8;
-                }),
-      out.end());
   return out;
 }
 
@@ -241,6 +265,61 @@ void one_call(void * arg) {
   }
 }
 
+/* A needle that is mostly zeros is on every stack. A value modulo the shorter
+ * prime is held at the wider one's width, so its top limbs are zero. */
+void drop_the_zeros(Needles & needles) {
+  needles.erase(std::remove_if(needles.begin(), needles.end(),
+                    [](const auto & piece) {
+                      return std::count(piece.second.begin(),
+                                 piece.second.end(), 0) > 8;
+                    }),
+      needles.end());
+}
+
+#if defined(__linux__)
+/* What a private operation on m computes on the way, with the blinding factor
+ * the replaced generator gives. */
+void add_blinded(Needles & out, const GSEC_RsaPrivateKey * made,
+    const Bytes & m_bytes) {
+  const bn_mont * n = &made->pub.n;
+  const size_t k = made->pub.k;
+  unsigned char cover = 0xff;
+  while (static_cast<unsigned>(cover) + 1u > made->pub.top) {
+    cover = static_cast<unsigned char>(cover >> 1);
+  }
+  Bytes r_bytes(k);
+  for (size_t i = 0; i < k; i++) {
+    r_bytes[i] = known_byte(i);
+  }
+  r_bytes[0] &= cover;
+
+  bn m, r, re, base, raised, inverse, half, m1, m2, h;
+  ASSERT_EQ(bn_from_be(&m, m_bytes.data(), m_bytes.size()), 1);
+  ASSERT_EQ(bn_from_be(&r, r_bytes.data(), r_bytes.size()), 1);
+  bn_modexp(&re, &r, made->pub.e, made->pub.e_len, n);
+  bn_modmul(&base, &m, &re, n);
+  const rsa_private priv = {&made->pub, &made->d, &made->crt};
+  rsa_private_exp(&raised, &base, &priv);
+  bn_modinv_ct(&inverse, &r, n);
+  add_limbs(out, "blinding factor", r);
+  add_limbs(out, "its inverse", inverse);
+  add_limbs(out, "blinded result", raised);
+
+  bn_reduce(&half, base.v, base.n, &made->crt.p);
+  add_limbs(out, "blinded input mod p", half);
+  bn_modexp_ct(&m1, &half, &made->crt.dp, &made->crt.p);
+  add_limbs(out, "half result mod p", m1);
+  bn_reduce(&half, base.v, base.n, &made->crt.q);
+  add_limbs(out, "blinded input mod q", half);
+  bn_modexp_ct(&m2, &half, &made->crt.dq, &made->crt.q);
+  add_limbs(out, "half result mod q", m2);
+  bn_reduce(&h, m2.v, m2.n, &made->crt.p);
+  bn_modsub(&h, &m1, &h, &made->crt.p);
+  bn_mont_mul(&h, &h, &made->crt.qinv, &made->crt.p);
+  add_limbs(out, "Garner's h", h);
+}
+#endif
+
 void check(gsectest::ScanStack & stack, const std::string & name) {
   SCOPED_TRACE(name);
   Key k;
@@ -248,7 +327,8 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
   const GSEC_RsaPrivateParts parts = k.parts();
   GSEC_RsaPrivateKey * made = nullptr;
   ASSERT_EQ(gsec_rsa_private_key_new(&parts, &made), GSEC_OK);
-  const Needles secrets = secrets_of(k, made);
+  Needles secrets = secrets_of(k, made);
+  drop_the_zeros(secrets);
 
   Bytes plain(32);
   for (size_t i = 0; i < plain.size(); i++) {
@@ -281,7 +361,9 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
         what == kDecryptOaep ? &oaep
                              : what == kDecryptBad ? &bad : &pkcs1,
         &out, GSEC_ERR_INTERNAL};
+    g_known_random = true;
     stack.run(one_call, &call);
+    g_known_random = false;
     ASSERT_FALSE(::testing::Test::HasFatalFailure());
     ASSERT_EQ(call.result, what == kRefuse ? GSEC_ERR_INVALID : GSEC_OK);
 
@@ -291,6 +373,21 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
       ASSERT_TRUE(std::equal(plain.begin(), plain.end(), out.begin()));
       gsectest::add_number(wanted, "message", plain.data(), plain.size());
     }
+#if defined(__linux__)
+    if (what != kMake && what != kRefuse) {
+      /* The number the private operation was given: the encoded message of a
+       * signature, taken back from it, or the ciphertext. */
+      Bytes m = *call.cipher;
+      if (what == kSignPkcs1 || what == kSignPss || what == kSignOneShot) {
+        bn s, back;
+        ASSERT_EQ(bn_from_be(&s, out.data(), out.size()), 1);
+        bn_modexp(&back, &s, made->pub.e, made->pub.e_len, &made->pub.n);
+        bn_to_be(m.data(), m.size(), &back);
+      }
+      add_blinded(wanted, made, m);
+    }
+#endif
+    drop_the_zeros(wanted);
     std::string found;
     for (const auto & needle : wanted) {
       if (stack.holds(needle.second)) {
