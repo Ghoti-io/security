@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOW = 5
+ODD_WIDTH = 8
 
 spec = importlib.util.spec_from_file_location(
     "gen_ec_vectors", ROOT / "tools" / "gen-ec-vectors.py")
@@ -75,12 +76,12 @@ def generate(name):
  *
  * Written by tools/gen-ec-tables.py. Do not edit.
  *
- * %s_COMB[i][j] is (j + 1) 2^(%d i) G. The points are public, and in
- * Montgomery form.
+ * %s_COMB[i][j] is (j + 1) 2^(%d i) G, and %s_ODD[j] is (2 j + 1) G. All
+ * are public, and in Montgomery form.
  */
 
 #include "%s_point.h"
-""" % (upper, WINDOW, name)]
+""" % (upper, WINDOW, upper, name)]
     out.append("\nconst %s_affine %s_COMB[%d][%d] = {" %
                (name, upper, windows, 2**(WINDOW - 1)))
     base = c.g
@@ -93,6 +94,14 @@ def generate(name):
         out.append("\n  },")
         for _ in range(WINDOW):
             base = c.add(base, base)
+    out.append("\n};\n")
+    out.append("\nconst %s_affine %s_ODD[%d] = {" %
+               (name, upper, 2**(ODD_WIDTH - 2)))
+    twice = c.add(c.g, c.g)
+    at = c.g
+    for _ in range(2**(ODD_WIDTH - 2)):
+        out.append("\n  " + point(c, at) + ",")
+        at = c.add(at, twice)
     out.append("\n};\n")
     return "".join(out)
 

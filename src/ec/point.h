@@ -400,10 +400,6 @@ int EC(point_decode)(EC_POINT * p, const unsigned char xy[2 * EC_BYTES]) {
   return 1;
 }
 
-void EC(point_add)(EC_POINT * o, const EC_POINT * a, const EC_POINT * b) {
-  point_add(o, a, b);
-}
-
 int EC(point_affine)(EC_FE * x_out, EC_FE * y_out, const EC_POINT * p) {
   unsigned char zb[EC_BYTES];
   static const unsigned char zero[EC_BYTES];

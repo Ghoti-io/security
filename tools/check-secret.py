@@ -82,7 +82,43 @@ def hits(text):
     return found
 
 
+# The variable-time functions, and where they may be named: their own files,
+# the namespace list, and the verify_digest of each ECDSA.
+VARTIME = re.compile(r"\b\w*_vartime\b(?!\.h)")
+VARTIME_FILES = {"src/ec/point_vartime.h", "src/p256/p256_vartime.c",
+                 "src/p256/p256_vartime.h", "src/p384/p384_vartime.c",
+                 "src/p384/p384_vartime.h", "src/core/internal_names.h"}
+VARTIME_CALLERS = {
+    "src/ecdsa_p256/ecdsa_p256.c": "gsec_ecdsa_p256_verify_digest",
+    "src/ecdsa_p384/ecdsa_p384.c": "gsec_ecdsa_p384_verify_digest",
+}
+
+
+def vartime_misuse(where, text):
+    if where in VARTIME_FILES:
+        return False
+    caller = VARTIME_CALLERS.get(where)
+    if caller is not None:
+        body = re.compile(r"^GSEC_Result %s\(.*?^}$" % caller, re.M | re.S)
+        text = body.sub("", text)
+    return VARTIME.search(text) is not None
+
+
+def vartime_plants_caught():
+    call = "p256_verify_vartime(a, b, q, r);"
+    verify = "GSEC_Result gsec_ecdsa_p256_verify_digest(x) {\n%s\n}\n" % call
+    sign = "GSEC_Result gsec_ecdsa_p256_sign_digest(x) {\n%s\n}\n" % call
+    path = "src/ecdsa_p256/ecdsa_p256.c"
+    return (vartime_misuse("src/ecdh_p256/ecdh_p256.c", call) and
+            vartime_misuse(path, verify + sign) and
+            not vartime_misuse(path, verify))
+
+
 def main():
+    if not vartime_plants_caught():
+        print("check-secret: a planted variable-time call was not caught",
+              file=sys.stderr)
+        return 1
     missing = [line for name, line in PLANT if name not in hits(line)]
     unplanted = [name for name, _ in PATTERNS
                  if name not in {n for n, _ in PLANT}]
@@ -96,6 +132,8 @@ def main():
         text = path.read_text(encoding="utf-8")
         found = [name for name in hits(text)
                  if (name, str(path.relative_to(ROOT))) not in EXEMPT]
+        if vartime_misuse(str(path.relative_to(ROOT)), text):
+            found.append("variable-time call outside verification")
         if found:
             problems.append("%s: %s" % (path.relative_to(ROOT),
                 ", ".join(found)))
@@ -106,7 +144,7 @@ def main():
             print("  " + problem, file=sys.stderr)
         return 1
     print("check-secret: no memcmp, userspace generator, printf, naked mask, "
-          "or division by q under src/")
+          "division by q, or stray variable-time call under src/")
     return 0
 
 

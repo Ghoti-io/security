@@ -38,6 +38,7 @@
 #include "../ecdsa/rfc6979.h"
 #include "../ec/burn.h"
 #include "../p256/p256_point.h"
+#include "../p256/p256_vartime.h"
 #include "../p256/sc_p256.h"
 
 #include <string.h>
@@ -254,20 +255,13 @@ GSEC_Result gsec_ecdsa_p256_verify_digest(const void * pub,
   unsigned char bits[LEN];
   unsigned char u1b[LEN];
   unsigned char u2b[LEN];
-  unsigned char xb[LEN];
   sc_p256 e;
   sc_p256 r;
   sc_p256 s;
   sc_p256 w;
   sc_p256 u1;
   sc_p256 u2;
-  sc_p256 rx;
   p256_point Q;
-  p256_point p1;
-  p256_point p2;
-  p256_point sum;
-  fe_p256 x;
-  fe_p256 y;
 
   if (pub == NULL || digest == NULL || sig == NULL ||
       digest_len < DIGEST_LEN_MIN || digest_len > DIGEST_LEN_MAX) {
@@ -284,16 +278,7 @@ GSEC_Result gsec_ecdsa_p256_verify_digest(const void * pub,
   sc_p256_mul(&u2, &r, &w);
   sc_p256_to_bytes(u1b, &u1);
   sc_p256_to_bytes(u2b, &u2);
-  p256_scalarmult_base_proj(&p1, u1b);
-  p256_scalarmult_proj(&p2, u2b, &Q);
-  p256_point_add(&sum, &p1, &p2);
-  if (!p256_point_affine(&x, &y, &sum)) {
-    return GSEC_ERR_MISMATCH;
-  }
-  fe_p256_to_bytes(xb, &x);
-  sc_p256_reduce_bytes(&rx, xb);
-  sc_p256_to_bytes(xb, &rx);
-  return gsec_equal(xb, rs, LEN) == GSEC_OK ? GSEC_OK : GSEC_ERR_MISMATCH;
+  return p256_verify_vartime(u1b, u2b, &Q, rs) ? GSEC_OK : GSEC_ERR_MISMATCH;
 }
 
 GSEC_Result gsec_ecdsa_p256_verify(const void * pub, const void * msg,

@@ -38,6 +38,7 @@
 #include "../ecdsa/rfc6979.h"
 #include "../ec/burn.h"
 #include "../p384/p384_point.h"
+#include "../p384/p384_vartime.h"
 #include "../p384/sc_p384.h"
 
 #include <string.h>
@@ -254,20 +255,13 @@ GSEC_Result gsec_ecdsa_p384_verify_digest(const void * pub,
   unsigned char bits[LEN];
   unsigned char u1b[LEN];
   unsigned char u2b[LEN];
-  unsigned char xb[LEN];
   sc_p384 e;
   sc_p384 r;
   sc_p384 s;
   sc_p384 w;
   sc_p384 u1;
   sc_p384 u2;
-  sc_p384 rx;
   p384_point Q;
-  p384_point p1;
-  p384_point p2;
-  p384_point sum;
-  fe_p384 x;
-  fe_p384 y;
 
   if (pub == NULL || digest == NULL || sig == NULL ||
       digest_len < DIGEST_LEN_MIN || digest_len > DIGEST_LEN_MAX) {
@@ -284,16 +278,7 @@ GSEC_Result gsec_ecdsa_p384_verify_digest(const void * pub,
   sc_p384_mul(&u2, &r, &w);
   sc_p384_to_bytes(u1b, &u1);
   sc_p384_to_bytes(u2b, &u2);
-  p384_scalarmult_base_proj(&p1, u1b);
-  p384_scalarmult_proj(&p2, u2b, &Q);
-  p384_point_add(&sum, &p1, &p2);
-  if (!p384_point_affine(&x, &y, &sum)) {
-    return GSEC_ERR_MISMATCH;
-  }
-  fe_p384_to_bytes(xb, &x);
-  sc_p384_reduce_bytes(&rx, xb);
-  sc_p384_to_bytes(xb, &rx);
-  return gsec_equal(xb, rs, LEN) == GSEC_OK ? GSEC_OK : GSEC_ERR_MISMATCH;
+  return p384_verify_vartime(u1b, u2b, &Q, rs) ? GSEC_OK : GSEC_ERR_MISMATCH;
 }
 
 GSEC_Result gsec_ecdsa_p384_verify(const void * pub, const void * msg,

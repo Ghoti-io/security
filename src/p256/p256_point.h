@@ -50,9 +50,11 @@ typedef struct {
 /** (j + 1) 2^(5 i) G. */
 extern const p256_affine P256_COMB[52][16];
 
+/** (2 j + 1) G. */
+extern const p256_affine P256_ODD[64];
+
 /** 0 unless the bytes are x then y of a point on the curve. */
 int p256_point_decode(p256_point * p, const unsigned char xy[64]);
-void p256_point_add(p256_point * o, const p256_point * a, const p256_point * b);
 void p256_scalarmult_proj(p256_point * out, const unsigned char scalar[32],
     const p256_point * base);
 void p256_scalarmult_base_proj(p256_point * out,

@@ -554,6 +554,13 @@ Schwabe, Smetsers; public domain), Poly1305's five 26-bit limbs are those of
 poly1305-donna (Moon; public domain), and P-256 and P-384 add and double points
 by the complete formulas of Renes, Costello and Batina (EUROCRYPT 2016,
 algorithms 4 to 6, for a = -3).
+A secret scalar is multiplied by them in constant time: signed windows of
+five bits, every table entry read for every digit, and for the base point a
+table per window, so no doubling. Verification has only public inputs and runs
+in variable time instead: both scalars in non-adjacent form over one run of
+doublings (Straus), on Jacobian coordinates whose exceptional cases are tested
+for, and the result compared without an inversion. `check-secret` fails if
+anything but verification names that code.
 The fields and scalar fields of P-256 and P-384 are 64-bit limbs in the
 Montgomery form, multiplied and squared as Koç, Acar and Kaliski describe
 ("Analyzing and comparing Montgomery multiplication algorithms", IEEE Micro,
