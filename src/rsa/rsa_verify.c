@@ -32,79 +32,76 @@
 #include <ghoti.io/security/sha512.h>
 
 #include "bn.h"
+#include "rsa_key.h"
 #include "rsa_pad.h"
 
 #include <string.h>
 
-static GSEC_Result recover(unsigned char * em, size_t k, const bn * mod,
-    const unsigned char * exp, size_t exp_len, const void * sig, size_t sig_len) {
-  bn_mont ctx;
+static GSEC_Result recover(unsigned char * em, const rsa_public * pub,
+    const void * sig, size_t sig_len) {
   bn s;
   bn m;
 
   if (sig == NULL) {
     return GSEC_ERR_INVALID;
   }
-  if (sig_len != k) {
+  if (sig_len != pub->k) {
     return GSEC_ERR_MISMATCH;
   }
   if (!bn_from_be(&s, sig, sig_len)) {
     return GSEC_ERR_LIMIT;
   }
-  if (bn_cmp(&s, mod) >= 0) {
+  if (bn_cmp(&s, &pub->n.mod) >= 0) {
     gsec_wipe(&s, sizeof s);
     return GSEC_ERR_MISMATCH;
   }
-  if (!bn_mont_init(&ctx, mod)) {
-    gsec_wipe(&s, sizeof s);
-    return GSEC_ERR_INVALID;
-  }
-  bn_modexp(&m, &s, exp, exp_len, &ctx);
-  bn_to_be(em, k, &m);
+  bn_modexp(&m, &s, pub->e, pub->e_len, &pub->n);
+  bn_to_be(em, pub->k, &m);
   gsec_wipe(&s, sizeof s);
   gsec_wipe(&m, sizeof m);
   return GSEC_OK;
 }
 
-GSEC_Result gsec_rsa_pkcs1_v15_verify(uint32_t hash, const void * n,
-    size_t n_len, const void * e, size_t e_len, const void * msg,
-    size_t msg_len, const void * sig, size_t sig_len) {
+static GSEC_Result load_verifier(rsa_public * pub, const void * n,
+    size_t n_len, const void * e, size_t e_len) {
   bn mod;
-  const unsigned char * exp;
+  const unsigned char * exp = NULL;
+  size_t exp_len = 0;
+  size_t k = 0;
+  GSEC_Result result;
+
+  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return rsa_public_init(pub, &mod, exp, exp_len, k);
+}
+
+static GSEC_Result verify_pkcs1(const rsa_public * pub, uint32_t hash,
+    const void * msg, size_t msg_len, const void * sig, size_t sig_len) {
   const unsigned char * prefix;
   unsigned char em[GSEC_RSA_MODULUS_MAX];
   unsigned char expect[GSEC_RSA_MODULUS_MAX];
   unsigned char dig[GSEC_SHA512_DIGEST_LEN];
-  size_t exp_len;
-  size_t k;
+  size_t k = pub->k;
   size_t hlen;
   size_t prefix_len;
   size_t tlen;
   GSEC_Result result;
 
-  if (msg == NULL && msg_len != 0) {
-    return GSEC_ERR_INVALID;
-  }
-  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
-  if (result != GSEC_OK) {
-    return result;
-  }
   result = rsa_hash_one(hash, msg, msg_len, dig, &hlen, &prefix, &prefix_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     return result;
   }
-  result = recover(em, k, &mod, exp, exp_len, sig, sig_len);
+  result = recover(em, pub, sig, sig_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     gsec_wipe(em, sizeof em);
     return result;
   }
   tlen = prefix_len + hlen;
   if (k < tlen + 11u) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     gsec_wipe(em, sizeof em);
     return GSEC_ERR_MISMATCH;
@@ -116,7 +113,6 @@ GSEC_Result gsec_rsa_pkcs1_v15_verify(uint32_t hash, const void * n,
   memcpy(expect + (k - tlen), prefix, prefix_len);
   memcpy(expect + (k - hlen), dig, hlen);
   result = gsec_equal(em, expect, k);
-  gsec_wipe(&mod, sizeof mod);
   gsec_wipe(dig, sizeof dig);
   gsec_wipe(em, sizeof em);
   gsec_wipe(expect, sizeof expect);
@@ -126,12 +122,9 @@ GSEC_Result gsec_rsa_pkcs1_v15_verify(uint32_t hash, const void * n,
   return GSEC_ERR_MISMATCH;
 }
 
-GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
-    const void * n, size_t n_len, const void * e, size_t e_len,
-    const void * msg, size_t msg_len, const void * sig, size_t sig_len,
-    size_t salt_len) {
-  bn mod;
-  const unsigned char * exp;
+static GSEC_Result verify_pss(const rsa_public * pub, uint32_t hash,
+    uint32_t mgf_hash, const void * msg, size_t msg_len, const void * sig,
+    size_t sig_len, size_t salt_len) {
   const unsigned char * prefix;
   unsigned char em[GSEC_RSA_MODULUS_MAX];
   unsigned char db[GSEC_RSA_MODULUS_MAX];
@@ -139,9 +132,8 @@ GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
   unsigned char dig[GSEC_SHA512_DIGEST_LEN];
   unsigned char prime[8u + GSEC_SHA512_DIGEST_LEN + GSEC_RSA_MODULUS_MAX];
   unsigned char h2[GSEC_SHA512_DIGEST_LEN];
-  size_t exp_len;
   const unsigned char * body;
-  size_t k;
+  size_t k = pub->k;
   size_t em_len;
   size_t hlen;
   size_t prefix_len;
@@ -150,36 +142,25 @@ GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
   unsigned unused;
   GSEC_Result result;
 
-  if (msg == NULL && msg_len != 0) {
-    return GSEC_ERR_INVALID;
-  }
-  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
-  if (result != GSEC_OK) {
-    return result;
-  }
   result = rsa_hash_one(hash, msg, msg_len, dig, &hlen, &prefix, &prefix_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     return result;
   }
-  result = recover(em, k, &mod, exp, exp_len, sig, sig_len);
+  result = recover(em, pub, sig, sig_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     return result;
   }
   /* RFC 8017 section 8.1.2: emBits is the modulus bit length minus one. */
-  rsa_em_shape(((const unsigned char *)n) + (n_len - k), k, &em_len, &unused);
+  rsa_em_shape(&pub->top, k, &em_len, &unused);
   if (em_len < hlen + salt_len + 2u || em[k - 1u] != 0xbc ||
       (em_len < k && em[0] != 0)) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     gsec_wipe(em, sizeof em);
     return GSEC_ERR_MISMATCH;
   }
   body = em + (k - em_len);
   if (unused > 0 && (body[0] >> (8u - unused)) != 0) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     gsec_wipe(em, sizeof em);
     return GSEC_ERR_MISMATCH;
@@ -187,7 +168,6 @@ GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
   db_len = em_len - hlen - 1u;
   result = rsa_mgf1(mgf_hash, body + db_len, hlen, mask, db_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(dig, sizeof dig);
     gsec_wipe(em, sizeof em);
     gsec_wipe(mask, sizeof mask);
@@ -225,7 +205,6 @@ GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
       }
     }
   }
-  gsec_wipe(&mod, sizeof mod);
   gsec_wipe(dig, sizeof dig);
   gsec_wipe(em, sizeof em);
   gsec_wipe(db, sizeof db);
@@ -234,4 +213,57 @@ GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
   gsec_wipe(h2, sizeof h2);
   return result == GSEC_OK ? GSEC_OK : (result == GSEC_ERR_MISMATCH ?
       GSEC_ERR_MISMATCH : result);
+}
+
+GSEC_Result gsec_rsa_pkcs1_v15_verify(uint32_t hash, const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * msg,
+    size_t msg_len, const void * sig, size_t sig_len) {
+  rsa_public pub;
+  GSEC_Result result;
+
+  if (msg == NULL && msg_len != 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = load_verifier(&pub, n, n_len, e, e_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return verify_pkcs1(&pub, hash, msg, msg_len, sig, sig_len);
+}
+
+GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    const void * msg, size_t msg_len, const void * sig, size_t sig_len,
+    size_t salt_len) {
+  rsa_public pub;
+  GSEC_Result result;
+
+  if (msg == NULL && msg_len != 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = load_verifier(&pub, n, n_len, e, e_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return verify_pss(&pub, hash, mgf_hash, msg, msg_len, sig, sig_len,
+      salt_len);
+}
+
+GSEC_Result gsec_rsa_public_key_pkcs1_v15_verify(const GSEC_RsaPublicKey * key,
+    uint32_t hash, const void * msg, size_t msg_len, const void * sig,
+    size_t sig_len) {
+  if (key == NULL || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  return verify_pkcs1(&key->pub, hash, msg, msg_len, sig, sig_len);
+}
+
+GSEC_Result gsec_rsa_public_key_pss_verify(const GSEC_RsaPublicKey * key,
+    uint32_t hash, uint32_t mgf_hash, const void * msg, size_t msg_len,
+    const void * sig, size_t sig_len, size_t salt_len) {
+  if (key == NULL || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  return verify_pss(&key->pub, hash, mgf_hash, msg, msg_len, sig, sig_len,
+      salt_len);
 }

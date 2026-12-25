@@ -39,6 +39,7 @@
 #include <ghoti.io/security/sha512.h>
 
 #include "bn.h"
+#include "rsa_key.h"
 #include "rsa_pad.h"
 
 #include <string.h>
@@ -47,7 +48,7 @@
 #include <valgrind/memcheck.h>
 #endif
 
-static int publish(uint32_t bit) {
+int rsa_publish(uint32_t bit) {
 #if defined(GSEC_CT_TEST)
   VALGRIND_MAKE_MEM_DEFINED(&bit, sizeof bit);
 #endif
@@ -75,7 +76,7 @@ GSEC_Result rsa_load_private(bn * d, const bn * mod, const void * raw,
     p += n - GSEC_RSA_MODULUS_MAX;
     n = GSEC_RSA_MODULUS_MAX;
   }
-  if (!publish(bn_fold(hi) ^ 1u)) {
+  if (!rsa_publish(bn_fold(hi) ^ 1u)) {
     return GSEC_ERR_INVALID;
   }
   if (!bn_from_be(d, p, n)) {
@@ -85,22 +86,59 @@ GSEC_Result rsa_load_private(bn * d, const bn * mod, const void * raw,
   for (i = (size_t)mod->n; i < (size_t)d->n; i++) {
     past |= d->v[i];
   }
-  if (!publish(bn_fold(past) ^ 1u)) {
+  if (!rsa_publish(bn_fold(past) ^ 1u)) {
     gsec_wipe(d, sizeof *d);
     return GSEC_ERR_INVALID;
   }
   d->n = mod->n;
-  if (!publish(bn_below(d, mod) & bn_nonzero(d))) {
+  if (!rsa_publish(bn_below(d, mod) & bn_nonzero(d))) {
     gsec_wipe(d, sizeof *d);
     return GSEC_ERR_INVALID;
   }
   return GSEC_OK;
 }
 
-GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
-    const unsigned char * e, size_t e_len, const bn * d,
+/* h = qInv (m1 - m2) mod p, and m = m2 + h q, which is below p q = n. */
+static void crt_exp(bn * out, const bn * c, const rsa_private * priv) {
+  const rsa_crt * crt = priv->crt;
+  bn cp;
+  bn cq;
+  bn m1;
+  bn m2;
+  bn h;
+  int len = priv->pub->n.mod.n;
+
+  bn_reduce(&cp, c->v, c->n, &crt->p);
+  bn_reduce(&cq, c->v, c->n, &crt->q);
+  bn_modexp_ct(&m1, &cp, &crt->dp, &crt->p);
+  bn_modexp_ct(&m2, &cq, &crt->dq, &crt->q);
+  /* m2 is below q and may be above p. */
+  bn_reduce(&h, m2.v, m2.n, &crt->p);
+  bn_modsub(&h, &m1, &h, &crt->p);
+  bn_mont_mul(&h, &h, &crt->qinv, &crt->p);
+  memset(out, 0, sizeof *out);
+  bn_mul_add(out->v, len, &h, &crt->q.mod, &m2);
+  out->n = len;
+  gsec_wipe(&cp, sizeof cp);
+  gsec_wipe(&cq, sizeof cq);
+  gsec_wipe(&m1, sizeof m1);
+  gsec_wipe(&m2, sizeof m2);
+  gsec_wipe(&h, sizeof h);
+}
+
+void rsa_private_exp(bn * out, const bn * c, const rsa_private * priv) {
+  if (priv->crt != NULL) {
+    crt_exp(out, c, priv);
+  } else {
+    bn_modexp_ct(out, c, priv->d, &priv->pub->n);
+  }
+}
+
+GSEC_Result rsa_blinded(unsigned char * sig, const rsa_private * priv,
     const unsigned char * em) {
-  bn_mont ctx;
+  const rsa_public * pub = priv->pub;
+  const bn * mod = &pub->n.mod;
+  size_t k = pub->k;
   bn m;
   bn r;
   bn re;
@@ -124,11 +162,11 @@ GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
   memset(&s, 0, sizeof s);
   memset(&check, 0, sizeof check);
   memset(rbytes, 0, sizeof rbytes);
-  if (!bn_from_be(&m, em, k) || !bn_mont_init(&ctx, mod)) {
+  if (!bn_from_be(&m, em, k)) {
     result = GSEC_ERR_LIMIT;
     goto out;
   }
-  if (!publish(bn_below(&m, mod))) {
+  if (!rsa_publish(bn_below(&m, mod))) {
     result = GSEC_ERR_INVALID;
     goto out;
   }
@@ -148,17 +186,20 @@ GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
       result = GSEC_ERR_LIMIT;
       goto out;
     }
-    if (!publish(bn_nonzero(&r))) {
+    if (!rsa_publish(bn_nonzero(&r))) {
       continue;
     }
-    bn_modexp(&re, &r, e, e_len, &ctx);
-    bn_modmul(&base, &m, &re, &ctx);
-    bn_modexp_ct(&raised, &base, d, &ctx);
-    bn_modinv_ct(&inv, &r, &ctx);
-    bn_modmul(&s, &raised, &inv, &ctx);
-    bn_modexp(&check, &s, e, e_len, &ctx);
-    bn_to_be(sig, k, &s);
-    if (publish(bn_same(&check, &m))) {
+    bn_modexp(&re, &r, pub->e, pub->e_len, &pub->n);
+    bn_modmul(&base, &m, &re, &pub->n);
+    rsa_private_exp(&raised, &base, priv);
+    bn_modinv_ct(&inv, &r, &pub->n);
+    bn_modmul(&s, &raised, &inv, &pub->n);
+    /* Nothing leaves unless the public exponent takes it back. A fault in one
+     * half of the remainder theorem gives a result whose check would factor
+     * n (D. Boneh, R. DeMillo, R. Lipton, 1997). */
+    bn_modexp(&check, &s, pub->e, pub->e_len, &pub->n);
+    if (rsa_publish(bn_same(&check, &m))) {
+      bn_to_be(sig, k, &s);
       result = GSEC_OK;
       goto out;
     }
@@ -307,55 +348,94 @@ static int collides(uint32_t hash) {
   return hash == GSEC_RSA_MD5 || hash == GSEC_RSA_SHA1;
 }
 
-static const unsigned char * stripped(const void * n, size_t n_len, size_t k) {
-  return (const unsigned char *)n + (n_len - k);
+/* The signing cores. The caller has checked sig against the modulus length
+ * and refused a hash that collides. */
+static GSEC_Result sign_pkcs1(const rsa_private * priv, uint32_t hash,
+    const void * msg, size_t msg_len, void * sig) {
+  unsigned char em[GSEC_RSA_MODULUS_MAX];
+  size_t k = priv->pub->k;
+  GSEC_Result result;
+
+  result = pkcs1_em(hash, msg, msg_len, k, em);
+  if (result != GSEC_OK) {
+    gsec_wipe(sig, k);
+  } else {
+    result = rsa_blinded(sig, priv, em);
+  }
+  gsec_wipe(em, sizeof em);
+  return result;
 }
 
-GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
-    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
-    const void * msg, size_t msg_len, void * sig, size_t sig_len) {
-  bn mod;
-  bn priv;
-  const unsigned char * exp = NULL;
+static GSEC_Result sign_pss(const rsa_private * priv, uint32_t hash,
+    uint32_t mgf_hash, const void * msg, size_t msg_len, void * sig,
+    const void * salt, size_t salt_len) {
   unsigned char em[GSEC_RSA_MODULUS_MAX];
+  size_t k = priv->pub->k;
+  GSEC_Result result;
+
+  result = pss_em(hash, mgf_hash, msg, msg_len, &priv->pub->top, k, salt,
+      salt_len, em);
+  if (result != GSEC_OK) {
+    gsec_wipe(sig, k);
+  } else {
+    result = rsa_blinded(sig, priv, em);
+  }
+  gsec_wipe(em, sizeof em);
+  return result;
+}
+
+/* What a one-shot call makes of its arguments: everything a signature needs
+ * but the message. sig is checked against the modulus, and wiped when what
+ * follows that check fails. */
+static GSEC_Result load_signer(rsa_public * pub, bn * d, uint32_t hash,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    const void * raw_d, size_t d_len, void * sig, size_t sig_len) {
+  bn mod;
+  const unsigned char * exp = NULL;
   size_t exp_len = 0;
   size_t k = 0;
   GSEC_Result result;
 
-  if (msg == NULL && msg_len != 0) {
-    return GSEC_ERR_INVALID;
-  }
   result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
   if (result != GSEC_OK) {
     return result;
   }
   if (sig == NULL || sig_len != k) {
-    gsec_wipe(&mod, sizeof mod);
     return GSEC_ERR_INVALID;
   }
   if (collides(hash)) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(sig, sig_len);
     return GSEC_ERR_UNSUPPORTED;
   }
-  result = rsa_load_private(&priv, &mod, d, d_len);
+  result = rsa_load_private(d, &mod, raw_d, d_len);
+  if (result == GSEC_OK) {
+    result = rsa_public_init(pub, &mod, exp, exp_len, k);
+  }
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
+    gsec_wipe(d, sizeof *d);
     gsec_wipe(sig, sig_len);
+  }
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * msg, size_t msg_len, void * sig, size_t sig_len) {
+  rsa_public pub;
+  bn exponent;
+  rsa_private priv = {&pub, &exponent, NULL};
+  GSEC_Result result;
+
+  if (msg == NULL && msg_len != 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = load_signer(&pub, &exponent, hash, n, n_len, e, e_len, d, d_len,
+      sig, sig_len);
+  if (result != GSEC_OK) {
     return result;
   }
-  result = pkcs1_em(hash, msg, msg_len, k, em);
-  if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
-    gsec_wipe(&priv, sizeof priv);
-    gsec_wipe(em, sizeof em);
-    gsec_wipe(sig, sig_len);
-    return result;
-  }
-  result = rsa_blinded(sig, k, &mod, exp, exp_len, &priv, em);
-  gsec_wipe(&mod, sizeof mod);
-  gsec_wipe(&priv, sizeof priv);
-  gsec_wipe(em, sizeof em);
+  result = sign_pkcs1(&priv, hash, msg, msg_len, sig);
+  gsec_wipe(&exponent, sizeof exponent);
   return result;
 }
 
@@ -363,50 +443,80 @@ GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
     size_t d_len, const void * msg, size_t msg_len, void * sig, size_t sig_len,
     const void * salt, size_t salt_len) {
-  bn mod;
-  bn priv;
-  const unsigned char * exp = NULL;
-  unsigned char em[GSEC_RSA_MODULUS_MAX];
-  size_t exp_len = 0;
-  size_t k = 0;
+  rsa_public pub;
+  bn exponent;
+  rsa_private priv = {&pub, &exponent, NULL};
   GSEC_Result result;
 
   if (msg == NULL && msg_len != 0) {
     return GSEC_ERR_INVALID;
   }
-  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
+  result = load_signer(&pub, &exponent, hash, n, n_len, e, e_len, d, d_len,
+      sig, sig_len);
   if (result != GSEC_OK) {
     return result;
   }
-  if (sig == NULL || sig_len != k) {
-    gsec_wipe(&mod, sizeof mod);
+  result = sign_pss(&priv, hash, mgf_hash, msg, msg_len, sig, salt, salt_len);
+  gsec_wipe(&exponent, sizeof exponent);
+  return result;
+}
+
+/* The checks of a signing call that has a key object. */
+static GSEC_Result key_signer(const GSEC_RsaPrivateKey * key,
+    rsa_private * priv, uint32_t hash, const void * msg, size_t msg_len,
+    void * sig, size_t sig_len) {
+  if (key == NULL || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  if (sig == NULL || sig_len != key->pub.k) {
     return GSEC_ERR_INVALID;
   }
   if (collides(hash)) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(sig, sig_len);
     return GSEC_ERR_UNSUPPORTED;
   }
-  result = rsa_load_private(&priv, &mod, d, d_len);
+  priv->pub = &key->pub;
+  priv->d = &key->d;
+  priv->crt = &key->crt;
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign(const GSEC_RsaPrivateKey * key,
+    uint32_t hash, const void * msg, size_t msg_len, void * sig,
+    size_t sig_len) {
+  rsa_private priv;
+  GSEC_Result result;
+
+  result = key_signer(key, &priv, hash, msg, msg_len, sig, sig_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
-    gsec_wipe(sig, sig_len);
     return result;
   }
-  result = pss_em(hash, mgf_hash, msg, msg_len, stripped(n, n_len, k), k, salt,
-      salt_len, em);
+  return sign_pkcs1(&priv, hash, msg, msg_len, sig);
+}
+
+GSEC_Result gsec_rsa_private_key_pss_sign(const GSEC_RsaPrivateKey * key,
+    uint32_t hash, uint32_t mgf_hash, const void * msg, size_t msg_len,
+    void * sig, size_t sig_len, const void * salt, size_t salt_len) {
+  rsa_private priv;
+  GSEC_Result result;
+
+  result = key_signer(key, &priv, hash, msg, msg_len, sig, sig_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
-    gsec_wipe(&priv, sizeof priv);
-    gsec_wipe(em, sizeof em);
-    gsec_wipe(sig, sig_len);
     return result;
   }
-  result = rsa_blinded(sig, k, &mod, exp, exp_len, &priv, em);
-  gsec_wipe(&mod, sizeof mod);
-  gsec_wipe(&priv, sizeof priv);
-  gsec_wipe(em, sizeof em);
-  return result;
+  return sign_pss(&priv, hash, mgf_hash, msg, msg_len, sig, salt, salt_len);
+}
+
+/* The salt is as long as the digest of hash. */
+static size_t salt_length(uint32_t hash) {
+  if (hash == GSEC_RSA_SHA512) {
+    return GSEC_SHA512_DIGEST_LEN;
+  }
+  if (hash == GSEC_RSA_SHA384) {
+    return GSEC_SHA384_DIGEST_LEN;
+  }
+  /* An id that is not a hash is refused by the signing that follows. */
+  return GSEC_SHA256_DIGEST_LEN;
 }
 
 GSEC_Result gsec_rsa_private_pss_sign_random(uint32_t hash, uint32_t mgf_hash,
@@ -414,21 +524,29 @@ GSEC_Result gsec_rsa_private_pss_sign_random(uint32_t hash, uint32_t mgf_hash,
     size_t d_len, const void * msg, size_t msg_len, void * sig,
     size_t sig_len) {
   unsigned char salt[GSEC_SHA512_DIGEST_LEN];
-  size_t salt_len;
+  size_t salt_len = salt_length(hash);
   GSEC_Result result;
 
-  if (hash == GSEC_RSA_SHA512) {
-    salt_len = GSEC_SHA512_DIGEST_LEN;
-  } else if (hash == GSEC_RSA_SHA384) {
-    salt_len = GSEC_SHA384_DIGEST_LEN;
-  } else {
-    /* An id that is not a hash is refused by the call below. */
-    salt_len = GSEC_SHA256_DIGEST_LEN;
-  }
   result = gsec_random_bytes(salt, salt_len, NULL);
   if (result == GSEC_OK) {
     result = gsec_rsa_private_pss_sign(hash, mgf_hash, n, n_len, e, e_len, d,
         d_len, msg, msg_len, sig, sig_len, salt, salt_len);
+  }
+  gsec_wipe(salt, sizeof salt);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_key_pss_sign_random(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * msg, size_t msg_len, void * sig, size_t sig_len) {
+  unsigned char salt[GSEC_SHA512_DIGEST_LEN];
+  size_t salt_len = salt_length(hash);
+  GSEC_Result result;
+
+  result = gsec_random_bytes(salt, salt_len, NULL);
+  if (result == GSEC_OK) {
+    result = gsec_rsa_private_key_pss_sign(key, hash, mgf_hash, msg, msg_len,
+        sig, sig_len, salt, salt_len);
   }
   gsec_wipe(salt, sizeof salt);
   return result;

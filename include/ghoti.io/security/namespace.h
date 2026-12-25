@@ -47,6 +47,9 @@
 #define GSEC_Limits GHOTIIO_SECURITY(GSEC_Limits)
 #define GSEC_Md5 GHOTIIO_SECURITY(GSEC_Md5)
 #define GSEC_Result GHOTIIO_SECURITY(GSEC_Result)
+#define GSEC_RsaPrivateKey GHOTIIO_SECURITY(GSEC_RsaPrivateKey)
+#define GSEC_RsaPrivateParts GHOTIIO_SECURITY(GSEC_RsaPrivateParts)
+#define GSEC_RsaPublicKey GHOTIIO_SECURITY(GSEC_RsaPublicKey)
 #define GSEC_Sha1 GHOTIIO_SECURITY(GSEC_Sha1)
 #define GSEC_Sha256 GHOTIIO_SECURITY(GSEC_Sha256)
 #define GSEC_Sha384 GHOTIIO_SECURITY(GSEC_Sha384)
@@ -183,6 +186,32 @@
 #define gsec_rsa_private_pss_sign_random                                       \
   GHOTIIO_SECURITY(gsec_rsa_private_pss_sign_random)
 #define gsec_rsa_pss_verify GHOTIIO_SECURITY(gsec_rsa_pss_verify)
+#define gsec_rsa_public_key_new GHOTIIO_SECURITY(gsec_rsa_public_key_new)
+#define gsec_rsa_public_key_free GHOTIIO_SECURITY(gsec_rsa_public_key_free)
+#define gsec_rsa_public_key_size GHOTIIO_SECURITY(gsec_rsa_public_key_size)
+#define gsec_rsa_public_key_pkcs1_v15_verify                                   \
+  GHOTIIO_SECURITY(gsec_rsa_public_key_pkcs1_v15_verify)
+#define gsec_rsa_public_key_pss_verify                                         \
+  GHOTIIO_SECURITY(gsec_rsa_public_key_pss_verify)
+#define gsec_rsa_public_key_pkcs1_v15_encrypt                                  \
+  GHOTIIO_SECURITY(gsec_rsa_public_key_pkcs1_v15_encrypt)
+#define gsec_rsa_public_key_oaep_encrypt                                       \
+  GHOTIIO_SECURITY(gsec_rsa_public_key_oaep_encrypt)
+#define gsec_rsa_private_key_new GHOTIIO_SECURITY(gsec_rsa_private_key_new)
+#define gsec_rsa_private_key_free GHOTIIO_SECURITY(gsec_rsa_private_key_free)
+#define gsec_rsa_private_key_size GHOTIIO_SECURITY(gsec_rsa_private_key_size)
+#define gsec_rsa_private_key_pkcs1_v15_sign                                    \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_sign)
+#define gsec_rsa_private_key_pss_sign                                          \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pss_sign)
+#define gsec_rsa_private_key_pss_sign_random                                   \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pss_sign_random)
+#define gsec_rsa_private_key_pkcs1_v15_decrypt                                 \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_decrypt)
+#define gsec_rsa_private_key_pkcs1_v15_decrypt_fixed                           \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_decrypt_fixed)
+#define gsec_rsa_private_key_oaep_decrypt                                      \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_oaep_decrypt)
 #define gsec_scrypt GHOTIIO_SECURITY(gsec_scrypt)
 #define gsec_selftest GHOTIIO_SECURITY(gsec_selftest)
 #define gsec_sha1 GHOTIIO_SECURITY(gsec_sha1)

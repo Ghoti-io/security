@@ -29,7 +29,8 @@
  * `rsa_verify sign-pkcs1 <hash> <hexn> <hexe> <hexd> <hexmsg|->` and
  * `rsa_verify sign-pss <hash> <mgf> <hexsalt|-> <hexn> <hexe> <hexd>
  * <hexmsg|->`, and the signature is hex on stdout. hash and mgf are md5,
- * sha1, sha256, sha384, or sha512. A modulus or signature past 520 bytes,
+ * sha1, sha256, sha384, or sha512. `key-sign-pkcs1` and `key-sign-pss` sign
+ * with a key object made from n, e, d, p, q, dP, dQ and qInv. A modulus or signature past 520 bytes,
  * and a message past 1 MiB, exit 1 and print nothing. Bad hex exits 2.
  */
 
@@ -158,6 +159,97 @@ static void drop_zeros(unsigned char * p, size_t * n) {
   *n -= i;
 }
 
+/* The eight numbers of a private key from eight arguments, and the key object
+ * they make. 0, or what to exit with. */
+static int load_key(char ** argv, GSEC_RsaPrivateKey ** key) {
+  static unsigned char buf[8][520];
+  size_t len[8];
+  GSEC_RsaPrivateParts parts;
+  GSEC_Result result;
+  int i;
+  int rc;
+
+  for (i = 0; i < 8; i++) {
+    rc = parse_hex(argv[i], buf[i], sizeof buf[i], &len[i]);
+    if (rc != 0) {
+      gsec_wipe(buf, sizeof buf);
+      return rc;
+    }
+  }
+  parts.n = buf[0];
+  parts.n_len = len[0];
+  parts.e = buf[1];
+  parts.e_len = len[1];
+  parts.d = buf[2];
+  parts.d_len = len[2];
+  parts.p = buf[3];
+  parts.p_len = len[3];
+  parts.q = buf[4];
+  parts.q_len = len[4];
+  parts.dp = buf[5];
+  parts.dp_len = len[5];
+  parts.dq = buf[6];
+  parts.dq_len = len[6];
+  parts.qinv = buf[7];
+  parts.qinv_len = len[7];
+  result = gsec_rsa_private_key_new(&parts, key);
+  gsec_wipe(buf, sizeof buf);
+  return result == GSEC_OK ? 0 : 1;
+}
+
+/* `key-sign-pkcs1 <hash> n e d p q dp dq qinv msg` and `key-sign-pss <hash>
+ * <mgf> <hexsalt|-> n e d p q dp dq qinv msg`. */
+static int key_sign(int argc, char ** argv, int pss) {
+  unsigned char sig[GSEC_RSA_MODULUS_MAX];
+  unsigned char saltbuf[520];
+  unsigned char * message = NULL;
+  GSEC_RsaPrivateKey * key = NULL;
+  size_t mn = 0;
+  size_t saltn = 0;
+  size_t k;
+  uint32_t hash = 0;
+  uint32_t mgf = 0;
+  int at = pss ? 5 : 3;
+  int rc;
+  GSEC_Result result;
+
+  if (argc != at + 9 || !hash_id(argv[2], &hash) ||
+      (pss && !hash_id(argv[3], &mgf))) {
+    return 2;
+  }
+  if (pss && strcmp(argv[4], "-") != 0) {
+    rc = parse_hex(argv[4], saltbuf, sizeof saltbuf, &saltn);
+    if (rc != 0) {
+      return rc;
+    }
+  }
+  rc = load_key(argv + at, &key);
+  if (rc == 0) {
+    rc = parse_message(argv[at + 8], &message, &mn);
+  }
+  if (rc != 0) {
+    gsec_rsa_private_key_free(key);
+    return rc;
+  }
+  k = gsec_rsa_private_key_size(key);
+  if (pss) {
+    result = gsec_rsa_private_key_pss_sign(key, hash, mgf, message, mn, sig, k,
+        saltn == 0 ? NULL : saltbuf, saltn);
+  } else {
+    result = gsec_rsa_private_key_pkcs1_v15_sign(key, hash, message, mn, sig,
+        k);
+  }
+  if (result == GSEC_OK) {
+    print_hex(sig, k);
+  }
+  gsec_rsa_private_key_free(key);
+  gsec_wipe(sig, sizeof sig);
+  gsec_wipe(saltbuf, sizeof saltbuf);
+  gsec_wipe(message, mn);
+  free(message);
+  return result == GSEC_OK ? 0 : 1;
+}
+
 int main(int argc, char ** argv) {
   unsigned char nbuf[520];
   unsigned char ebuf[520];
@@ -185,6 +277,12 @@ int main(int argc, char ** argv) {
     fprintf(stderr,
         "usage: rsa_verify pkcs1|sign-pkcs1 ... | rsa_verify pss|sign-pss ...\n");
     return 2;
+  }
+  if (strcmp(argv[1], "key-sign-pkcs1") == 0) {
+    return key_sign(argc, argv, 0);
+  }
+  if (strcmp(argv[1], "key-sign-pss") == 0) {
+    return key_sign(argc, argv, 1);
   }
   sign_pkcs = strcmp(argv[1], "sign-pkcs1") == 0;
   sign_pss = strcmp(argv[1], "sign-pss") == 0;

@@ -21,10 +21,14 @@
 /**
  * @file
  *
- * Fixed-capacity integers for RSA, and Montgomery arithmetic modulo an odd
- * number of at most 4096 bits. bn_modexp walks a public exponent and branches
- * on its bits. bn_modexp_ct, bn_modinv_ct, and bn_modmul do not: a private
- * exponent and a blinding factor go through those.
+ * Fixed-capacity integers for RSA, and arithmetic modulo an odd number of at
+ * most 4096 bits.
+ *
+ * bn_modexp walks a public exponent and branches on its bits. bn_modexp_ct,
+ * bn_modinv_ct, bn_modmul, bn_reduce, bn_modsub, bn_mont_mul and
+ * bn_mul_add take the same time for every value of a given width, so secret
+ * moduli, exponents, and values go through those. The width of a number (its
+ * limb count) is public everywhere.
  *
  * A limb is 64 bits where the compiler has a 128-bit integer to multiply
  * into, and 32 bits elsewhere or when GSEC_BN_FORCE32 is defined.
@@ -58,7 +62,10 @@ typedef struct {
   int n;
 } bn;
 
-/* Everything about a modulus that its Montgomery products need. Public. */
+/*
+ * Everything about a modulus that its Montgomery products need. R is 2 to the
+ * width of mod in bits. The width may be wider than the number.
+ */
 typedef struct {
   bn mod;
   bn one;       /* R mod m, the Montgomery form of 1. */
@@ -71,14 +78,21 @@ int bn_from_be(bn * o, const unsigned char * p, size_t n);
 void bn_to_be(unsigned char * out, size_t n, const bn * a);
 int bn_cmp(const bn * a, const bn * b);
 
-/* 0 when the modulus is even. Branches on the modulus, which is public. */
-int bn_mont_init(bn_mont * ctx, const bn * mod);
+/*
+ * Set up a modulus held in mod->n limbs whose value occupies nbytes bytes,
+ * the top one nonzero. nbytes and the width are public; the value may be
+ * secret. 0 when the modulus is even, or is 1.
+ */
+int bn_mont_init(bn_mont * ctx, const bn * mod, size_t nbytes);
 
 /* base^exp mod m. base is below m. The exponent is public. */
 void bn_modexp(bn * out, const bn * base, const unsigned char * exp,
     size_t exp_len, const bn_mont * ctx);
 
-/* The same with a secret exponent, every bit of the modulus width walked. */
+/*
+ * The same with a secret exponent of the modulus width, every bit of that
+ * width walked. base is below m.
+ */
 void bn_modexp_ct(bn * out, const bn * base, const bn * exp,
     const bn_mont * ctx);
 
@@ -87,6 +101,25 @@ void bn_modinv_ct(bn * out, const bn * a, const bn_mont * ctx);
 
 /* a * b mod m. Both are below m. */
 void bn_modmul(bn * out, const bn * a, const bn * b, const bn_mont * ctx);
+
+/* a * b / R mod m. b is below m and a is below R. */
+void bn_mont_mul(bn * out, const bn * a, const bn * b, const bn_mont * ctx);
+
+/*
+ * a mod m, where a is len limbs long, len at most twice the width, and a is
+ * below m * R.
+ */
+void bn_reduce(bn * out, const bn_limb * a, int len, const bn_mont * ctx);
+
+/* a - b mod m. Both are below m. */
+void bn_modsub(bn * out, const bn * a, const bn * b, const bn_mont * ctx);
+
+/*
+ * a * b + c, the len limbs of it that are low. a and b have the same width w,
+ * c is that wide too, and len is at most 2 * w.
+ */
+void bn_mul_add(bn_limb * out, int len, const bn * a, const bn * b,
+    const bn * c);
 
 /* 1 when any bit is set. No branch. */
 uint32_t bn_fold(bn_limb a);

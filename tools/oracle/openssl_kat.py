@@ -114,7 +114,7 @@ COVERED = (
     "chacha20_poly1305", "des", "rc2", "rc4",
     "x25519", "ed25519", "ecdh_p256", "ecdh_p384",
     "ecdsa_p256", "ecdsa_p384",
-    "rsa_pss", "rsa_pkcs1_v15_verify", "rsa_private",
+    "rsa_pss", "rsa_pkcs1_v15_verify", "rsa_private", "rsa_public_key",
     "rsa_pkcs1_v15", "rsa_oaep",
     "scrypt", "bcrypt", "argon2",
     "mlkem768",
@@ -1671,9 +1671,105 @@ def diff_rsa_sign():
             return 1
         print("rsa-sign pkcs1 sha256")
         print("rsa-sign pss sha256")
+        status = diff_rsa_keys()
+        if status != 0:
+            return status
         return diff_cbc()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def diff_rsa_keys():
+    """The key objects, against keys the pinned OpenSSL makes.
+
+    OpenSSL prints every number of the key, so this is the Chinese remainder
+    path: it signs, OpenSSL verifies; OpenSSL encrypts, this library decrypts.
+    OpenSSL's own signature is verified with the public key object through
+    the verify command, which the one-shot function and the key share.
+    """
+    binary = os.environ.get("GSEC_RSA_BIN", "")
+    crypt = os.environ.get("GSEC_RSA_CRYPT_BIN", "")
+    if not binary or not crypt:
+        sys.stderr.write("GSEC_RSA_BIN or GSEC_RSA_CRYPT_BIN is not set\n")
+        return 1
+    labels = ("modulus", "publicExponent", "privateExponent", "prime1",
+              "prime2", "exponent1", "exponent2", "coefficient")
+    for bits, hash_name in (("2048", "sha256"), ("3072", "sha384"),
+                            ("4096", "sha512")):
+        scratch = tempfile.mkdtemp(prefix="gsec-rsa-key-")
+        try:
+            def openssl(*args):
+                proc = subprocess.run(oracle_env.command(
+                    "openssl", ["openssl"] + list(args), scratch=scratch),
+                    capture_output=True)
+                if proc.returncode != 0:
+                    sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
+                    sys.stderr.write("openssl %s failed\n" % args[0])
+                    raise SystemExit(1)
+                return proc.stdout
+
+            def library(program, *args):
+                proc = subprocess.run([program] + list(args),
+                                      capture_output=True, text=True)
+                if proc.returncode != 0:
+                    sys.stderr.write("rsa %s %s exited %s\n"
+                                     % (args[0], bits, proc.returncode))
+                    raise SystemExit(1)
+                return proc.stdout.strip()
+
+            key = os.path.join(scratch, "key.pem")
+            msg_path = os.path.join(scratch, "msg")
+            sig_path = os.path.join(scratch, "sig")
+            cipher_path = os.path.join(scratch, "cipher")
+            with open(msg_path, "wb") as handle:
+                handle.write(b"sample")
+            openssl("genpkey", "-algorithm", "RSA", "-pkeyopt",
+                    "rsa_keygen_bits:" + bits, "-out", key)
+            text = openssl("pkey", "-in", key, "-noout", "-text").decode(
+                "utf-8", "replace")
+            numbers = [rsa_text_block(text, label) for label in labels]
+            if any(number is None for number in numbers):
+                sys.stderr.write("openssl did not print an RSA key\n")
+                return 1
+            message = "73616d706c65"
+            pkcs1 = bytes.fromhex(library(
+                binary, "key-sign-pkcs1", hash_name, *numbers, message))
+            want = openssl("dgst", "-" + hash_name, "-sign", key, msg_path)
+            if pkcs1 != want:
+                sys.stderr.write("rsa-%s PKCS#1 signature differs\n" % bits)
+                return 1
+            with open(sig_path, "wb") as handle:
+                handle.write(bytes.fromhex(library(
+                    binary, "key-sign-pss", hash_name, hash_name, "11" * 32,
+                    *numbers, message)))
+            openssl("pkeyutl", "-verify", "-inkey", key, "-in", msg_path,
+                    "-rawin", "-digest", hash_name, "-sigfile", sig_path,
+                    "-pkeyopt", "rsa_padding_mode:pss",
+                    "-pkeyopt", "rsa_pss_saltlen:32")
+            for mode, options in (
+                    ("oaep", ["-pkeyopt", "rsa_padding_mode:oaep",
+                              "-pkeyopt", "rsa_oaep_md:" + hash_name,
+                              "-pkeyopt", "rsa_mgf1_md:sha1"]),
+                    ("pkcs1", ["-pkeyopt", "rsa_padding_mode:pkcs1"])):
+                openssl("pkeyutl", "-encrypt", "-inkey", key, "-in", msg_path,
+                        "-out", cipher_path, *options)
+                with open(cipher_path, "rb") as handle:
+                    cipher = handle.read().hex()
+                if mode == "oaep":
+                    got = library(crypt, "key-decrypt-oaep", hash_name,
+                                  "sha1", *numbers, "-", cipher)
+                else:
+                    got = library(crypt, "key-decrypt-pkcs1", *numbers,
+                                  cipher)
+                if got != message:
+                    sys.stderr.write("rsa-%s %s decryption differs\n"
+                                     % (bits, mode))
+                    return 1
+            print("rsa-key %s sign decrypt" % bits)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    saw("rsa_public_key")
+    return 0
 
 
 def openssl_aes_cbc(bits, key_hex, iv_hex, message, decrypt):

@@ -43,6 +43,7 @@ ecdsa_p384	implemented	openssl	tests/data/vectors/ecdsa_p384.vec
 rsa_pss	implemented	wycheproof	tests/data/vectors/rsa_pss.vec
 rsa_pkcs1_v15_verify	implemented	wycheproof	tests/data/vectors/rsa_pkcs1.vec
 rsa_private	implemented	openssl	tests/data/vectors/rsa_private.vec
+rsa_public_key	implemented	openssl	tests/data/vectors/rsa_crt.vec
 rsa_pkcs1_v15	implemented	openssl	tests/data/vectors/rsaes_pkcs1.vec
 rsa_oaep	implemented	wycheproof	tests/data/vectors/rsa_oaep.vec
 mlkem768	implemented	nist	tests/data/vectors/mlkem768.vec

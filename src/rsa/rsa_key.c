@@ -1,0 +1,299 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * RSA key objects. A public key keeps the Montgomery constants of its modulus;
+ * a private key keeps the same for n, p, and q and takes private operations
+ * through the Chinese remainder theorem (RFC 8017 section 5.1.2). A key is
+ * not changed after it is made, so any number of threads may use one.
+ *
+ * A private key is checked when it is made: n is p * q, qInv is the inverse
+ * of q modulo p, and a private operation on a fixed value is undone by the
+ * public exponent. That does not show that p and q are prime.
+ */
+
+#include <ghoti.io/security/macros.h>
+
+#include <ghoti.io/security/allocator.h>
+#include <ghoti.io/security/rsa.h>
+#include <ghoti.io/security/secret.h>
+
+#include "bn.h"
+#include "rsa_key.h"
+#include "rsa_pad.h"
+
+#include <string.h>
+
+GSEC_Result rsa_public_init(rsa_public * pub, const bn * mod,
+    const unsigned char * exp, size_t e_len, size_t k) {
+  if (!bn_mont_init(&pub->n, mod, k)) {
+    return GSEC_ERR_INVALID;
+  }
+  memset(pub->e, 0, sizeof pub->e);
+  memcpy(pub->e, exp, e_len);
+  pub->e_len = e_len;
+  pub->k = k;
+  pub->top = (unsigned char)(mod->v[(k - 1u) / BN_LIMB_BYTES] >>
+      (((k - 1u) % BN_LIMB_BYTES) * 8u));
+  return GSEC_OK;
+}
+
+static void release(void * p, size_t n) {
+  const GSEC_Allocator * alloc = gsec_allocator_default();
+
+  gsec_wipe(p, n);
+  alloc->free_fn(alloc->ctx, p);
+}
+
+static void * take(size_t n) {
+  const GSEC_Allocator * alloc = gsec_allocator_default();
+
+  return alloc->calloc_fn(alloc->ctx, 1, n);
+}
+
+GSEC_Result gsec_rsa_public_key_new(const void * n, size_t n_len,
+    const void * e, size_t e_len, GSEC_RsaPublicKey ** key) {
+  GSEC_RsaPublicKey * made;
+  bn mod;
+  const unsigned char * exp = NULL;
+  size_t exp_len = 0;
+  size_t k = 0;
+  GSEC_Result result;
+
+  if (key == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  *key = NULL;
+  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  made = (GSEC_RsaPublicKey *)take(sizeof *made);
+  if (made == NULL) {
+    return GSEC_ERR_OOM;
+  }
+  result = rsa_public_init(&made->pub, &mod, exp, exp_len, k);
+  if (result != GSEC_OK) {
+    release(made, sizeof *made);
+    return result;
+  }
+  *key = made;
+  return GSEC_OK;
+}
+
+void gsec_rsa_public_key_free(GSEC_RsaPublicKey * key) {
+  if (key != NULL) {
+    release(key, sizeof *key);
+  }
+}
+
+size_t gsec_rsa_public_key_size(const GSEC_RsaPublicKey * key) {
+  return key == NULL ? 0 : key->pub.k;
+}
+
+/* A prime as the parts give it, without its leading zeros. How long the
+ * primes are is not a secret. */
+static GSEC_Result load_prime(bn * out, size_t * nbytes, const void * raw,
+    size_t raw_len, size_t k) {
+  const unsigned char * p = (const unsigned char *)raw;
+  size_t n = raw_len;
+
+  if (raw == NULL || raw_len == 0) {
+    return GSEC_ERR_INVALID;
+  }
+  if (raw_len > GSEC_RSA_MODULUS_MAX + 8u) {
+    return GSEC_ERR_LIMIT;
+  }
+  while (n > 0 && !rsa_publish(bn_fold(p[0]))) {
+    p++;
+    n--;
+  }
+  if (n == 0 || n > k) {
+    return GSEC_ERR_INVALID;
+  }
+  if (!bn_from_be(out, p, n)) {
+    return GSEC_ERR_LIMIT;
+  }
+  *nbytes = n;
+  return GSEC_OK;
+}
+
+/* a mod m for a below R, out of Montgomery form. */
+static void reduce_narrow(bn * out, const bn * a, const bn_mont * ctx) {
+  bn_reduce(out, a->v, a->n, ctx);
+}
+
+/* Whether n is p * q and qInv * q is 1 modulo p. crt->qinv holds qInv as
+ * loaded on the way in, and its Montgomery form on the way out. */
+static int consistent(const rsa_public * pub, rsa_crt * crt) {
+  bn_limb product[BN_LIMBS];
+  bn_limb diff = 0;
+  bn zero;
+  bn q_mod_p;
+  bn check;
+  bn form;
+  int width = crt->p.mod.n;
+  int n = pub->n.mod.n;
+  int limbs = 2 * width < BN_LIMBS ? 2 * width : BN_LIMBS;
+  int i;
+  int good;
+
+  if (n > limbs) {
+    return 0;
+  }
+  memset(&zero, 0, sizeof zero);
+  zero.n = width;
+  memset(product, 0, sizeof product);
+  bn_mul_add(product, limbs, &crt->p.mod, &crt->q.mod, &zero);
+  for (i = 0; i < limbs; i++) {
+    diff |= product[i] ^ (i < n ? pub->n.mod.v[i] : 0);
+  }
+  reduce_narrow(&q_mod_p, &crt->q.mod, &crt->p);
+  bn_modmul(&check, &crt->qinv, &q_mod_p, &crt->p);
+  check.v[0] ^= 1u;
+  good = rsa_publish((bn_fold(diff) ^ 1u) & (bn_nonzero(&check) ^ 1u));
+  bn_mont_mul(&form, &crt->qinv, &crt->p.rr, &crt->p);
+  crt->qinv = form;
+  gsec_wipe(product, sizeof product);
+  gsec_wipe(&q_mod_p, sizeof q_mod_p);
+  gsec_wipe(&check, sizeof check);
+  gsec_wipe(&form, sizeof form);
+  return good;
+}
+
+/* Whether a private operation on 2 is undone by the public exponent. It is
+ * the check that dP and dQ belong to e. */
+static int round_trips(const GSEC_RsaPrivateKey * key) {
+  rsa_private priv;
+  bn two;
+  bn x;
+  bn back;
+  int good;
+
+  priv.pub = &key->pub;
+  priv.d = &key->d;
+  priv.crt = &key->crt;
+  memset(&two, 0, sizeof two);
+  two.n = key->pub.n.mod.n;
+  two.v[0] = 2;
+  rsa_private_exp(&x, &two, &priv);
+  bn_modexp(&back, &x, key->pub.e, key->pub.e_len, &key->pub.n);
+  good = rsa_publish(bn_same(&back, &two));
+  gsec_wipe(&x, sizeof x);
+  gsec_wipe(&back, sizeof back);
+  return good;
+}
+
+static GSEC_Result fill(GSEC_RsaPrivateKey * key,
+    const GSEC_RsaPrivateParts * parts) {
+  bn mod;
+  bn p;
+  bn q;
+  const unsigned char * exp = NULL;
+  size_t exp_len = 0;
+  size_t k = 0;
+  size_t p_bytes = 0;
+  size_t q_bytes = 0;
+  GSEC_Result result;
+
+  result = rsa_load_public(&mod, &exp, &exp_len, parts->n, parts->n_len,
+      parts->e, parts->e_len, &k);
+  if (result == GSEC_OK) {
+    result = rsa_public_init(&key->pub, &mod, exp, exp_len, k);
+  }
+  if (result == GSEC_OK) {
+    result = rsa_load_private(&key->d, &mod, parts->d, parts->d_len);
+  }
+  if (result == GSEC_OK) {
+    result = load_prime(&p, &p_bytes, parts->p, parts->p_len, k);
+  }
+  if (result == GSEC_OK) {
+    result = load_prime(&q, &q_bytes, parts->q, parts->q_len, k);
+  }
+  if (result == GSEC_OK) {
+    /* One width for both primes, so that n is below p * R and q * R. */
+    int width = p.n > q.n ? p.n : q.n;
+
+    p.n = width;
+    q.n = width;
+    if (!bn_mont_init(&key->crt.p, &p, p_bytes) ||
+        !bn_mont_init(&key->crt.q, &q, q_bytes)) {
+      result = GSEC_ERR_INVALID;
+    }
+  }
+  if (result == GSEC_OK) {
+    result = rsa_load_private(&key->crt.dp, &key->crt.p.mod, parts->dp,
+        parts->dp_len);
+  }
+  if (result == GSEC_OK) {
+    result = rsa_load_private(&key->crt.dq, &key->crt.q.mod, parts->dq,
+        parts->dq_len);
+  }
+  if (result == GSEC_OK) {
+    result = rsa_load_private(&key->crt.qinv, &key->crt.p.mod, parts->qinv,
+        parts->qinv_len);
+  }
+  if (result == GSEC_OK && !consistent(&key->pub, &key->crt)) {
+    result = GSEC_ERR_INVALID;
+  }
+  if (result == GSEC_OK && !round_trips(key)) {
+    result = GSEC_ERR_INVALID;
+  }
+  gsec_wipe(&p, sizeof p);
+  gsec_wipe(&q, sizeof q);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_key_new(const GSEC_RsaPrivateParts * parts,
+    GSEC_RsaPrivateKey ** key) {
+  GSEC_RsaPrivateKey * made;
+  GSEC_Result result;
+
+  if (key == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  *key = NULL;
+  if (parts == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  made = (GSEC_RsaPrivateKey *)take(sizeof *made);
+  if (made == NULL) {
+    return GSEC_ERR_OOM;
+  }
+  result = fill(made, parts);
+  if (result != GSEC_OK) {
+    release(made, sizeof *made);
+    return result;
+  }
+  *key = made;
+  return GSEC_OK;
+}
+
+void gsec_rsa_private_key_free(GSEC_RsaPrivateKey * key) {
+  if (key != NULL) {
+    release(key, sizeof *key);
+  }
+}
+
+size_t gsec_rsa_private_key_size(const GSEC_RsaPrivateKey * key) {
+  return key == NULL ? 0 : key->pub.k;
+}

@@ -49,7 +49,21 @@
  * checking an old signature and then rejecting the algorithm.
  * The label hash and the MGF1 hash are separate on
  * ::gsec_rsa_oaep_mgf_encrypt. ::gsec_rsa_oaep_encrypt uses one hash for
- * both, which is what TLS does. Neither uses the Chinese remainder theorem.
+ * both, which is what TLS does.
+ *
+ * Every operation comes in two forms. The one-shot functions take the key as
+ * byte strings; their private operations have only d, so they are a single
+ * exponentiation modulo n. The other form uses a key object, made once from
+ * the key and used for any number of operations: ::GSEC_RsaPublicKey keeps
+ * what a public operation would otherwise compute again on every call, and
+ * ::GSEC_RsaPrivateKey holds the primes too and uses the Chinese remainder
+ * theorem, which makes a private operation several times faster. The two forms
+ * give the same answers, byte for byte where no randomness is drawn. A private
+ * result of either form is checked with the public exponent before anything is
+ * made of it, so a fault in the arithmetic is an error and not an answer.
+ *
+ * A key object is not changed after it is made, and any number of threads may
+ * use one at the same time.
  */
 
 #ifndef GHOTI_IO_GSEC_RSA_H
@@ -90,6 +104,39 @@ extern "C" {
  * 65537 or 3.
  */
 #define GSEC_RSA_EXPONENT_MAX 8u
+
+/** A public key, made by ::gsec_rsa_public_key_new. */
+typedef struct GSEC_RsaPublicKey GSEC_RsaPublicKey;
+
+/** A private key, made by ::gsec_rsa_private_key_new. */
+typedef struct GSEC_RsaPrivateKey GSEC_RsaPrivateKey;
+
+/**
+ * @brief The numbers of a private key, as ::gsec_rsa_private_key_new takes
+ * them.
+ *
+ * These are the fields of RFC 8017's RSAPrivateKey (appendix A.1.2), for a key
+ * with two primes. Each is big-endian, and a leading 0x00, which an ASN.1
+ * integer has when its top bit is set, is ignored.
+ */
+typedef struct {
+  const void * n;     /**< Modulus. */
+  size_t n_len;       /**< Length of @p n. */
+  const void * e;     /**< Public exponent. */
+  size_t e_len;       /**< Length of @p e. */
+  const void * d;     /**< Private exponent. */
+  size_t d_len;       /**< Length of @p d. */
+  const void * p;     /**< First prime, prime1. */
+  size_t p_len;       /**< Length of @p p. */
+  const void * q;     /**< Second prime, prime2. */
+  size_t q_len;       /**< Length of @p q. */
+  const void * dp;    /**< d mod (p - 1), exponent1. */
+  size_t dp_len;      /**< Length of @p dp. */
+  const void * dq;    /**< d mod (q - 1), exponent2. */
+  size_t dq_len;      /**< Length of @p dq. */
+  const void * qinv;  /**< 1 / q mod p, the coefficient. */
+  size_t qinv_len;    /**< Length of @p qinv. */
+} GSEC_RsaPrivateParts;
 
 /**
  * @brief Verify an RSASSA-PKCS1-v1_5 signature.
@@ -413,6 +460,124 @@ GSEC_API GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
     const void * d, size_t d_len, const void * label, size_t label_len,
     const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
     size_t * msg_len);
+
+/**
+ * @brief Make a public key.
+ *
+ * @param n Modulus, as ::gsec_rsa_pkcs1_v15_verify takes it.
+ * @param n_len Length of @p n.
+ * @param e Public exponent, the same.
+ * @param e_len Length of @p e.
+ * @param key Receives the key, and NULL on any failure. Free it with
+ *   ::gsec_rsa_public_key_free. The numbers are copied: @p n and @p e need
+ *   not outlive the call.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, or
+ *   ::GSEC_ERR_OOM. The key is allocated with ::gsec_allocator_default.
+ */
+GSEC_API GSEC_Result gsec_rsa_public_key_new(const void * n, size_t n_len,
+    const void * e, size_t e_len, GSEC_RsaPublicKey ** key);
+
+/** Wipe and free a public key. NULL is allowed. */
+GSEC_API void gsec_rsa_public_key_free(GSEC_RsaPublicKey * key);
+
+/** The modulus length in bytes, which is the length of a signature and of a
+ * ciphertext. 0 for NULL. */
+GSEC_API size_t gsec_rsa_public_key_size(const GSEC_RsaPublicKey * key);
+
+/**
+ * @brief ::gsec_rsa_pkcs1_v15_verify with a key object.
+ *
+ * The arguments after @p key and the results are that function's. A NULL
+ * @p key is ::GSEC_ERR_INVALID.
+ */
+GSEC_API GSEC_Result gsec_rsa_public_key_pkcs1_v15_verify(
+    const GSEC_RsaPublicKey * key, uint32_t hash, const void * msg,
+    size_t msg_len, const void * sig, size_t sig_len);
+
+/** ::gsec_rsa_pss_verify with a key object. */
+GSEC_API GSEC_Result gsec_rsa_public_key_pss_verify(
+    const GSEC_RsaPublicKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * msg, size_t msg_len, const void * sig, size_t sig_len,
+    size_t salt_len);
+
+/** ::gsec_rsa_pkcs1_v15_encrypt with a key object. */
+GSEC_API GSEC_Result gsec_rsa_public_key_pkcs1_v15_encrypt(
+    const GSEC_RsaPublicKey * key, const void * msg, size_t msg_len,
+    void * out, size_t out_len);
+
+/** ::gsec_rsa_oaep_mgf_encrypt with a key object. Give @p hash twice for what
+ * ::gsec_rsa_oaep_encrypt does. */
+GSEC_API GSEC_Result gsec_rsa_public_key_oaep_encrypt(
+    const GSEC_RsaPublicKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * label, size_t label_len, const void * msg, size_t msg_len,
+    void * out, size_t out_len);
+
+/**
+ * @brief Make a private key from all the numbers of one.
+ *
+ * The key is checked: @p n is @p p times @p q, @p qinv is the inverse of @p q
+ * modulo @p p, @p d, @p dp, @p dq and @p qinv are nonzero and below the
+ * modulus or prime they belong to, and a private operation on a fixed value is
+ * undone by @p e. @p p and @p q are not tested for being prime, and @p d is
+ * not compared with @p dp and @p dq; it is used where ::GSEC_RsaPrivateKey
+ * must answer as the one-shot functions do, in the message
+ * ::gsec_rsa_private_key_pkcs1_v15_decrypt gives for a bad padding. The time
+ * taken does not depend on the values, except that the lengths of the primes
+ * are public and a key that fails a check is refused early.
+ *
+ * @param parts The numbers. They are copied.
+ * @param key Receives the key, and NULL on any failure. Free it with
+ *   ::gsec_rsa_private_key_free.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for numbers that are not one key,
+ *   ::GSEC_ERR_LIMIT, or ::GSEC_ERR_OOM.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_key_new(
+    const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key);
+
+/** Wipe and free a private key. NULL is allowed. */
+GSEC_API void gsec_rsa_private_key_free(GSEC_RsaPrivateKey * key);
+
+/** The modulus length in bytes. 0 for NULL. */
+GSEC_API size_t gsec_rsa_private_key_size(const GSEC_RsaPrivateKey * key);
+
+/**
+ * @brief ::gsec_rsa_private_pkcs1_v15_sign with a key object.
+ *
+ * The arguments after @p key and the results are that function's. A NULL
+ * @p key is ::GSEC_ERR_INVALID. ::GSEC_ERR_INTERNAL also means that the
+ * result did not pass its check.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, const void * msg,
+    size_t msg_len, void * sig, size_t sig_len);
+
+/** ::gsec_rsa_private_pss_sign with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pss_sign(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * msg, size_t msg_len, void * sig, size_t sig_len,
+    const void * salt, size_t salt_len);
+
+/** ::gsec_rsa_private_pss_sign_random with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pss_sign_random(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * msg, size_t msg_len, void * sig, size_t sig_len);
+
+/** ::gsec_rsa_pkcs1_v15_decrypt with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_cap, size_t * msg_len);
+
+/** ::gsec_rsa_pkcs1_v15_decrypt_fixed with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_len);
+
+/** ::gsec_rsa_oaep_mgf_decrypt with a key object. Give @p hash twice for what
+ * ::gsec_rsa_oaep_decrypt does. */
+GSEC_API GSEC_Result gsec_rsa_private_key_oaep_decrypt(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * label, size_t label_len, const void * cipher,
+    size_t cipher_len, void * msg, size_t msg_cap, size_t * msg_len);
 
 #ifdef __cplusplus
 }

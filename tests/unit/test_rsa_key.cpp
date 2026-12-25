@@ -1,0 +1,466 @@
+/**
+ * @file
+ *
+ * The RSA key objects: the answers of the one-shot functions, through the
+ * Chinese remainder theorem. The keys and signatures are
+ * tests/data/vectors/rsa_crt.vec, which Python's integers computed.
+ *
+ * Copyright 2026 by Corey Pennycuff
+ */
+
+#include <ghoti.io/security/macros.h>
+
+#include <ghoti.io/security/rsa.h>
+
+#include <gtest/gtest.h>
+
+#include "../test_helpers.h"
+#include "../vec_reader.h"
+
+/* The inside of a key, to damage one. */
+#include "../../src/rsa/rsa_key.h"
+
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using gsectest::Bytes;
+using gsectest::VecCase;
+
+struct Key {
+  std::string name;
+  uint32_t hash;
+  Bytes n, e, d, p, q, dp, dq, qinv, msg, salt, pkcs1, pss;
+
+  GSEC_RsaPrivateParts parts() const {
+    GSEC_RsaPrivateParts out = {n.data(), n.size(), e.data(), e.size(),
+        d.data(), d.size(), p.data(), p.size(), q.data(), q.size(), dp.data(),
+        dp.size(), dq.data(), dq.size(), qinv.data(), qinv.size()};
+    return out;
+  }
+};
+
+const std::vector<Key> & keys() {
+  static const std::vector<Key> loaded = [] {
+    std::vector<Key> out;
+    std::vector<VecCase> cases;
+    std::string error;
+    if (!gsectest::read_vec("rsa_crt.vec", "rsa_crt",
+            {"hash", "n", "e", "d", "p", "q", "dp", "dq", "qinv", "msg",
+                "salt", "pkcs1", "pss"},
+            {}, &cases, &error)) {
+      ADD_FAILURE() << error;
+      return out;
+    }
+    for (const VecCase & c : cases) {
+      Key k;
+      k.name = c.name;
+      k.hash = c.one("hash") == "sha512" ? GSEC_RSA_SHA512 : GSEC_RSA_SHA256;
+      k.n = gsectest::vec_bytes(c, "n");
+      k.e = gsectest::vec_bytes(c, "e");
+      k.d = gsectest::vec_bytes(c, "d");
+      k.p = gsectest::vec_bytes(c, "p");
+      k.q = gsectest::vec_bytes(c, "q");
+      k.dp = gsectest::vec_bytes(c, "dp");
+      k.dq = gsectest::vec_bytes(c, "dq");
+      k.qinv = gsectest::vec_bytes(c, "qinv");
+      k.msg = gsectest::vec_bytes(c, "msg");
+      k.salt = gsectest::vec_bytes(c, "salt");
+      k.pkcs1 = gsectest::vec_bytes(c, "pkcs1");
+      k.pss = gsectest::vec_bytes(c, "pss");
+      out.push_back(k);
+    }
+    return out;
+  }();
+  return loaded;
+}
+
+const Key & named(const std::string & name) {
+  for (const Key & k : keys()) {
+    if (k.name == name) {
+      return k;
+    }
+  }
+  ADD_FAILURE() << "no key " << name;
+  static const Key none = {};
+  return none;
+}
+
+struct Private {
+  GSEC_RsaPrivateKey * key = nullptr;
+  GSEC_Result made;
+  explicit Private(const Key & k) {
+    GSEC_RsaPrivateParts parts = k.parts();
+    made = gsec_rsa_private_key_new(&parts, &key);
+  }
+  ~Private() { gsec_rsa_private_key_free(key); }
+};
+
+struct Public {
+  GSEC_RsaPublicKey * key = nullptr;
+  GSEC_Result made;
+  explicit Public(const Key & k) {
+    made = gsec_rsa_public_key_new(k.n.data(), k.n.size(), k.e.data(),
+        k.e.size(), &key);
+  }
+  ~Public() { gsec_rsa_public_key_free(key); }
+};
+
+TEST(RsaKey, SignsAndVerifiesWhatTheVectorsSay) {
+  ASSERT_GE(keys().size(), 15u);
+  for (const Key & k : keys()) {
+    SCOPED_TRACE(k.name);
+    Private priv(k);
+    Public pub(k);
+    ASSERT_EQ(priv.made, GSEC_OK);
+    ASSERT_EQ(pub.made, GSEC_OK);
+    ASSERT_EQ(gsec_rsa_private_key_size(priv.key), k.n.size());
+    ASSERT_EQ(gsec_rsa_public_key_size(pub.key), k.n.size());
+
+    Bytes sig(k.n.size(), 0);
+    ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+        GSEC_OK);
+    EXPECT_EQ(sig, k.pkcs1);
+    ASSERT_EQ(gsec_rsa_private_key_pss_sign(priv.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size(),
+                  k.salt.data(), k.salt.size()),
+        GSEC_OK);
+    EXPECT_EQ(sig, k.pss);
+    EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify(pub.key, k.hash,
+                  k.msg.data(), k.msg.size(), k.pkcs1.data(), k.pkcs1.size()),
+        GSEC_OK);
+    EXPECT_EQ(gsec_rsa_public_key_pss_verify(pub.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), k.pss.data(), k.pss.size(),
+                  k.salt.size()),
+        GSEC_OK);
+    Bytes bad = k.pkcs1;
+    bad[bad.size() / 2] ^= 1u;
+    EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify(pub.key, k.hash,
+                  k.msg.data(), k.msg.size(), bad.data(), bad.size()),
+        GSEC_ERR_MISMATCH);
+
+    /* The one-shot functions have only d. They agree. */
+    ASSERT_EQ(gsec_rsa_private_pkcs1_v15_sign(k.hash, k.n.data(), k.n.size(),
+                  k.e.data(), k.e.size(), k.d.data(), k.d.size(),
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+        GSEC_OK);
+    EXPECT_EQ(sig, k.pkcs1);
+
+    ASSERT_EQ(gsec_rsa_private_key_pss_sign_random(priv.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+        GSEC_OK);
+    EXPECT_EQ(gsec_rsa_public_key_pss_verify(pub.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size(),
+                  k.hash == GSEC_RSA_SHA512 ? 64u : 32u),
+        GSEC_OK);
+  }
+}
+
+TEST(RsaKey, DecryptsWhatThePublicKeyEncrypted) {
+  for (const Key & k : keys()) {
+    SCOPED_TRACE(k.name);
+    Private priv(k);
+    Public pub(k);
+    ASSERT_EQ(priv.made, GSEC_OK);
+    ASSERT_EQ(pub.made, GSEC_OK);
+    const size_t size = k.n.size();
+    const Bytes plain = {'s', 'e', 'c', 'r', 'e', 't'};
+    Bytes cipher(size, 0);
+    Bytes out(size, 0);
+    size_t got = 0;
+
+    ASSERT_EQ(gsec_rsa_public_key_pkcs1_v15_encrypt(pub.key, plain.data(),
+                  plain.size(), cipher.data(), cipher.size()),
+        GSEC_OK);
+    ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt(priv.key, cipher.data(),
+                  cipher.size(), out.data(), out.size(), &got),
+        GSEC_OK);
+    EXPECT_EQ(Bytes(out.begin(), out.begin() + got), plain);
+    Bytes fixed(plain.size(), 0);
+    ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(priv.key,
+                  cipher.data(), cipher.size(), fixed.data(), fixed.size()),
+        GSEC_OK);
+    EXPECT_EQ(fixed, plain);
+    ASSERT_EQ(gsec_rsa_pkcs1_v15_decrypt(k.n.data(), k.n.size(), k.e.data(),
+                  k.e.size(), k.d.data(), k.d.size(), cipher.data(),
+                  cipher.size(), out.data(), out.size(), &got),
+        GSEC_OK);
+    EXPECT_EQ(Bytes(out.begin(), out.begin() + got), plain);
+
+    /* A bad padding gives the same substitute message from both forms. It is
+     * made from d and the ciphertext. */
+    Bytes wrong = cipher;
+    wrong[size - 1] ^= 1u;
+    Bytes a(size, 0);
+    Bytes b(size, 0);
+    size_t na = 0;
+    size_t nb = 0;
+    const GSEC_Result ra = gsec_rsa_private_key_pkcs1_v15_decrypt(priv.key,
+        wrong.data(), wrong.size(), a.data(), a.size(), &na);
+    const GSEC_Result rb = gsec_rsa_pkcs1_v15_decrypt(k.n.data(), k.n.size(),
+        k.e.data(), k.e.size(), k.d.data(), k.d.size(), wrong.data(),
+        wrong.size(), b.data(), b.size(), &nb);
+    EXPECT_EQ(ra, rb);
+    EXPECT_EQ(na, nb);
+    EXPECT_EQ(a, b);
+
+    if (size < 2u * 32u + 2u + plain.size()) {
+      continue;
+    }
+    ASSERT_EQ(gsec_rsa_public_key_oaep_encrypt(pub.key, GSEC_RSA_SHA256,
+                  GSEC_RSA_SHA1, nullptr, 0, plain.data(), plain.size(),
+                  cipher.data(), cipher.size()),
+        GSEC_OK);
+    ASSERT_EQ(gsec_rsa_private_key_oaep_decrypt(priv.key, GSEC_RSA_SHA256,
+                  GSEC_RSA_SHA1, nullptr, 0, cipher.data(), cipher.size(),
+                  out.data(), out.size(), &got),
+        GSEC_OK);
+    EXPECT_EQ(Bytes(out.begin(), out.begin() + got), plain);
+    ASSERT_EQ(gsec_rsa_oaep_mgf_decrypt(GSEC_RSA_SHA256, GSEC_RSA_SHA1,
+                  k.n.data(), k.n.size(), k.e.data(), k.e.size(), k.d.data(),
+                  k.d.size(), nullptr, 0, cipher.data(), cipher.size(),
+                  out.data(), out.size(), &got),
+        GSEC_OK);
+    EXPECT_EQ(Bytes(out.begin(), out.begin() + got), plain);
+  }
+}
+
+/* Each number wrong by itself, and the pairs that could cover for each other. */
+TEST(RsaKey, NumbersThatAreNotOneKeyAreRefused) {
+  const Key & good = named("balanced-1024");
+  const Key & other = named("p-above-q");
+  struct Field {
+    const char * name;
+    Bytes Key::* member;
+  };
+  const Field fields[] = {{"n", &Key::n}, {"e", &Key::e}, {"p", &Key::p},
+      {"q", &Key::q}, {"dp", &Key::dp}, {"dq", &Key::dq},
+      {"qinv", &Key::qinv}};
+  for (const Field & f : fields) {
+    SCOPED_TRACE(f.name);
+    for (int how = 0; how < 3; how++) {
+      Key k = good;
+      Bytes & v = k.*(f.member);
+      if (how == 0) {
+        v[v.size() - 1] ^= 2u;
+      } else if (how == 1) {
+        v = std::string(f.name) == "e" ? Bytes{3} : other.*(f.member);
+      } else {
+        v = Bytes(v.size(), 0);
+      }
+      Private priv(k);
+      EXPECT_EQ(priv.made, GSEC_ERR_INVALID) << how;
+      EXPECT_EQ(priv.key, nullptr) << how;
+    }
+  }
+  /* d is used only for the substitute message, and is not compared. It still
+   * has to be a number below n. */
+  for (const Bytes & d : {Bytes{0}, good.n}) {
+    Key k = good;
+    k.d = d;
+    Private priv(k);
+    EXPECT_EQ(priv.made, GSEC_ERR_INVALID);
+  }
+  /* The primes the other way round need their own qInv. */
+  Key swapped = good;
+  std::swap(swapped.p, swapped.q);
+  std::swap(swapped.dp, swapped.dq);
+  EXPECT_EQ(Private(swapped).made, GSEC_ERR_INVALID);
+  /* qInv + p is an inverse, and not below p. */
+  Key big = good;
+  big.qinv = good.p;
+  EXPECT_EQ(Private(big).made, GSEC_ERR_INVALID);
+}
+
+TEST(RsaKey, LeadingZerosAreIgnored) {
+  Key k = named("p-shorter");
+  for (Bytes Key::* m : {&Key::n, &Key::e, &Key::d, &Key::p, &Key::q,
+           &Key::dp, &Key::dq, &Key::qinv}) {
+    Bytes & v = k.*m;
+    v.insert(v.begin(), 2, 0);
+  }
+  Private priv(k);
+  ASSERT_EQ(priv.made, GSEC_OK);
+  Bytes sig(gsec_rsa_private_key_size(priv.key), 0);
+  ASSERT_EQ(sig.size(), k.n.size() - 2);
+  ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash, k.msg.data(),
+                k.msg.size(), sig.data(), sig.size()),
+      GSEC_OK);
+  EXPECT_EQ(sig, k.pkcs1);
+}
+
+TEST(RsaKey, MissingAndOversizedArgumentsAreRefused) {
+  const Key & k = named("balanced-1024");
+  GSEC_RsaPrivateParts parts = k.parts();
+  GSEC_RsaPrivateKey * priv = reinterpret_cast<GSEC_RsaPrivateKey *>(1);
+  GSEC_RsaPublicKey * pub = reinterpret_cast<GSEC_RsaPublicKey *>(1);
+
+  EXPECT_EQ(gsec_rsa_private_key_new(&parts, nullptr), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_private_key_new(nullptr, &priv), GSEC_ERR_INVALID);
+  EXPECT_EQ(priv, nullptr);
+  EXPECT_EQ(gsec_rsa_public_key_new(k.n.data(), k.n.size(), k.e.data(),
+                k.e.size(), nullptr),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_new(nullptr, 0, k.e.data(), k.e.size(), &pub),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(pub, nullptr);
+  const Bytes even = {4};
+  const Bytes one = {1};
+  const Bytes three = {3};
+  EXPECT_EQ(gsec_rsa_public_key_new(even.data(), 1, three.data(), 1, &pub),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_new(one.data(), 1, three.data(), 1, &pub),
+      GSEC_ERR_INVALID);
+  const Bytes wide(GSEC_RSA_MODULUS_MAX + 1, 0xff);
+  EXPECT_EQ(gsec_rsa_public_key_new(wide.data(), wide.size(), three.data(), 1,
+                &pub),
+      GSEC_ERR_LIMIT);
+
+  const Bytes huge(GSEC_RSA_MODULUS_MAX + 9, 1);
+  struct Slot {
+    const void ** at;
+    size_t * len;
+  };
+  const Slot slots[] = {{&parts.n, &parts.n_len}, {&parts.e, &parts.e_len},
+      {&parts.d, &parts.d_len}, {&parts.p, &parts.p_len},
+      {&parts.q, &parts.q_len}, {&parts.dp, &parts.dp_len},
+      {&parts.dq, &parts.dq_len}, {&parts.qinv, &parts.qinv_len}};
+  int i = 0;
+  for (const Slot & s : slots) {
+    SCOPED_TRACE(i++);
+    const void * at = *s.at;
+    const size_t len = *s.len;
+    *s.at = nullptr;
+    EXPECT_EQ(gsec_rsa_private_key_new(&parts, &priv), GSEC_ERR_INVALID);
+    *s.at = at;
+    *s.len = 0;
+    EXPECT_EQ(gsec_rsa_private_key_new(&parts, &priv), GSEC_ERR_INVALID);
+    *s.at = huge.data();
+    *s.len = huge.size();
+    const GSEC_Result r = gsec_rsa_private_key_new(&parts, &priv);
+    EXPECT_TRUE(r == GSEC_ERR_INVALID || r == GSEC_ERR_LIMIT) << r;
+    EXPECT_EQ(priv, nullptr);
+    *s.at = at;
+    *s.len = len;
+  }
+
+  gsec_rsa_private_key_free(nullptr);
+  gsec_rsa_public_key_free(nullptr);
+  EXPECT_EQ(gsec_rsa_private_key_size(nullptr), 0u);
+  EXPECT_EQ(gsec_rsa_public_key_size(nullptr), 0u);
+}
+
+TEST(RsaKey, OperationsRefuseWhatTheOneShotFunctionsRefuse) {
+  const Key & k = named("balanced-1024");
+  Private priv(k);
+  Public pub(k);
+  ASSERT_EQ(priv.made, GSEC_OK);
+  ASSERT_EQ(pub.made, GSEC_OK);
+  Bytes sig(k.n.size(), 0xa5);
+  Bytes out(k.n.size(), 0);
+  size_t n = 0;
+
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(nullptr, k.hash, k.msg.data(),
+                k.msg.size(), sig.data(), sig.size()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash, nullptr, 1,
+                sig.data(), sig.size()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash, k.msg.data(),
+                k.msg.size(), sig.data(), sig.size() - 1),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(sig, Bytes(k.n.size(), 0xa5));
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, GSEC_RSA_MD5,
+                k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+      GSEC_ERR_UNSUPPORTED);
+  EXPECT_EQ(sig, Bytes(k.n.size(), 0));
+  EXPECT_EQ(gsec_rsa_private_key_pss_sign(priv.key, 99, k.hash, k.msg.data(),
+                k.msg.size(), sig.data(), sig.size(), nullptr, 0),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify(nullptr, k.hash,
+                k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify(pub.key, k.hash,
+                k.msg.data(), k.msg.size(), sig.data(), sig.size() - 1),
+      GSEC_ERR_MISMATCH);
+  EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify(pub.key, k.hash,
+                k.msg.data(), k.msg.size(), k.n.data(), k.n.size()),
+      GSEC_ERR_MISMATCH);
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt(priv.key, k.n.data(),
+                k.n.size(), out.data(), out.size(), &n),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt(priv.key, sig.data(),
+                sig.size() - 1, out.data(), out.size(), &n),
+      GSEC_ERR_MISMATCH);
+  EXPECT_EQ(gsec_rsa_private_key_oaep_decrypt(nullptr, GSEC_RSA_SHA256,
+                GSEC_RSA_SHA256, nullptr, 0, sig.data(), sig.size(),
+                out.data(), out.size(), &n),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_oaep_encrypt(nullptr, GSEC_RSA_SHA256,
+                GSEC_RSA_SHA256, nullptr, 0, nullptr, 0, out.data(),
+                out.size()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_encrypt(nullptr, nullptr, 0,
+                out.data(), out.size()),
+      GSEC_ERR_INVALID);
+}
+
+/* A wrong number in either half of the remainder theorem, as a fault in the
+ * arithmetic would make one, gives an error and no bytes. Returning it would
+ * give away a prime. */
+TEST(RsaKey, AFaultInOneHalfIsCaughtRatherThanReturned) {
+  const Key & k = named("balanced-1024");
+  for (int which = 0; which < 5; which++) {
+    SCOPED_TRACE(which);
+    Private priv(k);
+    ASSERT_EQ(priv.made, GSEC_OK);
+    bn * const numbers[] = {&priv.key->crt.dp, &priv.key->crt.dq,
+        &priv.key->crt.qinv, &priv.key->crt.p.one, &priv.key->crt.q.one};
+    numbers[which]->v[0] ^= 4u;
+    Bytes sig(k.n.size(), 0xa5);
+    EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+        GSEC_ERR_INTERNAL);
+    EXPECT_EQ(sig, Bytes(k.n.size(), 0));
+    Bytes out(k.n.size(), 0xa5);
+    size_t n = 99;
+    EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt(priv.key, k.pkcs1.data(),
+                  k.pkcs1.size(), out.data(), out.size(), &n),
+        GSEC_ERR_INTERNAL);
+  }
+}
+
+/* A key is only read once it is made. ThreadSanitizer judges this. */
+TEST(RsaKey, ThreadsShareOneKey) {
+  const Key & k = named("balanced-1024");
+  Private priv(k);
+  ASSERT_EQ(priv.made, GSEC_OK);
+  std::vector<std::thread> threads;
+  std::vector<int> right(4, 0);
+  for (size_t t = 0; t < right.size(); t++) {
+    threads.emplace_back([&, t] {
+      Bytes sig(k.n.size(), 0);
+      for (int i = 0; i < 4; i++) {
+        right[t] += gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash,
+                        k.msg.data(), k.msg.size(), sig.data(),
+                        sig.size()) == GSEC_OK &&
+            sig == k.pkcs1;
+      }
+    });
+  }
+  for (std::thread & t : threads) {
+    t.join();
+  }
+  EXPECT_EQ(right, std::vector<int>(4, 4));
+}
+
+} /* namespace */
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

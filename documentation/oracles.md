@@ -121,7 +121,15 @@ library does not take it. RSA signing generates a 2048-bit key in the
 image, signs the ASCII bytes of `sample` with this library, and asks
 OpenSSL to verify the PKCS#1 v1.5 signature and a PSS signature whose salt
 is 32 bytes. The known answers in `rsa_private.vec` are the unblinded
-private exponentiation, which blinding must not change. HMAC is
+private exponentiation, which blinding must not change. The key objects take
+the Chinese remainder theorem, and are judged twice. `rsa_crt.vec` holds keys
+with all their numbers and what they sign, computed with Python's integers by
+`tools/gen-rsa-crt-vectors.py`, with primes of equal and unequal length, in
+both orders, and at lengths that are not whole limbs. The oracle run then
+generates 2048-, 3072- and 4096-bit keys with OpenSSL, reads all their numbers
+back, and requires the PKCS#1 v1.5 signature to be OpenSSL's byte for byte,
+OpenSSL to accept the PSS signature, and this library to decrypt what OpenSSL
+encrypted with OAEP and with PKCS#1 v1.5. HMAC is
 compared the same way: `examples/hmac.c` (`GSEC_HMAC_BIN`) against
 `openssl dgst -mac HMAC`. HKDF uses `examples/hkdf.c` (`GSEC_HKDF_BIN`)
 against `openssl kdf HKDF`. PBKDF2 uses `examples/pbkdf2.c`
@@ -196,7 +204,7 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mldsa44`, `mldsa65` and `mldsa87` each
+`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mldsa44`, `mldsa65` and `mldsa87` each
 have a file;
 `mlkem768_tr1` is NIST's revised ML-KEM set, run beside it. So do `sha3_256`,
 `sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's

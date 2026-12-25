@@ -287,6 +287,7 @@ def main():
         "gsec_rsa_oaep_encrypt", "gsec_rsa_oaep_decrypt",
         "gsec_rsa_oaep_mgf_encrypt", "gsec_rsa_oaep_mgf_decrypt",
         "gsec_rsa_private_pkcs1_v15_sign", "gsec_rsa_private_pss_sign",
+        "gsec_rsa_private_key_new", "gsec_rsa_public_key_new",
     }
     clean = classify(present, rows)
     if clean:

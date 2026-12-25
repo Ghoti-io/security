@@ -1,0 +1,90 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * What an RSA operation needs from a key, however the key was given: the
+ * one-shot functions build these on their stack, and the key objects hold
+ * them.
+ */
+
+#ifndef GHOTI_IO_GSEC_RSA_KEY_H
+#define GHOTI_IO_GSEC_RSA_KEY_H
+
+#include <ghoti.io/security/macros.h>
+
+#include "../core/internal_names.h"
+
+#include <ghoti.io/security/rsa.h>
+
+#include "bn.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* The public half: nothing in it is secret. */
+typedef struct {
+  bn_mont n;
+  unsigned char e[GSEC_RSA_EXPONENT_MAX];
+  size_t e_len;
+  size_t k;          /* modulus length in bytes */
+  unsigned char top; /* the modulus's most significant byte */
+} rsa_public;
+
+/* What the Chinese remainder theorem needs. All of it is secret. */
+typedef struct {
+  bn_mont p;
+  bn_mont q;
+  bn dp;
+  bn dq;
+  bn qinv; /* 1 / q mod p, in the Montgomery form of p */
+} rsa_crt;
+
+/* A private key as an operation sees it. */
+typedef struct {
+  const rsa_public * pub;
+  const bn * d;
+  const rsa_crt * crt; /* NULL when only d is known */
+} rsa_private;
+
+struct GSEC_RsaPublicKey {
+  rsa_public pub;
+};
+
+struct GSEC_RsaPrivateKey {
+  rsa_public pub;
+  rsa_crt crt;
+  bn d;
+};
+
+/* 1 when bit is set; the answer is declared public to the constant-time
+ * gate. */
+int rsa_publish(uint32_t bit);
+
+/* mod and exp are what rsa_load_public gave. ::GSEC_ERR_INVALID for a
+ * modulus that is 1. */
+GSEC_Result rsa_public_init(rsa_public * pub, const bn * mod,
+    const unsigned char * exp, size_t e_len, size_t k);
+
+/* c^d mod n, both n wide. The one operation that knows about the primes. */
+void rsa_private_exp(bn * out, const bn * c, const rsa_private * priv);
+
+#endif /* GHOTI_IO_GSEC_RSA_KEY_H */

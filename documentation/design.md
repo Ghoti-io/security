@@ -98,15 +98,16 @@ phases that allocate.
 
 ### The stack an embedder has to have
 
-Everything but `scrypt`, `argon2` and ML-DSA works in automatic storage, so the
+Everything but `scrypt`, `argon2`, ML-DSA and the RSA key objects works in automatic storage, so the
 cost is stack rather than heap (ML-DSA's matrix and vectors, 112 KiB for an
 ML-DSA-87 signature, come from the default allocator, and are
 wiped before they are freed), and the RSA private path is the deep one.
-Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 9,984 bytes in one
-frame, most of it the window table, `rsa_blinded` 6,896,
-`gsec_rsa_private_pss_sign` 4,000, `gsec_rsa_oaep_mgf_decrypt` 3,360. The
-deepest chain is a private-key operation at roughly **22 KB**, with what
-`mont_mul` adds under it. For ML-KEM-768, also at `-O2`: key generation is
+Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 10,352 bytes in one
+frame, most of it the window table, `rsa_blinded` 5,328, `sign_pss` 2,944,
+`crt_exp` 2,704, `gsec_rsa_private_pss_sign` 2,256. The deepest chain is a
+private-key operation through the Chinese remainder theorem at roughly
+**24 KB**. Making a private key object takes about 18 KB, because it tries the
+key. For ML-KEM-768, also at `-O2`: key generation is
 4,288 bytes in one frame, decapsulation 2,896 (the decryption is inlined into
 it) above a re-encryption of about 4 KB (`kpke_encrypt` 3,216 with SampleNTT
 and Keccak under it), and encapsulation 1,280 for the public call's copy of
@@ -157,6 +158,7 @@ crash rather than a silent corruption.
 | `gsec_rsa_pkcs1_v15_verify`, `gsec_rsa_pss_verify` | The public exponent. PKCS#1 v1.5 accepts the DER DigestInfo, including the NULL, and at least eight 0xff bytes. PSS takes the salt length and encodes one bit shorter than the modulus. A modulus past 4096 bits is `GSEC_ERR_LIMIT`. |
 | `gsec_rsa_private_pkcs1_v15_sign`, `gsec_rsa_private_pss_sign` | The same encodings, raised to the private exponent. The exponentiation does not branch on that exponent. The base is blinded with a value from the kernel generator, and the signature bytes are still the unblinded result. The PSS salt is the caller's. A failure wipes the signature. |
 | `gsec_rsa_pkcs1_v15_encrypt`, `gsec_rsa_pkcs1_v15_decrypt` | RSAES-PKCS1-v1_5. Decrypt is the blinded private operation. The padding scan does not branch on the encoded message, and a bad padding is not an error: it gives a message derived from the key and the ciphertext, by the construction in the IRTF's RSA guidance draft, so the result cannot be used as a padding oracle. OpenSSL 3.5 derives the same bytes, and the oracle compares them. |
+| `gsec_rsa_public_key_new`, `gsec_rsa_private_key_new`, and their operations | The functions above with a key made once: the public one keeps the modulus's Montgomery constants, the private one has the primes and uses the Chinese remainder theorem. Same results, same errors, byte for byte where no randomness is drawn. |
 | `gsec_rsa_pkcs1_v15_decrypt_fixed` | The TLS 1.2 RSA key-transport primitive. The caller supplies the length and the bytes to keep, and both outcomes are `GSEC_OK`. |
 | `gsec_rsa_oaep_encrypt`, `gsec_rsa_oaep_decrypt` | RSAES-OAEP. The hash is the label hash and MGF1. A bad label and bad padding are both `GSEC_ERR_MISMATCH`. |
 | `gsec_scrypt` | RFC 7914. N is a power of two and at least 2; the working set is 128*r*(N+p+2) bytes, and more than `max_password_memory`, or N*r*p above `max_scrypt_work`, is `GSEC_ERR_LIMIT` and allocates nothing. ROMix reads memory at an index derived from the password, so this is not in the constant-time gate. |
@@ -178,15 +180,35 @@ The public umbrella is `security.h`.
 
 ### How RSA's private operation is built
 
-There is no Chinese-remainder form, which removes the family of faults that
-leaks a prime, and the result is checked with the public exponent before it is
-returned. The exponentiation walks the modulus width four bits at a time and
-reads its whole table through masks for each window. The blinding factor is
-drawn below the modulus by clearing the bits above it, and is inverted by a
-binary extended Euclid with a fixed number of steps. One Montgomery context
-serves the whole operation. A limb is 64 bits where the compiler has a 128-bit
-integer, and `tests/unit/test_bn.cpp` also runs the 32-bit form that a 32-bit
-target ships.
+A private key comes in two forms. The one-shot functions take n, e and d,
+and raise to d modulo n: one exponentiation of the modulus width. A
+`GSEC_RsaPrivateKey` holds p, q, dP, dQ and qInv as well and takes the
+Chinese remainder theorem (RFC 8017 section 5.1.2), two exponentiations of
+half the width recombined by Garner's formula. Both are checked with the
+public exponent before anything is made of the result. That check is what
+makes the second form safe to have: a fault in one half of it gives a result
+whose greatest common divisor with n is a prime (D. Boneh, R. DeMillo, R.
+Lipton, "On the importance of checking cryptographic protocols for faults",
+EUROCRYPT 1997). The key itself is checked when it is made: n = p q, qInv q = 1
+modulo p, and a private operation on 2 is undone by e. p and q are not tested
+for being prime. Both primes are held at one limb count, the larger one, so
+that n is below p R and q R and one Montgomery reduction takes a value modulo
+n to a value modulo either prime, without a division.
+
+Arithmetic is Montgomery's, on 64-bit limbs where the compiler has a 128-bit
+integer: the interleaved form for products, and a squaring that computes each
+cross product once (Koç, Acar and Kaliski, the paper named below). R^2 is
+made by doubling and squaring when a modulus is set up, which a key object
+does once and a one-shot call on every call. The secret exponentiation walks
+the modulus width four bits at a time and reads its whole table of 16 through
+masks for each window. The blinding factor is drawn below the modulus by
+clearing the bits above it, and is inverted by the divsteps of D. J. Bernstein
+and B.-Y. Yang ("Fast constant-time gcd computation and modular inversion",
+TCHES 2019), a fixed number of them for the width. A limb is 32 bits where
+there is no 128-bit integer, and `tests/unit/test_bn.cpp` also runs that form.
+
+A key object is allocated, is not changed after it is made, and is wiped when
+it is freed. There is no RSA key generation here.
 
 ### How AES is built
 

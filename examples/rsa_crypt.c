@@ -105,6 +105,90 @@ static void print_hex(const unsigned char * p, size_t n) {
   printf("\n");
 }
 
+/* The eight numbers of a private key from eight arguments, and the key object
+ * they make. 0, or what to exit with. */
+static int load_key(char ** argv, GSEC_RsaPrivateKey ** key) {
+  static unsigned char buf[8][520];
+  size_t len[8];
+  GSEC_RsaPrivateParts parts;
+  GSEC_Result result;
+  int i;
+  int rc;
+
+  for (i = 0; i < 8; i++) {
+    rc = parse_hex(argv[i], buf[i], sizeof buf[i], &len[i]);
+    if (rc != 0) {
+      gsec_wipe(buf, sizeof buf);
+      return rc;
+    }
+  }
+  parts.n = buf[0];
+  parts.n_len = len[0];
+  parts.e = buf[1];
+  parts.e_len = len[1];
+  parts.d = buf[2];
+  parts.d_len = len[2];
+  parts.p = buf[3];
+  parts.p_len = len[3];
+  parts.q = buf[4];
+  parts.q_len = len[4];
+  parts.dp = buf[5];
+  parts.dp_len = len[5];
+  parts.dq = buf[6];
+  parts.dq_len = len[6];
+  parts.qinv = buf[7];
+  parts.qinv_len = len[7];
+  result = gsec_rsa_private_key_new(&parts, key);
+  gsec_wipe(buf, sizeof buf);
+  return result == GSEC_OK ? 0 : 1;
+}
+
+/* `key-decrypt-pkcs1 n e d p q dp dq qinv cipher` and `key-decrypt-oaep
+ * <hash> <mgf> n e d p q dp dq qinv label cipher`. */
+static int key_decrypt(int argc, char ** argv, int oaep) {
+  unsigned char cbuf[520];
+  unsigned char lbuf[4096];
+  unsigned char mbuf[512];
+  GSEC_RsaPrivateKey * key = NULL;
+  size_t cn = 0;
+  size_t ln = 0;
+  size_t mn = 0;
+  uint32_t hash = 0;
+  uint32_t mgf = 0;
+  int at = oaep ? 4 : 2;
+  int rc;
+  GSEC_Result result;
+
+  if (argc != at + 8 + (oaep ? 2 : 1) ||
+      (oaep && (!hash_id(argv[2], &hash) || !hash_id(argv[3], &mgf)))) {
+    return 2;
+  }
+  rc = load_key(argv + at, &key);
+  if (rc == 0 && oaep) {
+    rc = parse_hex(argv[at + 8], lbuf, sizeof lbuf, &ln);
+  }
+  if (rc == 0) {
+    rc = parse_hex(argv[argc - 1], cbuf, sizeof cbuf, &cn);
+  }
+  if (rc != 0) {
+    gsec_rsa_private_key_free(key);
+    return rc;
+  }
+  if (oaep) {
+    result = gsec_rsa_private_key_oaep_decrypt(key, hash, mgf,
+        ln == 0 ? NULL : lbuf, ln, cbuf, cn, mbuf, sizeof mbuf, &mn);
+  } else {
+    result = gsec_rsa_private_key_pkcs1_v15_decrypt(key, cbuf, cn, mbuf,
+        sizeof mbuf, &mn);
+  }
+  gsec_rsa_private_key_free(key);
+  if (result == GSEC_OK) {
+    print_hex(mbuf, mn);
+  }
+  gsec_wipe(mbuf, sizeof mbuf);
+  return result == GSEC_OK ? 0 : 1;
+}
+
 int main(int argc, char ** argv) {
   unsigned char nbuf[520];
   unsigned char ebuf[520];
@@ -128,6 +212,12 @@ int main(int argc, char ** argv) {
     fprintf(stderr,
         "usage: rsa_crypt decrypt-pkcs1 ... | rsa_crypt decrypt-oaep ...\n");
     return 2;
+  }
+  if (strcmp(argv[1], "key-decrypt-oaep") == 0) {
+    return key_decrypt(argc, argv, 1);
+  }
+  if (strcmp(argv[1], "key-decrypt-pkcs1") == 0) {
+    return key_decrypt(argc, argv, 0);
   }
   oaep = strcmp(argv[1], "decrypt-oaep") == 0;
   if (!oaep && strcmp(argv[1], "decrypt-pkcs1") != 0) {

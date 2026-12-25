@@ -113,9 +113,10 @@ static void need(GSEC_Result result, const char * name) {
     }                                                                         \
   } while (0)
 
-/* A private exponent is not needed for a timing: the walk does not depend on
- * its bits. But rsa_blinded checks its answer, so the key has to be real. The
- * rows read a key the caller names: hex n, e, d, one per line. */
+/* The keys must be real ones: a private result is checked before it is
+ * returned. The rows read a key the caller names: n, e and d in hex, one a
+ * line, and after them p, q, dP, dQ and qInv for the rows that use a key
+ * object. */
 static size_t read_hex(FILE * f, unsigned char * out, size_t cap) {
   char line[2100];
   size_t n = 0;
@@ -135,38 +136,70 @@ static size_t read_hex(FILE * f, unsigned char * out, size_t cap) {
   return n;
 }
 
+static GSEC_Result rsa_make_and_free(const GSEC_RsaPrivateParts * parts) {
+  GSEC_RsaPrivateKey * made = NULL;
+  GSEC_Result result = gsec_rsa_private_key_new(parts, &made);
+
+  gsec_rsa_private_key_free(made);
+  return result;
+}
+
 static void rsa_rows(const char * path) {
-  static unsigned char n[512];
-  static unsigned char e[512];
-  static unsigned char d[512];
+  static unsigned char num[8][512];
   static unsigned char sig[512];
   unsigned char salt[32] = {0};
-  size_t n_len;
-  size_t e_len;
-  size_t d_len;
+  size_t len[8];
+  unsigned long bits;
   char name[64];
+  GSEC_RsaPublicKey * pub = NULL;
+  GSEC_RsaPrivateKey * priv = NULL;
   FILE * f = fopen(path, "r");
+  int i;
 
   if (f == NULL) {
     fprintf(stderr, "bench: cannot open %s\n", path);
     exit(1);
   }
-  n_len = read_hex(f, n, sizeof n);
-  e_len = read_hex(f, e, sizeof e);
-  d_len = read_hex(f, d, sizeof d);
+  for (i = 0; i < 8; i++) {
+    len[i] = read_hex(f, num[i], sizeof num[i]);
+  }
   fclose(f);
-  if (n_len == 0 || e_len == 0 || d_len == 0) {
+  if (len[0] == 0 || len[1] == 0 || len[2] == 0) {
     fprintf(stderr, "bench: %s does not hold n, e and d\n", path);
     exit(1);
   }
-  snprintf(name, sizeof name, "rsa-%lu pss sign", (unsigned long)n_len * 8u);
-  RATE(name, gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n,
-      n_len, e, e_len, d, d_len, input, 32, sig, n_len, salt, sizeof salt));
-  need(gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n, n_len, e,
-      e_len, d, d_len, input, 32, sig, n_len, salt, sizeof salt), name);
-  snprintf(name, sizeof name, "rsa-%lu pss verify", (unsigned long)n_len * 8u);
-  RATE(name, gsec_rsa_pss_verify(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n, n_len, e,
-      e_len, input, 32, sig, n_len, sizeof salt));
+  bits = (unsigned long)len[0] * 8u;
+  snprintf(name, sizeof name, "rsa-%lu pss sign", bits);
+  RATE(name, gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256,
+      num[0], len[0], num[1], len[1], num[2], len[2], input, 32, sig, len[0],
+      salt, sizeof salt));
+  need(gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256, num[0],
+      len[0], num[1], len[1], num[2], len[2], input, 32, sig, len[0], salt,
+      sizeof salt), name);
+  snprintf(name, sizeof name, "rsa-%lu pss verify", bits);
+  RATE(name, gsec_rsa_pss_verify(GSEC_RSA_SHA256, GSEC_RSA_SHA256, num[0],
+      len[0], num[1], len[1], input, 32, sig, len[0], sizeof salt));
+  need(gsec_rsa_public_key_new(num[0], len[0], num[1], len[1], &pub),
+      "rsa public key");
+  snprintf(name, sizeof name, "rsa-%lu key pss verify", bits);
+  RATE(name, gsec_rsa_public_key_pss_verify(pub, GSEC_RSA_SHA256,
+      GSEC_RSA_SHA256, input, 32, sig, len[0], sizeof salt));
+  if (len[3] != 0) {
+    const GSEC_RsaPrivateParts parts = {num[0], len[0], num[1], len[1],
+        num[2], len[2], num[3], len[3], num[4], len[4], num[5], len[5],
+        num[6], len[6], num[7], len[7]};
+
+    need(gsec_rsa_private_key_new(&parts, &priv), "rsa private key");
+    snprintf(name, sizeof name, "rsa-%lu key pss sign", bits);
+    RATE(name, gsec_rsa_private_key_pss_sign(priv, GSEC_RSA_SHA256,
+        GSEC_RSA_SHA256, input, 32, sig, len[0], salt, sizeof salt));
+    need(gsec_rsa_private_key_pss_sign(priv, GSEC_RSA_SHA256, GSEC_RSA_SHA256,
+        input, 32, sig, len[0], salt, sizeof salt), name);
+    snprintf(name, sizeof name, "rsa-%lu key new", bits);
+    RATE(name, rsa_make_and_free(&parts));
+  }
+  gsec_rsa_private_key_free(priv);
+  gsec_rsa_public_key_free(pub);
 }
 
 /* What TLS does with a record: seal under a key prepared once. */

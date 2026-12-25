@@ -36,6 +36,7 @@
 #include <ghoti.io/security/sha512.h>
 
 #include "bn.h"
+#include "rsa_key.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -59,9 +60,9 @@ void rsa_em_shape(const unsigned char * np, size_t k, size_t * em_len,
 GSEC_Result rsa_load_private(bn * d, const bn * mod, const void * raw,
     size_t raw_len);
 
-/* em^d mod n, blinded. sig is wiped when the result is not GSEC_OK. */
-GSEC_Result rsa_blinded(unsigned char * sig, size_t k, const bn * mod,
-    const unsigned char * e, size_t e_len, const bn * d,
+/* em^d mod n, blinded and checked with e. out is as long as the modulus and is
+ * wiped when the result is not GSEC_OK. */
+GSEC_Result rsa_blinded(unsigned char * out, const rsa_private * priv,
     const unsigned char * em);
 
 #endif /* GHOTI_IO_GSEC_RSA_PAD_H */

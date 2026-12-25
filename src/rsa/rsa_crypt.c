@@ -44,6 +44,7 @@
 #include "../core/mask.h"
 
 #include "bn.h"
+#include "rsa_key.h"
 #include "rsa_pad.h"
 
 #include <string.h>
@@ -95,25 +96,20 @@ static GSEC_Result hash_len(uint32_t hash, size_t * hlen) {
   return GSEC_OK;
 }
 
-static GSEC_Result apply_public(unsigned char * out, size_t k, const bn * mod,
-    const unsigned char * e, size_t e_len, const unsigned char * em) {
-  bn_mont ctx;
+static GSEC_Result apply_public(unsigned char * out, const rsa_public * pub,
+    const unsigned char * em) {
   bn m;
   bn c;
 
-  if (!bn_from_be(&m, em, k)) {
+  if (!bn_from_be(&m, em, pub->k)) {
     return GSEC_ERR_LIMIT;
   }
-  if (bn_cmp(&m, mod) >= 0) {
+  if (bn_cmp(&m, &pub->n.mod) >= 0) {
     gsec_wipe(&m, sizeof m);
     return GSEC_ERR_INVALID;
   }
-  if (!bn_mont_init(&ctx, mod)) {
-    gsec_wipe(&m, sizeof m);
-    return GSEC_ERR_INVALID;
-  }
-  bn_modexp(&c, &m, e, e_len, &ctx);
-  bn_to_be(out, k, &c);
+  bn_modexp(&c, &m, pub->e, pub->e_len, &pub->n);
+  bn_to_be(out, pub->k, &c);
   gsec_wipe(&m, sizeof m);
   gsec_wipe(&c, sizeof c);
   return GSEC_OK;
@@ -197,51 +193,77 @@ static GSEC_Result finish_msg(unsigned char * msg, size_t msg_cap,
   return GSEC_OK;
 }
 
-static GSEC_Result open_private(bn * mod, bn * priv, const unsigned char ** exp,
-    size_t * exp_len, size_t * k, const void * n, size_t n_len, const void * e,
-    size_t e_len, const void * d, size_t d_len, const void * cipher,
-    size_t cipher_len, void * msg, size_t * msg_len) {
+/* The key of a one-shot private call. */
+static GSEC_Result open_private(rsa_public * pub, bn * d, const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * raw_d,
+    size_t d_len, const void * cipher, size_t cipher_len, const void * msg,
+    const size_t * msg_len) {
+  bn mod;
+  const unsigned char * exp = NULL;
+  size_t exp_len = 0;
+  size_t k = 0;
   GSEC_Result result;
 
   if (msg == NULL || msg_len == NULL) {
-    return GSEC_ERR_INVALID;
-  }
-  result = rsa_load_public(mod, exp, exp_len, n, n_len, e, e_len, k);
-  if (result != GSEC_OK) {
-    return result;
-  }
-  if (cipher == NULL || cipher_len != *k) {
-    gsec_wipe(mod, sizeof *mod);
-    return GSEC_ERR_MISMATCH;
-  }
-  result = rsa_load_private(priv, mod, d, d_len);
-  if (result != GSEC_OK) {
-    gsec_wipe(mod, sizeof *mod);
-    return result;
-  }
-  return GSEC_OK;
-}
-
-GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
-    const void * e, size_t e_len, const void * msg, size_t msg_len, void * out,
-    size_t out_len) {
-  bn mod;
-  const unsigned char * exp = NULL;
-  unsigned char em[GSEC_RSA_MODULUS_MAX];
-  size_t exp_len = 0;
-  size_t k = 0;
-  size_t ps_len;
-  GSEC_Result result;
-
-  if (msg == NULL && msg_len != 0) {
     return GSEC_ERR_INVALID;
   }
   result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
   if (result != GSEC_OK) {
     return result;
   }
+  if (cipher == NULL || cipher_len != k) {
+    return GSEC_ERR_MISMATCH;
+  }
+  result = rsa_load_private(d, &mod, raw_d, d_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = rsa_public_init(pub, &mod, exp, exp_len, k);
+  if (result != GSEC_OK) {
+    gsec_wipe(d, sizeof *d);
+  }
+  return result;
+}
+
+/* The same checks for a call with a key object. */
+static GSEC_Result key_private(const GSEC_RsaPrivateKey * key,
+    rsa_private * priv, const void * cipher, size_t cipher_len,
+    const void * msg, const size_t * msg_len) {
+  if (key == NULL || msg == NULL || msg_len == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  if (cipher == NULL || cipher_len != key->pub.k) {
+    return GSEC_ERR_MISMATCH;
+  }
+  priv->pub = &key->pub;
+  priv->d = &key->d;
+  priv->crt = &key->crt;
+  return GSEC_OK;
+}
+
+static GSEC_Result load_encryptor(rsa_public * pub, const void * n,
+    size_t n_len, const void * e, size_t e_len) {
+  bn mod;
+  const unsigned char * exp = NULL;
+  size_t exp_len = 0;
+  size_t k = 0;
+  GSEC_Result result;
+
+  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return rsa_public_init(pub, &mod, exp, exp_len, k);
+}
+
+static GSEC_Result encrypt_pkcs1(const rsa_public * pub, const void * msg,
+    size_t msg_len, void * out, size_t out_len) {
+  unsigned char em[GSEC_RSA_MODULUS_MAX];
+  size_t k = pub->k;
+  size_t ps_len;
+  GSEC_Result result;
+
   if (out == NULL || out_len != k || msg_len > k || k < msg_len + 11u) {
-    gsec_wipe(&mod, sizeof mod);
     if (out != NULL && out_len == k) {
       gsec_wipe(out, out_len);
     }
@@ -252,7 +274,6 @@ GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
   ps_len = k - msg_len - 3u;
   result = nonzero_pad(em + 2, ps_len);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(em, sizeof em);
     gsec_wipe(out, out_len);
     return result;
@@ -261,13 +282,37 @@ GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
   if (msg_len > 0) {
     memcpy(em + 3u + ps_len, msg, msg_len);
   }
-  result = apply_public(out, k, &mod, exp, exp_len, em);
-  gsec_wipe(&mod, sizeof mod);
+  result = apply_public(out, pub, em);
   gsec_wipe(em, sizeof em);
   if (result != GSEC_OK) {
     gsec_wipe(out, out_len);
   }
   return result;
+}
+
+GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * msg, size_t msg_len, void * out,
+    size_t out_len) {
+  rsa_public pub;
+  GSEC_Result result;
+
+  if (msg == NULL && msg_len != 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = load_encryptor(&pub, n, n_len, e, e_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return encrypt_pkcs1(&pub, msg, msg_len, out, out_len);
+}
+
+GSEC_Result gsec_rsa_public_key_pkcs1_v15_encrypt(
+    const GSEC_RsaPublicKey * key, const void * msg, size_t msg_len,
+    void * out, size_t out_len) {
+  if (key == NULL || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  return encrypt_pkcs1(&key->pub, msg, msg_len, out, out_len);
 }
 
 /* HMAC(key, counter || label || bits) for as many blocks as it takes. */
@@ -322,7 +367,7 @@ static GSEC_Result expand(unsigned char * out, size_t n,
 /* The message a bad padding stands for: k bytes, of which the last *len are
  * it. */
 static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
-    const bn * priv, const unsigned char * cipher) {
+    const bn * exponent, const unsigned char * cipher) {
   unsigned char d[GSEC_RSA_MODULUS_MAX];
   unsigned char hash[GSEC_SHA256_DIGEST_LEN];
   unsigned char kdk[GSEC_SHA256_DIGEST_LEN];
@@ -335,7 +380,7 @@ static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
   size_t i;
   GSEC_Result result;
 
-  bn_to_be(d, k, priv);
+  bn_to_be(d, k, exponent);
   result = gsec_sha256(d, k, hash);
   gsec_wipe(d, sizeof d);
   if (result == GSEC_OK) {
@@ -372,9 +417,9 @@ static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
 /* The encoded message, whether its padding is good, and where the message
  * starts if it is. */
 static GSEC_Result open_pkcs1(unsigned char em[GSEC_RSA_MODULUS_MAX],
-    uint32_t * ok_out, uint32_t * start_out, size_t k, const bn * mod,
-    const bn * priv, const unsigned char * exp, size_t exp_len,
+    uint32_t * ok_out, uint32_t * start_out, const rsa_private * priv,
     const void * cipher) {
+  size_t k = priv->pub->k;
   const volatile unsigned char * secret = em;
   uint32_t found = 0;
   uint32_t sep = 0;
@@ -382,7 +427,7 @@ static GSEC_Result open_pkcs1(unsigned char em[GSEC_RSA_MODULUS_MAX],
   size_t i;
   GSEC_Result result;
 
-  result = rsa_blinded(em, k, mod, exp, exp_len, priv, cipher);
+  result = rsa_blinded(em, priv, cipher);
   if (result != GSEC_OK) {
     return result;
   }
@@ -406,19 +451,13 @@ static int pkcs1_room(size_t k) {
   return k >= 11u;
 }
 
-GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
-    const void * e, size_t e_len, const void * d, size_t d_len,
-    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
-    size_t * msg_len) {
-  bn mod;
-  bn priv;
-  const unsigned char * exp = NULL;
+static GSEC_Result decrypt_pkcs1(const rsa_private * priv,
+    const void * cipher, void * msg, size_t msg_cap, size_t * msg_len) {
   unsigned char em[GSEC_RSA_MODULUS_MAX];
   unsigned char other[GSEC_RSA_MODULUS_MAX];
   unsigned char plain[GSEC_RSA_MODULUS_MAX];
   unsigned char copy[GSEC_RSA_MODULUS_MAX];
-  size_t exp_len = 0;
-  size_t k = 0;
+  size_t k = priv->pub->k;
   size_t i;
   uint32_t ok = 0;
   uint32_t start = 0;
@@ -426,24 +465,17 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
   uint32_t mask;
   GSEC_Result result;
 
-  result = open_private(&mod, &priv, &exp, &exp_len, &k, n, n_len, e, e_len, d,
-      d_len, cipher, cipher_len, msg, msg_len);
-  if (result != GSEC_OK) {
-    return result;
-  }
   if (!pkcs1_room(k)) {
     result = GSEC_ERR_INVALID;
   } else {
     /* The substitute is made whether it is used or not, and before msg is
      * written, because msg may be the ciphertext. */
     memcpy(copy, cipher, k);
-    result = substitute(other, &mlen, k, &priv, copy);
+    result = substitute(other, &mlen, k, priv->d, copy);
   }
   if (result == GSEC_OK) {
-    result = open_pkcs1(em, &ok, &start, k, &mod, &priv, exp, exp_len, copy);
+    result = open_pkcs1(em, &ok, &start, priv, copy);
   }
-  gsec_wipe(&mod, sizeof mod);
-  gsec_wipe(&priv, sizeof priv);
   if (result != GSEC_OK) {
     gsec_wipe(em, sizeof em);
     gsec_wipe(other, sizeof other);
@@ -464,39 +496,23 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
   return finish_msg(msg, msg_cap, msg_len, plain, k, 1u, mlen);
 }
 
-GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
-    const void * e, size_t e_len, const void * d, size_t d_len,
-    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
-  bn mod;
-  bn priv;
-  const unsigned char * exp = NULL;
+static GSEC_Result decrypt_fixed(const rsa_private * priv,
+    const void * cipher, void * msg, size_t msg_len) {
   unsigned char em[GSEC_RSA_MODULUS_MAX];
   const volatile unsigned char * secret = em;
   unsigned char * out = (unsigned char *)msg;
-  size_t unused = 0;
-  size_t exp_len = 0;
-  size_t k = 0;
+  size_t k = priv->pub->k;
   size_t i;
   uint32_t ok = 0;
   uint32_t start = 0;
   uint32_t mask;
   GSEC_Result result;
 
-  if (msg_len == 0) {
-    return GSEC_ERR_INVALID;
-  }
-  result = open_private(&mod, &priv, &exp, &exp_len, &k, n, n_len, e, e_len, d,
-      d_len, cipher, cipher_len, msg, &unused);
-  if (result != GSEC_OK) {
-    return result;
-  }
   if (!pkcs1_room(k) || msg_len > k - 11u) {
     result = GSEC_ERR_INVALID;
   } else {
-    result = open_pkcs1(em, &ok, &start, k, &mod, &priv, exp, exp_len, cipher);
+    result = open_pkcs1(em, &ok, &start, priv, cipher);
   }
-  gsec_wipe(&mod, sizeof mod);
-  gsec_wipe(&priv, sizeof priv);
   if (result == GSEC_OK) {
     /* The length is the caller's, so the message is at one place and the only
      * secret is whether to take it. */
@@ -510,6 +526,77 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
   }
   gsec_wipe(em, sizeof em);
   return result;
+}
+
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
+  rsa_public pub;
+  bn exponent;
+  rsa_private priv = {&pub, &exponent, NULL};
+  GSEC_Result result;
+
+  result = open_private(&pub, &exponent, n, n_len, e, e_len, d, d_len, cipher,
+      cipher_len, msg, msg_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = decrypt_pkcs1(&priv, cipher, msg, msg_cap, msg_len);
+  gsec_wipe(&exponent, sizeof exponent);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_cap, size_t * msg_len) {
+  rsa_private priv;
+  GSEC_Result result;
+
+  result = key_private(key, &priv, cipher, cipher_len, msg, msg_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return decrypt_pkcs1(&priv, cipher, msg, msg_cap, msg_len);
+}
+
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
+  rsa_public pub;
+  bn exponent;
+  rsa_private priv = {&pub, &exponent, NULL};
+  size_t unused = 0;
+  GSEC_Result result;
+
+  if (msg_len == 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = open_private(&pub, &exponent, n, n_len, e, e_len, d, d_len, cipher,
+      cipher_len, msg, &unused);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = decrypt_fixed(&priv, cipher, msg, msg_len);
+  gsec_wipe(&exponent, sizeof exponent);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_len) {
+  rsa_private priv;
+  size_t unused = 0;
+  GSEC_Result result;
+
+  if (msg_len == 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = key_private(key, &priv, cipher, cipher_len, msg, &unused);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return decrypt_fixed(&priv, cipher, msg, msg_len);
 }
 
 static GSEC_Result label_hash(uint32_t hash, const void * label,
@@ -533,46 +620,26 @@ static GSEC_Result label_hash(uint32_t hash, const void * label,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_rsa_oaep_mgf_encrypt(uint32_t hash, uint32_t mgf_hash,
-    const void * n, size_t n_len, const void * e, size_t e_len,
-    const void * label, size_t label_len, const void * msg, size_t msg_len,
-    void * out, size_t out_len) {
-  bn mod;
-  const unsigned char * exp = NULL;
+static GSEC_Result encrypt_oaep(const rsa_public * pub, uint32_t hash,
+    uint32_t mgf_hash, const void * label, size_t label_len, const void * msg,
+    size_t msg_len, void * out, size_t out_len) {
   unsigned char em[GSEC_RSA_MODULUS_MAX];
   unsigned char db[GSEC_RSA_MODULUS_MAX];
   unsigned char seed[GSEC_SHA512_DIGEST_LEN];
   unsigned char mask[GSEC_RSA_MODULUS_MAX];
   unsigned char lhash[GSEC_SHA512_DIGEST_LEN];
-  size_t exp_len = 0;
-  size_t k = 0;
+  size_t k = pub->k;
   size_t hlen = 0;
   size_t db_len;
   size_t i;
   GSEC_Result result;
 
-  if ((label == NULL && label_len != 0) || (msg == NULL && msg_len != 0)) {
-    return GSEC_ERR_INVALID;
-  }
-  {
-    size_t mgf_len = 0;
-
-    result = hash_len(mgf_hash, &mgf_len);
-    if (result != GSEC_OK) {
-      return result;
-    }
-  }
   result = hash_len(hash, &hlen);
-  if (result != GSEC_OK) {
-    return result;
-  }
-  result = rsa_load_public(&mod, &exp, &exp_len, n, n_len, e, e_len, &k);
   if (result != GSEC_OK) {
     return result;
   }
   if (out == NULL || out_len != k || k < 2u * hlen + 2u ||
       msg_len > k - 2u * hlen - 2u) {
-    gsec_wipe(&mod, sizeof mod);
     if (out != NULL && out_len == k) {
       gsec_wipe(out, out_len);
     }
@@ -580,7 +647,6 @@ GSEC_Result gsec_rsa_oaep_mgf_encrypt(uint32_t hash, uint32_t mgf_hash,
   }
   result = label_hash(hash, label, label_len, lhash, &hlen);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
     gsec_wipe(out, out_len);
     return result;
   }
@@ -611,8 +677,7 @@ GSEC_Result gsec_rsa_oaep_mgf_encrypt(uint32_t hash, uint32_t mgf_hash,
     em[1u + i] = (unsigned char)(seed[i] ^ mask[i]);
   }
   memcpy(em + 1u + hlen, db, db_len);
-  result = apply_public(out, k, &mod, exp, exp_len, em);
-  gsec_wipe(&mod, sizeof mod);
+  result = apply_public(out, pub, em);
   gsec_wipe(em, sizeof em);
   gsec_wipe(db, sizeof db);
   gsec_wipe(seed, sizeof seed);
@@ -623,7 +688,6 @@ GSEC_Result gsec_rsa_oaep_mgf_encrypt(uint32_t hash, uint32_t mgf_hash,
   }
   return result;
 fail:
-  gsec_wipe(&mod, sizeof mod);
   gsec_wipe(em, sizeof em);
   gsec_wipe(db, sizeof db);
   gsec_wipe(seed, sizeof seed);
@@ -633,14 +697,64 @@ fail:
   return result;
 }
 
-GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
+/* The hash ids and the pointers of an OAEP call. */
+static GSEC_Result oaep_arguments(uint32_t hash, uint32_t mgf_hash,
+    const void * label, size_t label_len, const void * msg, size_t msg_len,
+    size_t * hlen) {
+  size_t mgf_len = 0;
+  GSEC_Result result;
+
+  if ((label == NULL && label_len != 0) || (msg == NULL && msg_len != 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  result = hash_len(mgf_hash, &mgf_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return hash_len(hash, hlen);
+}
+
+GSEC_Result gsec_rsa_oaep_mgf_encrypt(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len,
-    const void * d, size_t d_len, const void * label, size_t label_len,
-    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
-    size_t * msg_len) {
-  bn mod;
-  bn priv;
-  const unsigned char * exp = NULL;
+    const void * label, size_t label_len, const void * msg, size_t msg_len,
+    void * out, size_t out_len) {
+  rsa_public pub;
+  size_t hlen = 0;
+  GSEC_Result result;
+
+  result = oaep_arguments(hash, mgf_hash, label, label_len, msg, msg_len,
+      &hlen);
+  if (result == GSEC_OK) {
+    result = load_encryptor(&pub, n, n_len, e, e_len);
+  }
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return encrypt_oaep(&pub, hash, mgf_hash, label, label_len, msg, msg_len,
+      out, out_len);
+}
+
+GSEC_Result gsec_rsa_public_key_oaep_encrypt(const GSEC_RsaPublicKey * key,
+    uint32_t hash, uint32_t mgf_hash, const void * label, size_t label_len,
+    const void * msg, size_t msg_len, void * out, size_t out_len) {
+  size_t hlen = 0;
+  GSEC_Result result;
+
+  if (key == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  result = oaep_arguments(hash, mgf_hash, label, label_len, msg, msg_len,
+      &hlen);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return encrypt_oaep(&key->pub, hash, mgf_hash, label, label_len, msg,
+      msg_len, out, out_len);
+}
+
+static GSEC_Result decrypt_oaep(const rsa_private * priv, uint32_t hash,
+    uint32_t mgf_hash, const void * label, size_t label_len,
+    const void * cipher, void * msg, size_t msg_cap, size_t * msg_len) {
   unsigned char em[GSEC_RSA_MODULUS_MAX];
   unsigned char db[GSEC_RSA_MODULUS_MAX];
   unsigned char seed[GSEC_SHA512_DIGEST_LEN];
@@ -649,8 +763,7 @@ GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
   unsigned char plain[GSEC_RSA_MODULUS_MAX];
   const volatile unsigned char * secret;
   const volatile unsigned char * dbv;
-  size_t exp_len = 0;
-  size_t k = 0;
+  size_t k = priv->pub->k;
   size_t hlen = 0;
   size_t db_len;
   size_t i;
@@ -662,40 +775,18 @@ GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
   uint32_t ldiff = 0;
   GSEC_Result result;
 
-  if (label == NULL && label_len != 0) {
-    return GSEC_ERR_INVALID;
-  }
-  {
-    size_t mgf_len = 0;
-
-    result = hash_len(mgf_hash, &mgf_len);
-    if (result != GSEC_OK) {
-      return result;
-    }
-  }
   result = hash_len(hash, &hlen);
   if (result != GSEC_OK) {
     return result;
   }
-  result = open_private(&mod, &priv, &exp, &exp_len, &k, n, n_len, e, e_len, d,
-      d_len, cipher, cipher_len, msg, msg_len);
-  if (result != GSEC_OK) {
-    return result;
-  }
   if (k < 2u * hlen + 2u) {
-    gsec_wipe(&mod, sizeof mod);
-    gsec_wipe(&priv, sizeof priv);
     return GSEC_ERR_INVALID;
   }
   result = label_hash(hash, label, label_len, lhash, &hlen);
   if (result != GSEC_OK) {
-    gsec_wipe(&mod, sizeof mod);
-    gsec_wipe(&priv, sizeof priv);
     return result;
   }
-  result = rsa_blinded(em, k, &mod, exp, exp_len, &priv, cipher);
-  gsec_wipe(&mod, sizeof mod);
-  gsec_wipe(&priv, sizeof priv);
+  result = rsa_blinded(em, priv, cipher);
   if (result != GSEC_OK) {
     gsec_wipe(em, sizeof em);
     gsec_wipe(lhash, sizeof lhash);
@@ -750,6 +841,50 @@ fail_em:
   gsec_wipe(lhash, sizeof lhash);
   gsec_wipe(msg, msg_cap < k ? msg_cap : k);
   return result;
+}
+
+GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    const void * d, size_t d_len, const void * label, size_t label_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
+  rsa_public pub;
+  bn exponent;
+  rsa_private priv = {&pub, &exponent, NULL};
+  size_t hlen = 0;
+  GSEC_Result result;
+
+  result = oaep_arguments(hash, mgf_hash, label, label_len, NULL, 0, &hlen);
+  if (result == GSEC_OK) {
+    result = open_private(&pub, &exponent, n, n_len, e, e_len, d, d_len,
+        cipher, cipher_len, msg, msg_len);
+  }
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = decrypt_oaep(&priv, hash, mgf_hash, label, label_len, cipher, msg,
+      msg_cap, msg_len);
+  gsec_wipe(&exponent, sizeof exponent);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_key_oaep_decrypt(const GSEC_RsaPrivateKey * key,
+    uint32_t hash, uint32_t mgf_hash, const void * label, size_t label_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
+  rsa_private priv;
+  size_t hlen = 0;
+  GSEC_Result result;
+
+  result = oaep_arguments(hash, mgf_hash, label, label_len, NULL, 0, &hlen);
+  if (result == GSEC_OK) {
+    result = key_private(key, &priv, cipher, cipher_len, msg, msg_len);
+  }
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return decrypt_oaep(&priv, hash, mgf_hash, label, label_len, cipher, msg,
+      msg_cap, msg_len);
 }
 
 GSEC_Result gsec_rsa_oaep_encrypt(uint32_t hash, const void * n, size_t n_len,

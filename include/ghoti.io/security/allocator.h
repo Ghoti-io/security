@@ -27,9 +27,10 @@
  * across the suite means an allocator written for any library works with all
  * of them.
  *
- * No function here takes one. Argon2, scrypt and ML-DSA are the only calls
- * that allocate, they use ::gsec_allocator_default, and they free everything
- * before they return.
+ * No function here takes one. The calls that allocate use
+ * ::gsec_allocator_default. Argon2, scrypt and ML-DSA free everything before
+ * they return. An RSA key object is the one thing that outlives a call, until
+ * ::gsec_rsa_public_key_free or ::gsec_rsa_private_key_free.
  */
 
 #ifndef GHOTI_IO_GSEC_ALLOCATOR_H
