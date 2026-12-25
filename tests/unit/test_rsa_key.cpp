@@ -17,8 +17,11 @@
 #include "../test_helpers.h"
 #include "../vec_reader.h"
 
-/* The inside of a key, to damage one. */
+/* The inside of a key, to damage one and to sign a chosen encoding with. */
+extern "C" {
 #include "../../src/rsa/rsa_key.h"
+#include "../../src/rsa/rsa_pad.h"
+}
 
 #include <algorithm>
 #include <cstdint>
@@ -414,6 +417,83 @@ TEST(RsaKey, DReducedEitherWayIsAccepted) {
     EXPECT_EQ(sig, k.pkcs1);
   }
   EXPECT_GT(differ, 0);
+}
+
+/* The raw signature of an encoded message whose DB, unmasked, is zero:
+ * maskedDB is the mask itself, with the bits above the modulus cleared as the
+ * encoding has them. */
+Bytes signature_with_an_empty_db(const GSEC_RsaPrivateKey * key) {
+  const size_t k = key->pub.k;
+  const size_t hlen = 32;
+  size_t em_len = 0;
+  unsigned unused = 0;
+  rsa_em_shape(&key->pub.top, k, &em_len, &unused);
+  Bytes em(k, 0);
+  unsigned char * body = em.data() + (k - em_len);
+  const size_t db_len = em_len - hlen - 1;
+  const Bytes h(hlen, 0x5a);
+  EXPECT_EQ(rsa_mgf1(GSEC_RSA_SHA256, h.data(), h.size(), body, db_len),
+      GSEC_OK);
+  if (unused > 0) {
+    body[0] &= static_cast<unsigned char>(0xffu >> unused);
+  }
+  std::copy(h.begin(), h.end(), body + db_len);
+  body[em_len - 1] = 0xbc;
+  const rsa_private priv = {&key->pub, &key->d, &key->crt};
+  Bytes sig(k, 0);
+  EXPECT_EQ(rsa_blinded(sig.data(), &priv, em.data()), GSEC_OK);
+  return sig;
+}
+
+/* The salt length is the caller's, and any size_t may be given. One that no
+ * signature of this key can have is refused before anything is made of it.
+ * memcheck judges the reads. */
+TEST(RsaKey, APssSaltLengthThatCannotBeIsRefused) {
+  const Key & k = named("balanced-1024");
+  Private priv(k);
+  Public pub(k);
+  ASSERT_EQ(priv.made, GSEC_OK);
+  ASSERT_EQ(pub.made, GSEC_OK);
+  const size_t hlen = 32;
+  const size_t most = k.n.size() - hlen - 2;
+  const size_t lengths[] = {most + 1, k.n.size(), SIZE_MAX / 2,
+      SIZE_MAX - hlen - 2, SIZE_MAX - hlen - 1, SIZE_MAX - hlen,
+      SIZE_MAX - 1, SIZE_MAX};
+  ASSERT_EQ(k.hash, GSEC_RSA_SHA256);
+  Bytes salt(k.n.size(), 0);
+  Bytes sig(k.n.size(), 0);
+  for (size_t len : lengths) {
+    SCOPED_TRACE(len);
+    EXPECT_EQ(gsec_rsa_public_key_pss_verify(pub.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), k.pss.data(), k.pss.size(), len),
+        GSEC_ERR_MISMATCH);
+    EXPECT_EQ(gsec_rsa_pss_verify(k.hash, k.hash, k.n.data(), k.n.size(),
+                  k.e.data(), k.e.size(), k.msg.data(), k.msg.size(),
+                  k.pss.data(), k.pss.size(), len),
+        GSEC_ERR_MISMATCH);
+    EXPECT_EQ(gsec_rsa_private_key_pss_sign(priv.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size(),
+                  salt.data(), len),
+        GSEC_ERR_INVALID);
+  }
+  /* A signature whose DB is all zero has no 0x01 to stop the search for the
+   * salt, which then ends wherever salt_len puts it. */
+  const Bytes empty = signature_with_an_empty_db(priv.key);
+  for (size_t len : lengths) {
+    SCOPED_TRACE(len);
+    EXPECT_EQ(gsec_rsa_public_key_pss_verify(pub.key, k.hash, k.hash,
+                  k.msg.data(), k.msg.size(), empty.data(), empty.size(), len),
+        GSEC_ERR_MISMATCH);
+  }
+
+  /* The longest that fits still works. */
+  ASSERT_EQ(gsec_rsa_private_key_pss_sign(priv.key, k.hash, k.hash,
+                k.msg.data(), k.msg.size(), sig.data(), sig.size(),
+                salt.data(), most),
+      GSEC_OK);
+  EXPECT_EQ(gsec_rsa_public_key_pss_verify(pub.key, k.hash, k.hash,
+                k.msg.data(), k.msg.size(), sig.data(), sig.size(), most),
+      GSEC_OK);
 }
 
 TEST(RsaKey, LeadingZerosAreIgnored) {

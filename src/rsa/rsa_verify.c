@@ -138,6 +138,7 @@ static GSEC_Result verify_pss(const rsa_public * pub, uint32_t hash,
   size_t hlen;
   size_t prefix_len;
   size_t db_len;
+  size_t ps;
   size_t i;
   unsigned unused;
   GSEC_Result result;
@@ -153,7 +154,10 @@ static GSEC_Result verify_pss(const rsa_public * pub, uint32_t hash,
   }
   /* RFC 8017 section 8.1.2: emBits is the modulus bit length minus one. */
   rsa_em_shape(&pub->top, k, &em_len, &unused);
-  if (em_len < hlen + salt_len + 2u || em[k - 1u] != 0xbc ||
+  /* salt_len is the caller's and may be any size_t, so it is compared with the
+   * room there is, not added to. */
+  if (em_len < hlen + 2u || salt_len > em_len - hlen - 2u ||
+      em[k - 1u] != 0xbc ||
       (em_len < k && em[0] != 0)) {
     gsec_wipe(dig, sizeof dig);
     gsec_wipe(em, sizeof em);
@@ -179,30 +183,25 @@ static GSEC_Result verify_pss(const rsa_public * pub, uint32_t hash,
   if (unused > 0) {
     db[0] = (unsigned char)(db[0] & (unsigned char)(0xffu >> unused));
   }
-  if (db_len < salt_len + 1u) {
-    result = GSEC_ERR_MISMATCH;
-  } else {
-    size_t ps = db_len - salt_len - 1u;
-
-    result = GSEC_OK;
-    for (i = 0; i < ps; i++) {
-      if (db[i] != 0) {
-        result = GSEC_ERR_MISMATCH;
-      }
-    }
-    if (db[ps] != 0x01) {
+  ps = db_len - salt_len - 1u;
+  result = GSEC_OK;
+  for (i = 0; i < ps; i++) {
+    if (db[i] != 0) {
       result = GSEC_ERR_MISMATCH;
     }
-    if (result == GSEC_OK) {
-      memset(prime, 0, 8);
-      memcpy(prime + 8, dig, hlen);
-      memcpy(prime + 8u + hlen, db + ps + 1u, salt_len);
-      result = rsa_hash_one(hash, prime, 8u + hlen + salt_len, h2, &hlen, &prefix,
-          &prefix_len);
-      if (result == GSEC_OK &&
-          gsec_equal(h2, body + db_len, hlen) != GSEC_OK) {
-        result = GSEC_ERR_MISMATCH;
-      }
+  }
+  if (db[ps] != 0x01) {
+    result = GSEC_ERR_MISMATCH;
+  }
+  if (result == GSEC_OK) {
+    memset(prime, 0, 8);
+    memcpy(prime + 8, dig, hlen);
+    memcpy(prime + 8u + hlen, db + ps + 1u, salt_len);
+    result = rsa_hash_one(hash, prime, 8u + hlen + salt_len, h2, &hlen, &prefix,
+        &prefix_len);
+    if (result == GSEC_OK &&
+        gsec_equal(h2, body + db_len, hlen) != GSEC_OK) {
+      result = GSEC_ERR_MISMATCH;
     }
   }
   gsec_wipe(dig, sizeof dig);
