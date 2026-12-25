@@ -517,15 +517,15 @@ GSEC_API GSEC_Result gsec_rsa_public_key_oaep_encrypt(
  *
  * The key is checked: @p n is @p p times @p q, @p qinv is the inverse of @p q
  * modulo @p p, @p d, @p dp, @p dq and @p qinv are nonzero and below the
- * modulus or prime they belong to, @p e times @p dp is 1 modulo @p p - 1,
- * @p e times @p dq is 1 modulo @p q - 1, @p d is @p dp modulo @p p - 1 and
- * @p dq modulo @p q - 1, and a private operation on a fixed value is undone by
- * @p e. So @p d may have been reduced modulo lambda(n), as RFC 8017 has it, or
+ * modulus or prime they belong to, @p e times @p dp is 1 modulo @p p - 1, @p e
+ * times @p dq is 1 modulo @p q - 1, @p d is @p dp modulo @p p - 1 and @p dq
+ * modulo @p q - 1, and a private operation on a fixed value is undone by @p e.
+ * So @p d may have been reduced modulo lambda(n), as RFC 8017 has it, or
  * modulo phi(n). It matters although the operations of a key object do not
  * raise to it: the message ::gsec_rsa_private_key_pkcs1_v15_decrypt gives for
  * a bad padding is made from it. @p p and @p q are not tested for being prime.
- * The time taken does not depend on the values, except that the lengths of the primes
- * are public and a key that fails a check is refused early.
+ * The time taken does not depend on the values, except that the lengths of the
+ * primes are public and a key that fails a check is refused early.
  *
  * @param parts The numbers. They are copied.
  * @param key Receives the key, and NULL on any failure. Free it with
