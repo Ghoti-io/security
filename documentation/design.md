@@ -382,6 +382,10 @@ nothing about a division, whose time depends on its operands on many
 processors; `check-secret` refuses a division or remainder by either q anywhere
 under `src/`, and ML-KEM and ML-DSA divide by multiplying.
 
+The field arithmetic of P-256 and P-384 has a second arm, without a 128-bit
+product, that a 64-bit build never compiles. `check-ct-portable` runs the same
+cases with `-DGSEC_NO_INT128`.
+
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
 from the caller, and section 3.3 keeps them for testing; they are hidden in
 the shared library and declared in no public header, and `make check-symbols`

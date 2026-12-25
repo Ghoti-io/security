@@ -1218,6 +1218,155 @@ def library_ecdsa_p384(binary, pub_hex, msg_hex, sig_hex):
     return proc.returncode
 
 
+# Keys and signatures made for the run, so the arithmetic sees scalars and
+# points that no corpus chose: (name, OpenSSL's group, digest, length of a
+# coordinate, ECDSA binary, ECDH binary).
+EC_ROUNDS = 24
+EC_CURVES = (
+    ("p256", "P-256", "sha256", 32, "GSEC_ECDSA_P256_BIN",
+        "GSEC_ECDH_P256_BIN"),
+    ("p384", "P-384", "sha384", 48, "GSEC_ECDSA_P384_BIN",
+        "GSEC_ECDH_P384_BIN"),
+)
+
+
+def der_integer(raw):
+    body = raw.lstrip(b"\0") or b"\0"
+    return der(0x02, (b"\0" if body[0] & 0x80 else b"") + body)
+
+
+def der_signature_parts(data, size):
+    """r || s, each of size bytes, from an ECDSA-Sig-Value."""
+    def take(at, tag):
+        if data[at] != tag:
+            raise ValueError("not the DER tag expected")
+        n = data[at + 1]
+        at += 2
+        if n & 0x80:
+            width = n & 0x7f
+            n = int.from_bytes(data[at:at + width], "big")
+            at += width
+        return data[at:at + n], at + n
+
+    body, _ = take(0, 0x30)
+    data = body
+    r, after = take(0, 0x02)
+    s, _ = take(after, 0x02)
+    return b"".join(int.from_bytes(v, "big").to_bytes(size, "big")
+        for v in (r, s))
+
+
+def ec_openssl_round(curve, scratch, round_number):
+    """Key generation, signing and key agreement, each way. Returns an error
+    string, or None."""
+    name, group, digest, size, ecdsa, ecdh = curve
+    ecdsa = os.environ[ecdsa]
+    ecdh = os.environ[ecdh]
+
+    def run(argv):
+        return subprocess.run(oracle_env.command("openssl", argv,
+            scratch=scratch), capture_output=True)
+
+    def path(what):
+        return os.path.join(scratch, "%s-%s-%s" % (name, what, round_number))
+
+    def library(binary, *args):
+        proc = subprocess.run([binary] + list(args), capture_output=True,
+            text=True)
+        return proc.returncode, proc.stdout.strip()
+
+    keys = []
+    for who in ("a", "b"):
+        key = path(who + ".pem")
+        if run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt",
+                "ec_paramgen_curve:" + group, "-out", key]).returncode:
+            return "openssl genpkey failed"
+        shown = run(["openssl", "pkey", "-in", key, "-noout", "-text"])
+        text = shown.stdout.decode("utf-8", "replace")
+        priv = openssl_text_block(text, "priv")
+        pub = openssl_text_block(text, "pub")
+        if shown.returncode or priv is None or pub is None or \
+                len(pub) != 2 * size + 1:
+            return "openssl did not print a %s key" % group
+        priv = int.from_bytes(priv, "big").to_bytes(size, "big")
+        keys.append((key, priv.hex(), pub.hex()))
+    (key_a, priv_a, pub_a), (key_b, priv_b, pub_b) = keys
+    # The ECDSA example prints x || y, and the ECDH one the tagged point.
+    for binary, want in ((ecdsa, pub_a[2:]), (ecdh, pub_a)):
+        code, out = library(binary, "public", priv_a)
+        if code != 0 or not compare.hex_equal(out, want):
+            return "public key of an OpenSSL scalar exited %s or differed" % code
+    # Key agreement: the library on each side, against OpenSSL's.
+    other = path("b.pub")
+    secret = path("secret")
+    if run(["openssl", "pkey", "-in", key_b, "-pubout", "-out",
+            other]).returncode:
+        return "openssl pkey -pubout failed"
+    if run(["openssl", "pkeyutl", "-derive", "-inkey", key_a, "-peerkey",
+            other, "-out", secret]).returncode:
+        return "openssl -derive failed"
+    with open(secret, "rb") as handle:
+        want = handle.read().hex()
+    for mine, theirs in ((priv_a, pub_b), (priv_b, pub_a)):
+        code, out = library(ecdh, mine, theirs[2:])
+        if code != 0 or not compare.hex_equal(out, want):
+            return "ECDH exited %s or differed" % code
+    message = os.urandom(1 + round_number * 7)
+    message_path = path("message")
+    with open(message_path, "wb") as handle:
+        handle.write(message)
+    pub_path = path("a.pub")
+    if run(["openssl", "pkey", "-in", key_a, "-pubout", "-out",
+            pub_path]).returncode:
+        return "openssl pkey -pubout failed"
+    # The library signs, OpenSSL verifies.
+    code, out = library(ecdsa, "sign", priv_a, message.hex())
+    if code != 0 or len(out) != 4 * size:
+        return "sign exited %s" % code
+    raw = bytes.fromhex(out)
+    sig_path = path("sig")
+    with open(sig_path, "wb") as handle:
+        handle.write(der(0x30, der_integer(raw[:size]) +
+            der_integer(raw[size:])))
+    checked = run(["openssl", "dgst", "-" + digest, "-verify", pub_path,
+        "-signature", sig_path, message_path])
+    if checked.returncode != 0:
+        return "OpenSSL refused our signature"
+    # OpenSSL signs, the library verifies, and refuses a changed one.
+    if run(["openssl", "dgst", "-" + digest, "-sign", key_a, "-out", sig_path,
+            message_path]).returncode:
+        return "openssl dgst -sign failed"
+    with open(sig_path, "rb") as handle:
+        theirs = der_signature_parts(handle.read(), size)
+    code, _ = library(ecdsa, "verify", pub_a, message.hex(), theirs.hex())
+    if code != 0:
+        return "we refused OpenSSL's signature (%s)" % code
+    changed = bytearray(theirs)
+    changed[(round_number * 11) % len(changed)] ^= 1
+    code, _ = library(ecdsa, "verify", pub_a, message.hex(),
+        bytes(changed).hex())
+    if code != 1:
+        return "a changed signature exited %s" % code
+    return None
+
+
+def diff_ec_random():
+    for curve in EC_CURVES:
+        scratch = tempfile.mkdtemp(prefix="gsec-ec-")
+        try:
+            for round_number in range(EC_ROUNDS):
+                error = ec_openssl_round(curve, scratch, round_number)
+                if error:
+                    sys.stderr.write("%s openssl round %s: %s\n" %
+                        (curve[0], round_number, error))
+                    return 1
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        print("%s openssl both ways: %s rounds of key generation, ECDH, "
+            "signing and verification" % (curve[0], EC_ROUNDS))
+    return diff_rsa()
+
+
 def diff_ecdsa_p384():
     saw("ecdsa_p384")
     binary = os.environ.get("GSEC_ECDSA_P384_BIN", "")
@@ -1264,7 +1413,7 @@ def diff_ecdsa_p384():
         sys.stderr.write("ecdsa-p384 checked %s wycheproof cases\n" % checked)
         return 1
     print("ecdsa-p384 wycheproof %s" % checked)
-    return diff_rsa()
+    return diff_ec_random()
 
 
 HASH_NAME = {

@@ -272,7 +272,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
-	check-stack-levels check-ct-O0
+	check-stack-levels check-ct-O0 check-ct-portable
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -389,7 +389,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0
+.PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
@@ -777,6 +777,18 @@ ifeq ($(OS_NAME), Linux)
 	exit $$rc
 else
 	@printf 'check-ct-O0: skipped (Linux only)\n'
+endif
+
+# And over the 64-bit arithmetic written without a 128-bit product, which is
+# what a 32-bit target runs and no other build here would look at.
+check-ct-portable: ## check-ct over the code of a target without __int128
+ifeq ($(OS_NAME), Linux)
+	@out=$$($(MAKE) --no-print-directory -s check-ct EXTRA_CFLAGS=-DGSEC_NO_INT128 \
+		BUILD_DIR=$(BUILD_DIR)/portable-ct 2>&1); rc=$$?; \
+	printf '%s\n' "$$out" | sed 's/^check-ct:/check-ct-portable:/'; \
+	exit $$rc
+else
+	@printf 'check-ct-portable: skipped (Linux only)\n'
 endif
 
 ####################################################################
