@@ -23,12 +23,14 @@
 #include "test_helpers.h"
 #include "vec_reader.h"
 
+#include <ghoti.io/security/hmac.h>
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/slhdsa.h>
 
 extern "C" {
+#include "../../src/sha256/sha256_rounds.h"
 #include "../../src/sha3/sha3.h"
 #include "../../src/slhdsa/slhdsa.h"
 }
@@ -896,10 +898,103 @@ void add_secret(gsectest::Needles & out, const std::string & what,
 
 }  /* namespace */
 
+/* The last FORS secret of the last tree for the empty message's M', signed
+ * deterministically: PRF makes it, the signature does not reveal it, and no
+ * later leaf of a FORS tree writes over it. */
+Bytes last_fors_secret(const Set & s, const Key & key) {
+  const SlhdsaParams * p = slhdsa_lookup(s.id);
+  static const unsigned char empty[2] = {0, 0};
+  SlhdsaPart part = {empty, sizeof empty};
+  Bytes sig(s.sig);
+  EXPECT_EQ(slhdsa_sign_internal(p, key.sk.data(), &part, 1, nullptr,
+      sig.data()), GSEC_OK);
+  unsigned char digest[SLHDSA_M_MAX];
+  EXPECT_EQ(slhdsa_h_msg(p, sig.data(), key.pk.data(),
+      key.pk.data() + s.n, &part, 1, digest), GSEC_OK);
+  /* Algorithm 19, lines 7 to 10. */
+  size_t md_len = (p->k * p->a + 7) / 8;
+  size_t tree_len = (p->h - p->hp + 7) / 8;
+  size_t leaf_len = (p->hp + 7) / 8;
+  uint64_t tree = 0;
+  for (size_t i = 0; i < tree_len; i++) {
+    tree = (tree << 8) | digest[md_len + i];
+  }
+  if (p->h - p->hp < 64) {
+    tree &= (UINT64_C(1) << (p->h - p->hp)) - 1;
+  }
+  uint32_t leaf = 0;
+  for (size_t i = 0; i < leaf_len; i++) {
+    leaf = (leaf << 8) | digest[md_len + tree_len + i];
+  }
+  leaf &= (1u << p->hp) - 1;
+  uint32_t index = (p->k << p->a) - 1;
+  Bytes adrs(32, 0);
+  for (unsigned i = 0; i < 8; i++) {
+    adrs[8 + i] = static_cast<uint8_t>(tree >> (56 - 8 * i));
+  }
+  adrs[19] = SLHDSA_FORS_PRF;
+  adrs[22] = static_cast<uint8_t>(leaf >> 8);
+  adrs[23] = static_cast<uint8_t>(leaf);
+  adrs[29] = static_cast<uint8_t>(index >> 16);
+  adrs[30] = static_cast<uint8_t>(index >> 8);
+  adrs[31] = static_cast<uint8_t>(index);
+  Bytes secret(s.n);
+  SlhdsaHash h;
+  slhdsa_hash_init(&h, p, key.pk.data());
+  slhdsa_prf(&h, adrs.data(), key.sk.data(), secret.data());
+  /* What the signature reveals of that tree is another leaf's. */
+  const unsigned char * revealed =
+      sig.data() + s.n + (p->k - 1) * (1 + p->a) * s.n;
+  EXPECT_NE(secret, Bytes(revealed, revealed + s.n));
+  return secret;
+}
+
+/* Signing without the public call around it, so that nothing but the wipes by
+ * name stands between a secret and the stack. */
+void internal_sign(void * arg) {
+  Residue * r = static_cast<Residue *>(arg);
+  static unsigned char sig[GSEC_SLHDSA_SIGNATURE_MAX];
+  static const unsigned char empty[2] = {0, 0};
+  static const SlhdsaPart part = {empty, sizeof empty};
+  r->ok = slhdsa_sign_internal(slhdsa_lookup(r->set->id), r->key->sk.data(),
+      &part, 1, nullptr, sig) == GSEC_OK;
+}
+
+struct PrfMsg {
+  const SlhdsaParams * p;
+  const unsigned char * sk_prf;
+  const unsigned char * opt_rand;
+  SlhdsaPart part;
+  GSEC_Result result;
+};
+
+void prf_msg_call(void * arg) {
+  PrfMsg * m = static_cast<PrfMsg *>(arg);
+  static unsigned char r[SLHDSA_N_MAX];
+  m->result = slhdsa_prf_msg(m->p, m->sk_prf, m->opt_rand, &m->part, 1, r);
+}
+
+/* HMAC-SHA-256's state after the block of the key under a pad: with it, anyone
+ * computes PRF_msg's HMAC without the key. */
+Bytes keyed_state(const Bytes & sk_prf, uint8_t pad) {
+  uint32_t state[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+      0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+  unsigned char block[64];
+  uint32_t w[64];
+  uint32_t work[8];
+  for (size_t i = 0; i < sizeof block; i++) {
+    block[i] = static_cast<uint8_t>((i < sk_prf.size() ? sk_prf[i] : 0) ^ pad);
+  }
+  sha256_rounds(state, block, w, work);
+  Bytes out(sizeof state);
+  memcpy(out.data(), state, sizeof state);
+  return out;
+}
+
 /* Each call runs alone on a stack this test owns, painted first. What is
- * looked for: SK.seed and SK.prf, SK.prf under HMAC's two pads, and the last
+ * looked for: SK.seed and SK.prf, SK.prf under HMAC's two pads, the last
  * WOTS+ secret of the last key pair of the top tree, which key generation,
- * signing and gsec_slhdsa_public all compute. */
+ * signing and gsec_slhdsa_public all compute, and the last FORS secret. */
 TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
   for (const Set & s : kSets) {
     SCOPED_TRACE(s.name);
@@ -937,11 +1032,72 @@ TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
     slhdsa_hash_init(&h, p, seed.data() + 2 * s.n);
     slhdsa_prf(&h, adrs.data(), sk_seed.data(), wots.data());
     add_secret(needles, "a WOTS+ secret", wots);
+    add_secret(needles, "a FORS secret", last_fors_secret(s, key));
 
     gsectest::ScanStack stack(512 * 1024);
     stack.run(gsectest::leave_on_stack, &needles.front().second);
     ASSERT_TRUE(stack.holds(needles.front().second))
         << "the scan cannot see what a call leaves";
+    const char * names[] = {"keygen_from_seed", "sign_deterministic",
+        "public", "slhdsa_sign_internal"};
+    for (int call = 0; call < 4; call++) {
+      SCOPED_TRACE(names[call]);
+      Residue r{&s, &key, call};
+      stack.run(call < 3 ? one_call : internal_sign, &r);
+      ASSERT_TRUE(r.ok);
+      for (const auto & needle : needles) {
+        EXPECT_FALSE(stack.holds(needle.second)) << needle.first;
+      }
+    }
+    if (!s.sha2 || s.n != 16) {
+      continue;
+    }
+
+    /* PRF_msg through HMAC-SHA-256. Its output past n bytes is in no
+     * signature. */
+    Bytes opt_rand(seed.begin() + 2 * s.n, seed.end());
+    Bytes data = message(40, 5);
+    Bytes covered = opt_rand;
+    covered.insert(covered.end(), data.begin(), data.end());
+    Bytes mac(GSEC_SHA256_DIGEST_LEN);
+    ASSERT_EQ(gsec_hmac(GSEC_HMAC_SHA256, sk_prf.data(), sk_prf.size(),
+        covered.data(), covered.size(), mac.data()), GSEC_OK);
+    PrfMsg m = {p, sk_prf.data(), opt_rand.data(), {data.data(), data.size()},
+        GSEC_ERR_INTERNAL};
+    stack.run(prf_msg_call, &m);
+    ASSERT_EQ(m.result, GSEC_OK);
+    EXPECT_FALSE(stack.holds(Bytes(mac.begin() + s.n, mac.end())))
+        << "the unpublished part of PRF_msg's HMAC";
+
+#if SIZE_MAX > (UINT64_MAX >> 3)
+    /* A message past SHA-256's length limit is refused before it is read, with
+     * the HMAC context part way through: its outer state is still keyed. */
+    m.part.n = static_cast<size_t>(UINT64_C(1) << 61);
+    stack.run(prf_msg_call, &m);
+    ASSERT_EQ(m.result, GSEC_ERR_LIMIT);
+    for (uint8_t pad : {uint8_t{0x36}, uint8_t{0x5c}}) {
+      EXPECT_FALSE(stack.holds(keyed_state(sk_prf, pad)))
+          << "HMAC's state after the pad " << int{pad};
+    }
+#endif
+  }
+}
+
+/* Key generation, signing and gsec_slhdsa_public clear 12 KiB below their own
+ * frames. No secret is known to be left there for the clear to remove, so what
+ * is looked for is the clear itself: that many zero bytes in a row. */
+TEST(Slhdsa, ASecretCallClearsTheStackBelowIt) {
+  for (const Set & s : kSets) {
+    SCOPED_TRACE(s.name);
+    if (skip_signing(s)) {
+      continue;
+    }
+    Key key(s, 0);
+    Bytes seed = message(3 * s.n, 19);
+    ASSERT_EQ(gsec_slhdsa_keygen_from_seed(s.id, seed.data(), seed.size(),
+        key.pk.data(), s.pk, key.sk.data(), 2 * s.pk), GSEC_OK);
+    key.seed = seed;
+    gsectest::ScanStack stack(512 * 1024);
     const char * names[] = {"keygen_from_seed", "sign_deterministic",
         "public"};
     for (int call = 0; call < 3; call++) {
@@ -949,14 +1105,22 @@ TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
       Residue r{&s, &key, call};
       stack.run(one_call, &r);
       ASSERT_TRUE(r.ok);
-      for (const auto & needle : needles) {
-        EXPECT_FALSE(stack.holds(needle.second)) << needle.first;
+      size_t longest = 0;
+      size_t run = 0;
+      for (size_t at = stack.deepest(); at < stack.top(); at++) {
+        run = stack.data()[at] == 0 ? run + 1 : 0;
+        longest = std::max(longest, run);
       }
+      EXPECT_GE(longest, size_t{12288});
     }
   }
 }
 #else
 TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
+  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+      "locals off the stack";
+}
+TEST(Slhdsa, ASecretCallClearsTheStackBelowIt) {
   GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
       "locals off the stack";
 }
