@@ -31,7 +31,9 @@
  * limb count) is public everywhere.
  *
  * A limb is 64 bits where the compiler has a 128-bit integer to multiply
- * into, and 32 bits elsewhere or when GSEC_BN_FORCE32 is defined.
+ * into, and 32 bits elsewhere or when GSEC_BN_FORCE32 (RSA alone) or
+ * GSEC_NO_INT128 (the whole library, which check-ct-portable builds) is
+ * defined.
  */
 
 #ifndef GHOTI_IO_GSEC_RSA_BN_H
@@ -44,7 +46,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__SIZEOF_INT128__) && !defined(GSEC_BN_FORCE32)
+#if defined(__SIZEOF_INT128__) && !defined(GSEC_BN_FORCE32) && \
+    !defined(GSEC_NO_INT128)
 typedef uint64_t bn_limb;
 __extension__ typedef unsigned __int128 bn_wide;
 #define BN_LIMB_BITS 64

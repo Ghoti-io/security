@@ -406,7 +406,7 @@ under `src/`, and ML-KEM and ML-DSA divide by multiplying.
 
 The field arithmetic of P-256 and P-384 has a second arm, without a 128-bit
 product, that a 64-bit build never compiles. `check-ct-portable` runs the same
-cases with `-DGSEC_NO_INT128`.
+cases with `-DGSEC_NO_INT128`, which also builds RSA on its 32-bit limbs.
 
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
 from the caller, and section 3.3 keeps them for testing; they are hidden in
