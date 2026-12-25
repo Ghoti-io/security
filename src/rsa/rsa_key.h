@@ -33,6 +33,7 @@
 
 #include "../core/internal_names.h"
 
+#include <ghoti.io/security/allocator.h>
 #include <ghoti.io/security/rsa.h>
 
 #include "bn.h"
@@ -65,15 +66,26 @@ typedef struct {
   const rsa_crt * crt; /* NULL when only d is known */
 } rsa_private;
 
+/* A key object remembers the allocator it came from, which frees it. */
 struct GSEC_RsaPublicKey {
   rsa_public pub;
+  const GSEC_Allocator * alloc;
 };
 
 struct GSEC_RsaPrivateKey {
   rsa_public pub;
   rsa_crt crt;
   bn d;
+  const GSEC_Allocator * alloc;
 };
+
+/* The public constructors, with the allocator given; they pass
+ * gsec_allocator_default. A test passes one that fails or keeps count. */
+GSEC_Result rsa_public_key_new_internal(const GSEC_Allocator * alloc,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    GSEC_RsaPublicKey ** key);
+GSEC_Result rsa_private_key_new_internal(const GSEC_Allocator * alloc,
+    const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key);
 
 /* 1 when bit is set; the answer is declared public to the constant-time
  * gate. */

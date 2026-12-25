@@ -59,21 +59,18 @@ GSEC_Result rsa_public_init(rsa_public * pub, const bn * mod,
   return GSEC_OK;
 }
 
-static void release(void * p, size_t n) {
-  const GSEC_Allocator * alloc = gsec_allocator_default();
-
+static void release(const GSEC_Allocator * alloc, void * p, size_t n) {
   gsec_wipe(p, n);
   alloc->free_fn(alloc->ctx, p);
 }
 
-static void * take(size_t n) {
-  const GSEC_Allocator * alloc = gsec_allocator_default();
-
+static void * take(const GSEC_Allocator * alloc, size_t n) {
   return alloc->calloc_fn(alloc->ctx, 1, n);
 }
 
-GSEC_Result gsec_rsa_public_key_new(const void * n, size_t n_len,
-    const void * e, size_t e_len, GSEC_RsaPublicKey ** key) {
+GSEC_Result rsa_public_key_new_internal(const GSEC_Allocator * alloc,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    GSEC_RsaPublicKey ** key) {
   GSEC_RsaPublicKey * made;
   bn mod;
   const unsigned char * exp = NULL;
@@ -89,22 +86,29 @@ GSEC_Result gsec_rsa_public_key_new(const void * n, size_t n_len,
   if (result != GSEC_OK) {
     return result;
   }
-  made = (GSEC_RsaPublicKey *)take(sizeof *made);
+  made = (GSEC_RsaPublicKey *)take(alloc, sizeof *made);
   if (made == NULL) {
     return GSEC_ERR_OOM;
   }
   result = rsa_public_init(&made->pub, &mod, exp, exp_len, k);
   if (result != GSEC_OK) {
-    release(made, sizeof *made);
+    release(alloc, made, sizeof *made);
     return result;
   }
+  made->alloc = alloc;
   *key = made;
   return GSEC_OK;
 }
 
+GSEC_Result gsec_rsa_public_key_new(const void * n, size_t n_len,
+    const void * e, size_t e_len, GSEC_RsaPublicKey ** key) {
+  return rsa_public_key_new_internal(gsec_allocator_default(), n, n_len, e,
+      e_len, key);
+}
+
 void gsec_rsa_public_key_free(GSEC_RsaPublicKey * key) {
   if (key != NULL) {
-    release(key, sizeof *key);
+    release(key->alloc, key, sizeof *key);
   }
 }
 
@@ -347,8 +351,8 @@ static GSEC_Result fill(GSEC_RsaPrivateKey * key,
   return result;
 }
 
-GSEC_Result gsec_rsa_private_key_new(const GSEC_RsaPrivateParts * parts,
-    GSEC_RsaPrivateKey ** key) {
+GSEC_Result rsa_private_key_new_internal(const GSEC_Allocator * alloc,
+    const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key) {
   GSEC_RsaPrivateKey * made;
   GSEC_Result result;
 
@@ -359,22 +363,28 @@ GSEC_Result gsec_rsa_private_key_new(const GSEC_RsaPrivateParts * parts,
   if (parts == NULL) {
     return GSEC_ERR_INVALID;
   }
-  made = (GSEC_RsaPrivateKey *)take(sizeof *made);
+  made = (GSEC_RsaPrivateKey *)take(alloc, sizeof *made);
   if (made == NULL) {
     return GSEC_ERR_OOM;
   }
   result = fill(made, parts);
   if (result != GSEC_OK) {
-    release(made, sizeof *made);
+    release(alloc, made, sizeof *made);
     return result;
   }
+  made->alloc = alloc;
   *key = made;
   return GSEC_OK;
 }
 
+GSEC_Result gsec_rsa_private_key_new(const GSEC_RsaPrivateParts * parts,
+    GSEC_RsaPrivateKey ** key) {
+  return rsa_private_key_new_internal(gsec_allocator_default(), parts, key);
+}
+
 void gsec_rsa_private_key_free(GSEC_RsaPrivateKey * key) {
   if (key != NULL) {
-    release(key, sizeof *key);
+    release(key->alloc, key, sizeof *key);
   }
 }
 

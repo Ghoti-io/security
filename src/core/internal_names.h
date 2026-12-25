@@ -188,7 +188,11 @@
 #define rsa_load_public GHOTIIO_SECURITY(rsa_load_public)
 #define rsa_mgf1 GHOTIIO_SECURITY(rsa_mgf1)
 #define rsa_private_exp GHOTIIO_SECURITY(rsa_private_exp)
+#define rsa_private_key_new_internal \
+  GHOTIIO_SECURITY(rsa_private_key_new_internal)
 #define rsa_public_init GHOTIIO_SECURITY(rsa_public_init)
+#define rsa_public_key_new_internal \
+  GHOTIIO_SECURITY(rsa_public_key_new_internal)
 #define rsa_publish GHOTIIO_SECURITY(rsa_publish)
 #define sc_p256_add GHOTIIO_SECURITY(sc_p256_add)
 #define sc_p256_cmov GHOTIIO_SECURITY(sc_p256_cmov)

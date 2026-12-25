@@ -25,7 +25,9 @@ extern "C" {
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -691,6 +693,85 @@ TEST(RsaKey, AFaultInOneHalfIsCaughtRatherThanReturned) {
                   k.pkcs1.size(), out.data(), out.size(), &n),
         GSEC_ERR_INTERNAL);
   }
+}
+
+/* An allocator that keeps count, sees what is in a block as it is freed, and
+ * can be told to have nothing. */
+struct Ledger {
+  std::map<void *, size_t> live;
+  size_t taken = 0;
+  size_t dirty = 0;
+  bool fail = false;
+};
+
+void * ledger_calloc(void * ctx, size_t count, size_t n) {
+  Ledger * l = static_cast<Ledger *>(ctx);
+  if (l->fail) {
+    return nullptr;
+  }
+  void * p = std::calloc(count, n);
+  l->live[p] = count * n;
+  l->taken++;
+  return p;
+}
+
+void ledger_free(void * ctx, void * p) {
+  Ledger * l = static_cast<Ledger *>(ctx);
+  if (p == nullptr) {
+    return;
+  }
+  const unsigned char * bytes = static_cast<const unsigned char *>(p);
+  l->dirty += !std::all_of(bytes, bytes + l->live[p],
+      [](unsigned char c) { return c == 0; });
+  l->live.erase(p);
+  std::free(p);
+}
+
+TEST(RsaKey, AKeyIsWipedWhenFreedAndAMissingOneReported) {
+  const Key & k = named("balanced-1024");
+  Ledger ledger;
+  GSEC_Allocator alloc = *gsec_allocator_default();
+  alloc.ctx = &ledger;
+  alloc.malloc_fn = nullptr;
+  alloc.realloc_fn = nullptr;
+  alloc.calloc_fn = ledger_calloc;
+  alloc.free_fn = ledger_free;
+  const GSEC_RsaPrivateParts parts = k.parts();
+  GSEC_RsaPrivateKey * priv = nullptr;
+  GSEC_RsaPublicKey * pub = nullptr;
+
+  ASSERT_EQ(rsa_private_key_new_internal(&alloc, &parts, &priv), GSEC_OK);
+  ASSERT_EQ(rsa_public_key_new_internal(&alloc, k.n.data(), k.n.size(),
+                k.e.data(), k.e.size(), &pub),
+      GSEC_OK);
+  EXPECT_EQ(ledger.taken, 2u);
+  EXPECT_EQ(ledger.live.size(), 2u);
+  gsec_rsa_private_key_free(priv);
+  gsec_rsa_public_key_free(pub);
+  EXPECT_TRUE(ledger.live.empty());
+  EXPECT_EQ(ledger.dirty, 0u);
+
+  /* A key refused after it was allocated, by the last of the checks. */
+  Key bad = k;
+  bad.d.back() ^= 2u;
+  const GSEC_RsaPrivateParts refused = bad.parts();
+  priv = reinterpret_cast<GSEC_RsaPrivateKey *>(1);
+  EXPECT_EQ(rsa_private_key_new_internal(&alloc, &refused, &priv),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(priv, nullptr);
+  EXPECT_EQ(ledger.taken, 3u);
+  EXPECT_TRUE(ledger.live.empty());
+  EXPECT_EQ(ledger.dirty, 0u);
+
+  ledger.fail = true;
+  priv = reinterpret_cast<GSEC_RsaPrivateKey *>(1);
+  pub = reinterpret_cast<GSEC_RsaPublicKey *>(1);
+  EXPECT_EQ(rsa_private_key_new_internal(&alloc, &parts, &priv), GSEC_ERR_OOM);
+  EXPECT_EQ(rsa_public_key_new_internal(&alloc, k.n.data(), k.n.size(),
+                k.e.data(), k.e.size(), &pub),
+      GSEC_ERR_OOM);
+  EXPECT_EQ(priv, nullptr);
+  EXPECT_EQ(pub, nullptr);
 }
 
 /* A key is only read once it is made. ThreadSanitizer judges this. */
