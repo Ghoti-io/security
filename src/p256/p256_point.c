@@ -33,14 +33,12 @@
 #include <string.h>
 
 static const fe_p256 BASE_X = {{
-  0xd898c296u, 0xf4a13945u, 0x2deb33a0u, 0x77037d81u,
-  0x63a440f2u, 0xf8bce6e5u, 0xe12c4247u, 0x6b17d1f2u
-}};
+    UINT64_C(0x79e730d418a9143c), UINT64_C(0x75ba95fc5fedb601),
+    UINT64_C(0x79fb732b77622510), UINT64_C(0x18905f76a53755c6)}};
 
 static const fe_p256 BASE_Y = {{
-  0x37bf51f5u, 0xcbb64068u, 0x6b315eceu, 0x2bce3357u,
-  0x7c0f9e16u, 0x8ee7eb4au, 0xfe1a7f9bu, 0x4fe342e2u
-}};
+    UINT64_C(0xddf25357ce95560a), UINT64_C(0x8b4ab8e4ba19e45c),
+    UINT64_C(0xd2e88688dd21f325), UINT64_C(0x8571ff1825885d85)}};
 
 static void point_set_identity(p256_point * p) {
   fe_p256_set_u32(&p->x, 0);

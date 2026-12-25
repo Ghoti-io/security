@@ -21,8 +21,9 @@
 /**
  * @file
  *
- * Field elements modulo the P-384 prime. Twelve little-endian 32-bit
- * limbs. A limb is not a branch condition and not a table index.
+ * Field elements modulo the P-384 prime: 6 64-bit limbs, least significant
+ * first, in Montgomery form (src/ec/mont.h) and always below the prime. A
+ * limb is not a branch condition and not a table index.
  */
 
 #ifndef GHOTI_IO_GSEC_FE_P384_H
@@ -35,14 +36,17 @@
 #include <stdint.h>
 
 typedef struct {
-  uint32_t v[12];
+  uint64_t v[6];
 } fe_p384;
 
 void fe_p384_add(fe_p384 * o, const fe_p384 * a, const fe_p384 * b);
 void fe_p384_sub(fe_p384 * o, const fe_p384 * a, const fe_p384 * b);
 void fe_p384_mul(fe_p384 * o, const fe_p384 * a, const fe_p384 * b);
+void fe_p384_sqr(fe_p384 * o, const fe_p384 * a);
 void fe_p384_cmov(fe_p384 * o, const fe_p384 * a, int bit);
 void fe_p384_inv(fe_p384 * o, const fe_p384 * z);
+/** 0, and an unusable o, when the 48 bytes are not below the prime. The
+ *  answer is a branch, so the input is public. */
 int fe_p384_from_bytes(fe_p384 * o, const unsigned char s[48]);
 void fe_p384_to_bytes(unsigned char out[48], const fe_p384 * n);
 void fe_p384_set_u32(fe_p384 * o, uint32_t x);

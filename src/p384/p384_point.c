@@ -33,16 +33,14 @@
 #include <string.h>
 
 static const fe_p384 BASE_X = {{
-  0x72760ab7u, 0x3a545e38u, 0xbf55296cu, 0x5502f25du,
-  0x82542a38u, 0x59f741e0u, 0x8ba79b98u, 0x6e1d3b62u,
-  0xf320ad74u, 0x8eb1c71eu, 0xbe8b0537u, 0xaa87ca22u
-}};
+    UINT64_C(0x3dd0756649c0b528), UINT64_C(0x20e378e2a0d6ce38),
+    UINT64_C(0x879c3afc541b4d6e), UINT64_C(0x6454868459a30eff),
+    UINT64_C(0x812ff723614ede2b), UINT64_C(0x4d3aadc2299e1513)}};
 
 static const fe_p384 BASE_Y = {{
-  0x90ea0e5fu, 0x7a431d7cu, 0x1d7e819du, 0x0a60b1ceu,
-  0xb5f0b8c0u, 0xe9da3113u, 0x289a147cu, 0xf8f41dbdu,
-  0x9292dc29u, 0x5d9e98bfu, 0x96262c6fu, 0x3617de4au
-}};
+    UINT64_C(0x23043dad4b03a4fe), UINT64_C(0xa1bfa8bf7bb4a9ac),
+    UINT64_C(0x8bade7562e83b050), UINT64_C(0xc6c3521968f4ffd9),
+    UINT64_C(0xdd8002263969a840), UINT64_C(0x2b78abc25a15c5e9)}};
 
 static void point_set_identity(p384_point * p) {
   fe_p384_set_u32(&p->x, 0);

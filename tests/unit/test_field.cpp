@@ -17,6 +17,7 @@
 #include <vector>
 
 extern "C" {
+#include "../../src/ec/limb.h"
 #include "../../src/p256/fe_p256.h"
 #include "../../src/p256/sc_p256.h"
 #include "../../src/p384/fe_p384.h"
@@ -338,7 +339,96 @@ void scalars(const Num & n, Set set, Out out, Lt lt, Gt gt, Red reduce) {
   }
 }
 
+/* The multiply and the squaring on the limbs as they are held, which the byte
+ * interface cannot choose: with R = 2^(32 limbs), z = x y R^-1 means
+ * z R = x y. */
+template <typename T, typename Mul, typename Sqr>
+void on_the_limbs(const Num & m, Mul mul, Sqr sqr) {
+  Num r(m.size(), 0);
+  r[0] = 1;
+  for (size_t i = 0; i < m.size() * 32; i++) {
+    r = add_mod(r, r, m);
+  }
+  auto set = [](const Num & a) {
+    T t;
+    for (size_t i = 0; i < a.size() / 2; i++) {
+      t.v[i] = a[2 * i] | (static_cast<uint64_t>(a[2 * i + 1]) << 32);
+    }
+    return t;
+  };
+  auto get = [&](const T & t) {
+    Num a(m.size());
+    for (size_t i = 0; i < a.size(); i++) {
+      a[i] = static_cast<uint32_t>(t.v[i / 2] >> (32 * (i % 2)));
+    }
+    return a;
+  };
+  Edges edges;
+  Num top = m;
+  top[0] -= 1u;
+  for (size_t i = 0; i < 6000; i++) {
+    Num a = i < 2 ? top : edges(m);
+    Num b = i % 16u == 1 ? top : edges(m);
+    T x = set(a);
+    T y = set(b);
+    T z;
+    mul(&z, &x, &y);
+    ASSERT_TRUE(less(get(z), m)) << i;
+    ASSERT_EQ(mul_mod(get(z), r, m), mul_mod(a, b, m)) << i;
+    sqr(&x, &x);
+    ASSERT_TRUE(less(get(x), m)) << i;
+    ASSERT_EQ(mul_mod(get(x), r, m), mul_mod(a, a, m)) << i;
+  }
+}
+
+/* The limb a carry is most likely to get wrong. */
+uint64_t limb(std::mt19937_64 & gen) {
+  static const uint64_t kinds[] = {0u, 1u, 0xffffffffu, UINT64_C(0x100000000),
+      UINT64_C(0x7fffffffffffffff), UINT64_C(0x8000000000000000),
+      UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+      UINT64_C(0xffffffff00000000), UINT64_C(0x00000000fffffffe)};
+  uint64_t k = gen() % 16u;
+  return k < 10u ? kinds[k] : static_cast<uint64_t>(gen());
+}
+
 }  /* namespace */
+
+/* The 32-bit targets have no 128-bit type and take the other three functions,
+ * which nothing on this host would call. */
+TEST(Field, ThePortableLimbsAgreeWithTheWideOnes) {
+  std::mt19937_64 gen{64};
+  for (int i = 0; i < 200000; i++) {
+    uint64_t a = limb(gen), b = limb(gen), t = limb(gen), c = limb(gen);
+    uint64_t bit = gen() % 2u;
+    uint64_t c1 = bit, c2 = bit, b1 = bit, b2 = bit, h1 = c, h2 = c;
+    uint64_t sum = gsec_adc_portable(a, b, &c1);
+    uint64_t diff = gsec_sbb_portable(a, b, &b1);
+    uint64_t low = gsec_mac_portable(t, a, b, &h1);
+#if GSEC_LIMB_INT128
+    ASSERT_EQ(sum, gsec_adc_wide(a, b, &c2));
+    ASSERT_EQ(diff, gsec_sbb_wide(a, b, &b2));
+    ASSERT_EQ(low, gsec_mac_wide(t, a, b, &h2));
+#else
+    c2 = sum < a || (bit != 0 && sum == a) ? 1u : 0u;
+    b2 = a < b || (a == b && bit != 0) ? 1u : 0u;
+    h2 = h1;
+    ASSERT_EQ(sum, a + b + bit);
+    ASSERT_EQ(diff, a - b - bit);
+    ASSERT_EQ(low, a * b + t + c);
+#endif
+    ASSERT_EQ(c1, c2) << a << " " << b;
+    ASSERT_EQ(b1, b2) << a << " " << b;
+    ASSERT_EQ(h1, h2) << a << " " << b << " " << t << " " << c;
+  }
+}
+
+TEST(Field, P256Limbs) {
+  on_the_limbs<fe_p256>(kP256, fe_p256_mul, fe_p256_sqr);
+}
+
+TEST(Field, P384Limbs) {
+  on_the_limbs<fe_p384>(kP384, fe_p384_mul, fe_p384_sqr);
+}
 
 TEST(Field, P256) { arithmetic<Fe256>(kP256); }
 TEST(Field, P384) { arithmetic<Fe384>(kP384); }

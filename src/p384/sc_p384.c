@@ -21,293 +21,90 @@
 /**
  * @file
  *
- * Arithmetic modulo the P-384 group order. A 768-bit product is reduced
- * with Barrett.
- *
- * With k = 384, the constant is floor(2^2k / n) without its top bit, 2^k. For
- * an x below 2^2k, the quotient taken is below the true one by at most two:
- * the constant is short of 2^2k / n by less than one, which costs x / 2^2k < 1,
- * and the two halves of the product are shifted apart, which drops a carry of
- * at most one. So the remainder is never negative, is below 3n, and two
- * subtractions of n suffice.
+ * Arithmetic modulo the P-384 group order, by src/ec/mont.h. Values are kept
+ * as themselves, so a product takes two Montgomery multiplications: the first
+ * leaves a b R^-1, and the second, by R^2, takes the R^-1 away.
  */
 
 #include "sc_p384.h"
 
 #include <ghoti.io/security/secret.h>
 
-#include "../core/mask.h"
+#include "../ec/mont.h"
 
-#include <string.h>
+#define N 6u
 
-static const uint32_t N[12] = {
-  0xccc52973u, 0xecec196au, 0x48b0a77au, 0x581a0db2u,
-  0xf4372ddfu, 0xc7634d81u, 0xffffffffu, 0xffffffffu,
-  0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu
+static const gsec_mont ORDER = {
+  {UINT64_C(0xecec196accc52973), UINT64_C(0x581a0db248b0a77a),
+   UINT64_C(0xc7634d81f4372ddf), UINT64_C(0xffffffffffffffff),
+   UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff)},
+  UINT64_C(0x6ed46089e88fdc45),
+  {UINT64_C(0x2d319b2419b409a9), UINT64_C(0xff3d81e5df1aa419),
+   UINT64_C(0xbc3e483afcb82947), UINT64_C(0xd40d49174aab1cc5),
+   UINT64_C(0x3fb05b7a28266895), UINT64_C(0x0c84ee012b39bf21)},
+  {UINT64_C(0x1313e695333ad68d), UINT64_C(0xa7e5f24db74f5885),
+   UINT64_C(0x389cb27e0bc8d220), UINT64_C(0x0000000000000000),
+   UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000)}
 };
 
-static const uint32_t HALF[12] = {
-  0x666294b9u, 0x76760cb5u, 0x245853bdu, 0xac0d06d9u,
-  0xfa1b96efu, 0xe3b1a6c0u, 0xffffffffu, 0xffffffffu,
-  0xffffffffu, 0xffffffffu, 0xffffffffu, 0x7fffffffu
-};
-
-static const uint32_t MU[12] = {
-  0x333ad68du, 0x1313e695u, 0xb74f5885u, 0xa7e5f24du,
-  0x0bc8d220u, 0x389cb27eu, 0x00000000u, 0x00000000u,
-  0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u
-};
-
-static void mul_words(uint32_t * c, const uint32_t * a, int na,
-    const uint32_t * b, int nb) {
-  int i;
-  int j;
-
-  for (i = 0; i < na + nb; i++) {
-    c[i] = 0;
-  }
-  for (i = 0; i < na; i++) {
-    uint64_t carry = 0;
-
-    for (j = 0; j < nb; j++) {
-      uint64_t p = (uint64_t)a[i] * (uint64_t)b[j] + c[i + j] + carry;
-
-      c[i + j] = (uint32_t)p;
-      carry = p >> 32;
-    }
-    c[i + nb] = (uint32_t)carry;
-  }
-}
-
-static void csub_m(uint32_t r[13], const uint32_t m[12]) {
-  uint32_t tmp[13];
-  uint64_t borrow = 0;
-  uint32_t mask;
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    uint64_t d = (uint64_t)r[i] - m[i] - borrow;
-
-    tmp[i] = (uint32_t)d;
-    borrow = (d >> 32) & 1u;
-  }
-  {
-    uint64_t t = (uint64_t)r[12] - borrow;
-
-    tmp[12] = (uint32_t)t;
-    borrow = (t >> 32) & 1u;
-  }
-  mask = gsec_mask32((uint32_t)(borrow ^ 1u));
-  for (i = 0; i < 13; i++) {
-    r[i] ^= mask & (r[i] ^ tmp[i]);
-  }
-  gsec_wipe(tmp, sizeof tmp);
-}
-
-static void mul_mod(uint32_t o[12], const uint32_t a[12], const uint32_t b[12],
-    const uint32_t m[12], const uint32_t mu[12]) {
-  uint32_t x[24];
-  uint32_t prod[36];
-  uint32_t q[13];
-  uint32_t qn[25];
-  uint32_t diff[13];
-  uint64_t carry;
-  uint64_t borrow;
-  int i;
-
-  mul_words(x, a, 12, b, 12);
-  mul_words(prod, x, 24, mu, 12);
-  carry = 0;
-  for (i = 0; i < 12; i++) {
-    uint64_t s = (uint64_t)x[12 + i] + (uint64_t)prod[24 + i] + carry;
-
-    q[i] = (uint32_t)s;
-    carry = s >> 32;
-  }
-  q[12] = (uint32_t)carry;
-  mul_words(qn, q, 13, m, 12);
-  borrow = 0;
-  for (i = 0; i < 13; i++) {
-    uint32_t xv = (i < 24) ? x[i] : 0;
-    uint64_t d = (uint64_t)xv - qn[i] - borrow;
-
-    diff[i] = (uint32_t)d;
-    borrow = (d >> 32) & 1u;
-  }
-  csub_m(diff, m);
-  csub_m(diff, m);
-  for (i = 0; i < 12; i++) {
-    o[i] = diff[i];
-  }
-  gsec_wipe(x, sizeof x);
-  gsec_wipe(prod, sizeof prod);
-  gsec_wipe(q, sizeof q);
-  gsec_wipe(qn, sizeof qn);
-  gsec_wipe(diff, sizeof diff);
-}
+/* floor(n / 2). Signing replaces s with n - s when s is larger. */
+static const uint64_t HALF[N] = {
+    UINT64_C(0x76760cb5666294b9), UINT64_C(0xac0d06d9245853bd),
+    UINT64_C(0xe3b1a6c0fa1b96ef), UINT64_C(0xffffffffffffffff),
+    UINT64_C(0xffffffffffffffff), UINT64_C(0x7fffffffffffffff)};
 
 void sc_p384_set_bytes(sc_p384 * o, const unsigned char s[48]) {
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    const unsigned char * p = s + (11 - i) * 4;
-
-    o->v[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-        ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-  }
+  gsec_limbs_load(o->v, s, N);
 }
 
 void sc_p384_to_bytes(unsigned char out[48], const sc_p384 * n) {
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    unsigned char * p = out + (11 - i) * 4;
-
-    p[0] = (unsigned char)(n->v[i] >> 24);
-    p[1] = (unsigned char)(n->v[i] >> 16);
-    p[2] = (unsigned char)(n->v[i] >> 8);
-    p[3] = (unsigned char)n->v[i];
-  }
+  gsec_limbs_store(out, n->v, N);
 }
 
 uint32_t sc_p384_lt_n(const sc_p384 * a) {
-  uint64_t borrow = 0;
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    uint64_t d = (uint64_t)a->v[i] - N[i] - borrow;
-
-    borrow = (d >> 32) & 1u;
-  }
-  return (uint32_t)borrow;
+  return (uint32_t)gsec_limbs_below(a->v, ORDER.m, N);
 }
 
+/* The input is below 2n, because the order is above half of 2^384, so one
+ * subtraction is the whole reduction. */
 void sc_p384_reduce_bytes(sc_p384 * o, const unsigned char s[48]) {
-  sc_p384 tmp;
-  uint32_t mask;
-  uint64_t borrow = 0;
-  int i;
-
-  sc_p384_set_bytes(o, s);
-  for (i = 0; i < 12; i++) {
-    uint64_t d = (uint64_t)o->v[i] - N[i] - borrow;
-
-    tmp.v[i] = (uint32_t)d;
-    borrow = (d >> 32) & 1u;
-  }
-  mask = gsec_mask32((uint32_t)(borrow ^ 1u));
-  for (i = 0; i < 12; i++) {
-    o->v[i] ^= mask & (o->v[i] ^ tmp.v[i]);
-  }
-  gsec_wipe(&tmp, sizeof tmp);
+  gsec_limbs_load(o->v, s, N);
+  gsec_mont_reduce_once(o->v, o->v, 0, ORDER.m, N);
 }
 
 void sc_p384_add(sc_p384 * o, const sc_p384 * a, const sc_p384 * b) {
-  uint32_t r[13];
-  uint64_t carry = 0;
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    uint64_t s = (uint64_t)a->v[i] + (uint64_t)b->v[i] + carry;
-
-    r[i] = (uint32_t)s;
-    carry = s >> 32;
-  }
-  r[12] = (uint32_t)carry;
-  csub_m(r, N);
-  for (i = 0; i < 12; i++) {
-    o->v[i] = r[i];
-  }
-  gsec_wipe(r, sizeof r);
+  gsec_mont_add(o->v, a->v, b->v, &ORDER, N);
 }
 
 void sc_p384_sub(sc_p384 * o, const sc_p384 * a, const sc_p384 * b) {
-  uint32_t r[12];
-  uint32_t sum[12];
-  uint64_t borrow = 0;
-  uint64_t carry = 0;
-  uint32_t mask;
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    uint64_t d = (uint64_t)a->v[i] - b->v[i] - borrow;
-
-    r[i] = (uint32_t)d;
-    borrow = (d >> 32) & 1u;
-  }
-  for (i = 0; i < 12; i++) {
-    uint64_t s = (uint64_t)r[i] + (uint64_t)N[i] + carry;
-
-    sum[i] = (uint32_t)s;
-    carry = s >> 32;
-  }
-  mask = gsec_mask32((uint32_t)borrow);
-  for (i = 0; i < 12; i++) {
-    o->v[i] = r[i] ^ (mask & (r[i] ^ sum[i]));
-  }
-  gsec_wipe(r, sizeof r);
-  gsec_wipe(sum, sizeof sum);
+  gsec_mont_sub(o->v, a->v, b->v, &ORDER, N);
 }
 
 void sc_p384_mul(sc_p384 * o, const sc_p384 * a, const sc_p384 * b) {
-  mul_mod(o->v, a->v, b->v, N, MU);
+  uint64_t t[N];
+
+  gsec_mont_mul(t, a->v, b->v, &ORDER, N);
+  gsec_mont_to(o->v, t, &ORDER, N);
+  gsec_wipe(t, sizeof t);
 }
 
 void sc_p384_cmov(sc_p384 * o, const sc_p384 * a, uint32_t bit) {
-  uint32_t mask = gsec_mask32(bit);
-  int i;
-
-  for (i = 0; i < 12; i++) {
-    o->v[i] ^= mask & (o->v[i] ^ a->v[i]);
-  }
+  gsec_limbs_cmov(o->v, a->v, bit, N);
 }
 
+/* z^(n - 2), so 0 gives 0. */
 void sc_p384_inv(sc_p384 * o, const sc_p384 * z) {
-  static const uint32_t EXP[12] = {
-  0xccc52971u, 0xecec196au, 0x48b0a77au, 0x581a0db2u,
-  0xf4372ddfu, 0xc7634d81u, 0xffffffffu, 0xffffffffu,
-  0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu
-  };
-  sc_p384 r;
-  sc_p384 base;
-  int i;
-  int bit;
+  uint64_t e[N];
+  uint64_t t[N];
 
-  memset(&r, 0, sizeof r);
-  r.v[0] = 1;
-  base = *z;
-  for (i = 0; i < 12; i++) {
-    for (bit = 0; bit < 32; bit++) {
-      if (((EXP[i] >> bit) & 1u) != 0u) {
-        sc_p384_mul(&r, &r, &base);
-      }
-      sc_p384_mul(&base, &base, &base);
-    }
-  }
-  *o = r;
-  gsec_wipe(&r, sizeof r);
-  gsec_wipe(&base, sizeof base);
+  memcpy(e, ORDER.m, sizeof e);
+  e[0] -= 2;
+  gsec_mont_to(t, z->v, &ORDER, N);
+  gsec_mont_pow(t, t, e, &ORDER, N);
+  gsec_mont_from(o->v, t, &ORDER, N);
+  gsec_wipe(t, sizeof t);
 }
 
 uint32_t sc_p384_gt_half(const sc_p384 * a) {
-  uint32_t gt = 0;
-  uint32_t eq = 1;
-  int i;
-
-  for (i = 11; i >= 0; i--) {
-    uint64_t diff = (uint64_t)a->v[i] - (uint64_t)HALF[i];
-    uint32_t below = (uint32_t)(diff >> 32) & 1u;
-    uint32_t x = a->v[i] ^ HALF[i];
-    uint32_t same;
-
-    x |= x >> 16;
-    x |= x >> 8;
-    x |= x >> 4;
-    x |= x >> 2;
-    x |= x >> 1;
-    same = (x & 1u) ^ 1u;
-    gt |= eq & (below ^ 1u) & (same ^ 1u);
-    eq &= same;
-  }
-  return gt;
+  return (uint32_t)gsec_limbs_below(HALF, a->v, N);
 }

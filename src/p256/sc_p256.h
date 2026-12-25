@@ -21,8 +21,9 @@
 /**
  * @file
  *
- * Integers modulo the P-256 group order. Eight little-endian 32-bit limbs.
- * A limb is not a branch condition and not a table index.
+ * Integers modulo the P-256 group order: 4 64-bit limbs, least significant
+ * first, as the integer itself. A limb is not a branch condition and not a
+ * table index.
  */
 
 #ifndef GHOTI_IO_GSEC_SC_P256_H
@@ -35,9 +36,11 @@
 #include <stdint.h>
 
 typedef struct {
-  uint32_t v[8];
+  uint64_t v[4];
 } sc_p256;
 
+/** The integer in 32 big-endian bytes, which may be at or above the order.
+ *  The arithmetic below takes only values below it. */
 void sc_p256_set_bytes(sc_p256 * o, const unsigned char s[32]);
 void sc_p256_to_bytes(unsigned char out[32], const sc_p256 * n);
 uint32_t sc_p256_lt_n(const sc_p256 * a);

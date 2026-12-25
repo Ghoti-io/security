@@ -21,8 +21,9 @@
 /**
  * @file
  *
- * Field elements modulo the P-256 prime. Eight little-endian 32-bit limbs.
- * A limb is not a branch condition and not a table index.
+ * Field elements modulo the P-256 prime: 4 64-bit limbs, least significant
+ * first, in Montgomery form (src/ec/mont.h) and always below the prime. A
+ * limb is not a branch condition and not a table index.
  */
 
 #ifndef GHOTI_IO_GSEC_FE_P256_H
@@ -35,14 +36,17 @@
 #include <stdint.h>
 
 typedef struct {
-  uint32_t v[8];
+  uint64_t v[4];
 } fe_p256;
 
 void fe_p256_add(fe_p256 * o, const fe_p256 * a, const fe_p256 * b);
 void fe_p256_sub(fe_p256 * o, const fe_p256 * a, const fe_p256 * b);
 void fe_p256_mul(fe_p256 * o, const fe_p256 * a, const fe_p256 * b);
+void fe_p256_sqr(fe_p256 * o, const fe_p256 * a);
 void fe_p256_cmov(fe_p256 * o, const fe_p256 * a, int bit);
 void fe_p256_inv(fe_p256 * o, const fe_p256 * z);
+/** 0, and an unusable o, when the 32 bytes are not below the prime. The
+ *  answer is a branch, so the input is public. */
 int fe_p256_from_bytes(fe_p256 * o, const unsigned char s[32]);
 void fe_p256_to_bytes(unsigned char out[32], const fe_p256 * n);
 void fe_p256_set_u32(fe_p256 * o, uint32_t x);

@@ -21,8 +21,9 @@
 /**
  * @file
  *
- * Integers modulo the P-384 group order. Twelve little-endian 32-bit
- * limbs. A limb is not a branch condition and not a table index.
+ * Integers modulo the P-384 group order: 6 64-bit limbs, least significant
+ * first, as the integer itself. A limb is not a branch condition and not a
+ * table index.
  */
 
 #ifndef GHOTI_IO_GSEC_SC_P384_H
@@ -35,9 +36,11 @@
 #include <stdint.h>
 
 typedef struct {
-  uint32_t v[12];
+  uint64_t v[6];
 } sc_p384;
 
+/** The integer in 48 big-endian bytes, which may be at or above the order.
+ *  The arithmetic below takes only values below it. */
 void sc_p384_set_bytes(sc_p384 * o, const unsigned char s[48]);
 void sc_p384_to_bytes(unsigned char out[48], const sc_p384 * n);
 uint32_t sc_p384_lt_n(const sc_p384 * a);
