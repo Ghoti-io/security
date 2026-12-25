@@ -50,6 +50,7 @@ mlkem768	implemented	nist	tests/data/vectors/mlkem768.vec
 mldsa44	implemented	nist	tests/data/vectors/mldsa44.vec
 mldsa65	implemented	nist	tests/data/vectors/mldsa65.vec
 mldsa87	implemented	nist	tests/data/vectors/mldsa87.vec
+slhdsa	implemented	nist	tests/data/vectors/slhdsa.vec
 
 # Not now. x448 stays excluded so the foundation check still has a plant.
 aes_cbc	implemented	openssl	tests/data/vectors/aes_cbc.vec

@@ -37,7 +37,10 @@ rejection in constant time. Its caller is TLS 1.3's X25519MLKEM768 group.
 ML-DSA-44, -65 and -87 are FIPS 204: pure ML-DSA, hedged or deterministic,
 with a context string. Its callers are X.509 certificates (RFC 9881) and TLS
 1.3's mldsa44, mldsa65 and mldsa87 signature schemes (draft-ietf-tls-mldsa),
-in the `certificate` and `tls` libraries.
+in the `certificate` and `tls` libraries. SLH-DSA is FIPS 205, all twelve
+parameter sets: pure SLH-DSA and HashSLH-DSA, hedged or deterministic, with a
+context string. Its callers are X.509 certificates (RFC 9909) and TLS 1.3's
+slhdsa signature schemes (draft-reddy-tls-slhdsa, an individual draft).
 A modulus past 4096 bits is rejected. The primitive
 registry in `tools/oracle/primitives.txt` is the list of what may be
 declared, and it now holds no `pending` row. The phases in section 7 are
@@ -113,7 +116,12 @@ it) above a re-encryption of about 4 KB (`kpke_encrypt` 3,216 with SampleNTT
 and Keccak under it), and encapsulation 1,280 for the public call's copy of
 the key above 1,472; each section 6 function then clears 6 KiB below its frame
 in a frame of its own a little over that size, so key generation, the deepest,
-needs about **10.6 KB**, and decapsulation and encapsulation about 9.
+needs about **10.6 KB**, and decapsulation and encapsulation about 9. For
+SLH-DSA, which allocates nothing, the frames under a signature are
+`slhdsa_sign_internal` 3,280, `tree_hash` 2,944 and a hash of a few hundred
+each, and each public call that handles a secret then clears 12 KiB below its
+own frame, so signing, key generation and `gsec_slhdsa_public` need about
+**14 KB**, and verification about 7.
 
 A thread with an 8 or 16 KB stack cannot sign. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
@@ -171,6 +179,12 @@ crash rather than a silent corruption.
 | `gsec_mldsa44_public` (and `65`, `87`) | Checks an expanded private key against itself (s1 and s2 in range, t0 and tr the ones the rest gives) and recovers its public key. A key that fails is `GSEC_ERR_CORRUPT`. Nothing in the key ties K to the rest, so no check sees a changed K. |
 | `gsec_mldsa44_sign`, `_sign_deterministic` (and `65`, `87`) | FIPS 204 ML-DSA.Sign with a context of at most 255 bytes: hedged with 32 bytes from the kernel generator, or with none. The signature is 2420, 3309 or 4627 bytes. A coefficient of s1 or s2 out of range is `GSEC_ERR_CORRUPT`; t0 and tr are not checked here. No output may overlap an input; a failure wipes the signature. |
 | `gsec_mldsa44_verify` (and `65`, `87`) | ML-DSA.Verify. A wrong length, or a context past 255 bytes, is `GSEC_ERR_INVALID`; a hint that is not the one encoding of a hint (algorithm 21) is `GSEC_ERR_CORRUPT`; a coefficient of z at or above gamma1 - beta, or a challenge that does not match, is `GSEC_ERR_MISMATCH`. |
+| `gsec_slhdsa_keygen`, `_keygen_from_seed` | FIPS 205 key generation for one of twelve parameter sets, from 3n bytes drawn from the kernel generator or given (SK.seed, SK.prf, PK.seed). The public key is 2n bytes and the private key 4n, with n of 16, 24 or 32. |
+| `gsec_slhdsa_public` | Computes PK.root again and compares it with the private key's. A key that fails is `GSEC_ERR_CORRUPT`. Nothing in the key ties SK.prf to the rest. |
+| `gsec_slhdsa_sign`, `_sign_deterministic` | slh_sign with a context of at most 255 bytes: hedged with n bytes from the kernel generator, or with PK.seed in their place. The signature is 7856 to 49856 bytes. A key whose PK.root is not the one its seeds give is `GSEC_ERR_CORRUPT`. No output may overlap an input; a failure wipes the signature. |
+| `gsec_slhdsa_verify` | slh_verify. A wrong length, an unknown set, or a context past 255 bytes is `GSEC_ERR_INVALID`; a signature that does not match is `GSEC_ERR_MISMATCH`. |
+| `gsec_slhdsa_sign_prehash`, `_sign_prehash_deterministic`, `_verify_prehash` | HashSLH-DSA with SHA-256, SHA-512, SHAKE128 or SHAKE256. SHA-256 and SHAKE128 are refused with n of 24 or 32 (FIPS 205 section 10.2.2). |
+| `gsec_slhdsa_public_key_len`, `_private_key_len`, `_seed_len`, `_signature_len` | The set's lengths, or 0 for an unknown id. |
 | `gsec_allocator_default` | cutil's default allocator. |
 | `gsec_limits_default` | Fills the default caps. NULL is ignored. |
 | `gsec_result_string` | Static string, including for a value outside the enum. |
@@ -586,6 +600,71 @@ private-key forms of RFC 9881: `seed` goes to `_keygen_from_seed`,
 `expandedKey` to `_public`, and `both` is consistent when the expanded key of
 the seed is `gsec_equal` to the other, which section 6 says to check.
 
+### How SLH-DSA is built
+
+Each step follows the algorithm of the same name in FIPS 205, with one
+difference in signing. The standard writes an authentication path as a call to
+`xmss_node` or `fors_node` for each level. Signing here computes each tree once
+from its leaves, which gives the same nodes, the root, and at the signing leaf
+the WOTS+ signature or the revealed FORS value, so no tree is built twice.
+
+One set of functions takes the parameter set as an argument, rather than a
+function per set as ML-DSA has: twelve sets and eight operations would be a
+hundred exported names.
+
+Nearly all of the time is hashing. PRF, F and H are one call of a compression
+function or of Keccak-f[1600]: a SHA2 set keeps the chaining value after
+PK.seed's padded block, and a SHAKE set writes its short input straight into
+the permutation's lanes. The SHA-2 compression is the library's own, given its
+scratch space by the caller, so it is wiped once a call rather than once a
+block. There is no use of the SHA instructions some processors have, and no
+hashing of several inputs side by side; both would make signing several times
+faster.
+
+One core of a 16-thread x86-64 build host, in milliseconds:
+
+| Set | SHA2 keygen | sign | verify | SHAKE keygen | sign | verify |
+|---|---|---|---|---|---|---|
+| 128s | 59 | 447 | 0.44 | 102 | 775 | 0.73 |
+| 128f | 0.92 | 21 | 1.3 | 1.6 | 37 | 2.2 |
+| 192s | 86 | 788 | 0.67 | 153 | 1,375 | 1.2 |
+| 192f | 1.3 | 35 | 1.9 | 2.4 | 62 | 3.4 |
+| 256s | 57 | 698 | 1.0 | 102 | 1,224 | 1.7 |
+| 256f | 3.5 | 72 | 1.9 | 6.4 | 129 | 3.6 |
+
+`bench slhdsa` prints them.
+
+`SK.seed`, `SK.prf` and the values PRF makes from `SK.seed` are the secrets.
+No branch or address depends on them. The branches and addresses of signing
+follow from the digest of the message, which follows from the randomizer the
+signature carries, and from the roots of the trees, which the signature
+implies; the constant-time gate is told each of those is public where it is
+made. Signing clears its state and 12 KiB below its own frame.
+
+Signing ends by comparing the root of the top tree with `PK.root`. That turns
+a damaged key into `GSEC_ERR_CORRUPT` instead of a signature that cannot
+verify, and catches a fault that changes the top tree. It does not catch a
+fault in a lower layer, which is the case the published fault attacks on
+hash-based signatures use; hedged signing does not stop those either.
+
+Verification checks the lengths and then recomputes the root. Every byte
+string of the right length is a public key and, at the set's length, a
+signature to be checked: neither has an encoding that can be invalid.
+
+The encodings around a key are not here. `certificate` owns the object
+identifiers (2.16.840.1.101.3.4.3.20 to .31 for SLH-DSA and .35 to .46 for
+HashSLH-DSA, with no parameters), the SubjectPublicKeyInfo, whose bit string
+is the raw public key, and PKCS#8, whose octet string is the raw private key
+(RFC 9909). RFC 9909 pairs each HashSLH-DSA identifier with one pre-hash:
+SHA-256 for SHA2-128, SHA-512 for SHA2-192 and -256, SHAKE128 for SHAKE-128
+and SHAKE256 for SHAKE-192 and -256. The pre-hash is computed from the whole
+message here; there is no call that takes a digest.
+
+In TLS 1.3, draft-reddy-tls-slhdsa gives the twelve pure sets the signature
+scheme values 0x0911 to 0x091C, in the order of the identifiers above, and
+none to HashSLH-DSA. It is an individual draft, not adopted by the working
+group, so those values may change.
+
 ### Where the representations come from
 
 Every implementation in this library is its own. Three of them use a published
@@ -687,6 +766,15 @@ private key, decides the range of s1 and s2 itself, and traps unless public-key
 recovery and signing refuse a bad one, and unless a recovered public key
 verifies what its private key signs.
 
+The SLH-DSA harnesses are replayed too (`tests/unit/test_fuzz_slhdsa.cpp`).
+`fuzz_slhdsa_verify` reads a set, a pre-hash, a public key, a signature, a
+context and a message, decides the lengths and which pre-hash a set allows
+itself, and traps unless verification refuses each with its code, and unless a
+signature that verifies fails over the message with a byte added.
+`fuzz_slhdsa_sk` reads a private key of one of the `f` sets and traps unless
+public-key recovery and signing agree: both refuse it, or the signature
+verifies under the recovered key.
+
 Each ML-KEM harness has one hand-built seed, named `*.seed` and derived from the
 vectors. `make fuzz-run-<name>` hands that
 directory to libFuzzer as its corpus, so a campaign writes its own units
@@ -735,6 +823,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 17 | ML-KEM-768 is implemented | TLS 1.3's X25519MLKEM768 group. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
 | 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
 | 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
+| 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

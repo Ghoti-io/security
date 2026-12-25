@@ -61,6 +61,7 @@
 #include <ghoti.io/security/x25519.h>
 #include <ghoti.io/security/mldsa.h>
 #include <ghoti.io/security/mlkem768.h>
+#include <ghoti.io/security/slhdsa.h>
 
 #include "../mlkem/mlkem.h"
 #include "../sha3/sha3.h"
@@ -1837,6 +1838,96 @@ GSEC_Result gsec_selftest(void) {
       result = gsec_mldsa87_verify(pk, GSEC_MLDSA87_PK_LEN, message,
           sizeof message, sig, GSEC_MLDSA87_SIG_LEN, NULL, 0)
           == GSEC_ERR_MISMATCH ? GSEC_OK : GSEC_ERR_INTERNAL;
+    }
+    gsec_wipe(sk, sizeof sk);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+  }
+  /* SLH-DSA: a key pair from a seed, a deterministic signature and its
+   * verification for each hash, and a key pair of a set that uses SHA-512.
+   * The signing sets are `f` ones, which sign in milliseconds. */
+  {
+    static const struct {
+      uint32_t set;
+      unsigned char pk_digest[32];
+      unsigned char sig_digest[32];
+    } sets[2] = {
+      {GSEC_SLHDSA_SHA2_128F,
+          {
+            0x4c, 0x06, 0xd9, 0xd1, 0x40, 0xed, 0x03, 0xb5,
+            0x55, 0xfa, 0x76, 0x29, 0x27, 0xd7, 0xc3, 0x51,
+            0xf6, 0xcf, 0x20, 0x40, 0x19, 0x07, 0xb2, 0x5a,
+            0x34, 0x5d, 0xc8, 0x32, 0xb1, 0x45, 0xa7, 0xdd
+          },
+          {
+            0x60, 0xc5, 0xb5, 0xd0, 0xfb, 0xa0, 0x07, 0x0e,
+            0xcb, 0x33, 0x9b, 0xdf, 0x1c, 0x63, 0x74, 0x13,
+            0x0b, 0x0b, 0xed, 0x26, 0xe0, 0x20, 0x5b, 0x61,
+            0x9a, 0xc8, 0x0f, 0x62, 0x08, 0x15, 0xf4, 0x94
+          }},
+      {GSEC_SLHDSA_SHAKE_128F,
+          {
+            0x84, 0xf2, 0x3d, 0x58, 0xab, 0xc7, 0xf4, 0xba,
+            0x57, 0xc4, 0xef, 0x38, 0x42, 0xfa, 0x6e, 0x09,
+            0xa5, 0x7f, 0xff, 0x63, 0x2f, 0xab, 0x75, 0xdd,
+            0xcf, 0x1e, 0x34, 0x58, 0xe6, 0xbf, 0xd8, 0xad
+          },
+          {
+            0xa3, 0x1c, 0x9c, 0x7b, 0x3c, 0x16, 0x37, 0x7d,
+            0x47, 0x57, 0xb9, 0x49, 0x51, 0x6d, 0xb3, 0x26,
+            0xe9, 0xb2, 0x7c, 0xb3, 0x4a, 0xf9, 0xf4, 0xab,
+            0x15, 0x9b, 0xc1, 0x25, 0xde, 0x87, 0xb2, 0xe6
+          }},
+    };
+    static const unsigned char pk_192f[32] = {
+        0xc0, 0xdc, 0xd5, 0xb8, 0xad, 0x21, 0x6e, 0x32,
+        0x88, 0xf9, 0x13, 0x3e, 0x6d, 0x80, 0xa7, 0x41,
+        0x2b, 0xaa, 0x5f, 0x0d, 0xbd, 0x72, 0xb9, 0xca,
+        0x8b, 0xa7, 0x1c, 0xe3, 0x88, 0x8f, 0x2c, 0x76
+      };
+    static const unsigned char message[3] = {'a', 'b', 'c'};
+    unsigned char seed[GSEC_SLHDSA_SEED_MAX];
+    unsigned char pk[GSEC_SLHDSA_PUBLIC_KEY_MAX];
+    unsigned char sk[GSEC_SLHDSA_PRIVATE_KEY_MAX];
+    unsigned char sig[17088];
+
+    for (i = 0; i < sizeof seed; i++) {
+      seed[i] = (unsigned char)i;
+    }
+    for (i = 0; i < 2; i++) {
+      uint32_t set = sets[i].set;
+
+      result = gsec_slhdsa_keygen_from_seed(set, seed, 48, pk, 32, sk, 64);
+      if (result == GSEC_OK) {
+        result = digest_is(pk, 32, sets[i].pk_digest);
+      }
+      if (result == GSEC_OK) {
+        result = gsec_slhdsa_sign_deterministic(set, sk, 64, message,
+            sizeof message, NULL, 0, sig, sizeof sig);
+      }
+      if (result == GSEC_OK) {
+        result = digest_is(sig, sizeof sig, sets[i].sig_digest);
+      }
+      if (result == GSEC_OK) {
+        result = gsec_slhdsa_verify(set, pk, 32, message, sizeof message, sig,
+            sizeof sig, NULL, 0);
+      }
+      if (result == GSEC_OK) {
+        sig[0] ^= 0x01;
+        result = gsec_slhdsa_verify(set, pk, 32, message, sizeof message, sig,
+            sizeof sig, NULL, 0) == GSEC_ERR_MISMATCH
+            ? GSEC_OK : GSEC_ERR_INTERNAL;
+      }
+      gsec_wipe(sk, sizeof sk);
+      if (result != GSEC_OK) {
+        return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+      }
+    }
+    result = gsec_slhdsa_keygen_from_seed(GSEC_SLHDSA_SHA2_192F, seed, 72, pk,
+        48, sk, 96);
+    if (result == GSEC_OK) {
+      result = digest_is(pk, 48, pk_192f);
     }
     gsec_wipe(sk, sizeof sk);
     if (result != GSEC_OK) {

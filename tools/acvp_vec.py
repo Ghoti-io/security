@@ -13,7 +13,7 @@
     acvp_vec.py <kind> <internalProjection.json> <commit> > tests/data/vectors/<file>.vec
 
 kind is sha3_256, sha3_512, shake128, shake256, mlkem768, mlkem768_tr1,
-mldsa44, mldsa65 or mldsa87.
+mldsa44, mldsa65, mldsa87, slhdsa, or slhdsa_all.
 The JSON is gen-val/json-files/<set>/internalProjection.json from
 github.com/usnistgov/ACVP-Server at <commit>; its SHA-256 goes into the
 file's header beside the commit, so the file names exactly what it was made
@@ -34,6 +34,17 @@ An ML-DSA key pair and an ML-DSA signature that the library has to produce are
 written as their SHA3-256, which compares them as exactly as the bytes would
 and keeps the files a fraction of the size.
 
+SLH-DSA has two kinds. ``slhdsa`` is the selection the unit tests run: the
+whole of the sets' signatures would be some 60 MB of vector file. It takes,
+for each of the twelve parameter sets, the first three key pairs; for signing
+the shortest message of each interface and pre-hash (all of them for the `f`
+sets, three for the `s` sets, whose signing is slow); and for verification a
+valid signature of each interface and one of the invalid ones, the reason
+rotating over the sets so that every reason appears twice. ``slhdsa_all``
+takes every case, for a full run that is not committed. Both leave out the
+pre-hash functions this library does not have, and mark the ones FIPS 205
+section 10.2.2 does not allow for a set as refused.
+
 SHAKE outputs whose length is not a whole number of bytes are kept: the
 ACVP hex puts the last byte's remaining bits at its top, and the test
 compares them that way.
@@ -53,7 +64,16 @@ SETS = {
     "mldsa44": "ML-DSA-44",
     "mldsa65": "ML-DSA-65",
     "mldsa87": "ML-DSA-87",
+    "slhdsa": "SLH-DSA",
+    "slhdsa_all": "SLH-DSA",
 }
+
+SLHDSA_SETS = ["SLH-DSA-%s-%s%s" % (family, bits, shape)
+    for family in ("SHA2", "SHAKE") for bits in (128, 192, 256)
+    for shape in "sf"]
+# ACVP's name, this library's, and the largest n it is strong enough for.
+SLHDSA_HASHES = {"SHA2-256": ("sha256", 16), "SHA2-512": ("sha512", 32),
+    "SHAKE-128": ("shake128", 16), "SHAKE-256": ("shake256", 32)}
 
 
 def hexs(text):
@@ -212,6 +232,129 @@ def mldsa_cases(data, wanted):
     return kept, other, prehash, out
 
 
+def slhdsa_n(name):
+    return int(name.split("-")[-1][:-1]) // 8
+
+
+def slhdsa_kind(group, case):
+    """The interface a case is for, or None for a pre-hash not offered."""
+    if group.get("signatureInterface") == "internal":
+        return "internal"
+    if group.get("preHash") == "preHash":
+        if case["hashAlg"] not in SLHDSA_HASHES:
+            return None
+        return SLHDSA_HASHES[case["hashAlg"]][0]
+    return "pure"
+
+
+def slhdsa_case(mode, group, case, kind):
+    name = group["parameterSet"]
+    lines = ["", "case %s-%d" % (mode, case["tcId"])]
+    if mode == "keyGen":
+        return lines + ["kind keygen", "set %s" % name,
+            "seed %s" % hexs(case["skSeed"] + case["skPrf"] + case["pkSeed"]),
+            "pk %s" % hexs(case["pk"]), "sk %s" % hexs(case["sk"])]
+    sign = mode == "sigGen"
+    lines += ["kind %s" % ("sign" if sign else "verify"), "set %s" % name,
+        "interface %s" % kind]
+    lines.append("sk %s" % hexs(case["sk"]) if sign
+                 else "pk %s" % hexs(case["pk"]))
+    lines.append("msg %s" % (hexs(case["message"]) or "-"))
+    if kind != "internal":
+        lines.append("ctx %s" % (hexs(case["context"]) or "-"))
+    refused = kind not in ("pure", "internal") and \
+        slhdsa_n(name) > SLHDSA_HASHES[case["hashAlg"]][1]
+    if sign:
+        if not group["deterministic"]:
+            lines.append("addrnd %s" % hexs(case["additionalRandomness"]))
+        if refused:
+            lines.append("expect invalid")
+        else:
+            lines.append("sig_sha3 %s" % sha3(case["signature"]))
+    else:
+        lines.append("sig %s" % (hexs(case["signature"]) or "-"))
+        lines.append("expect %s" % ("invalid" if refused else
+                     "ok" if case["testPassed"] else "refused"))
+        lines.append("# %s" % case["reason"])
+    return lines
+
+
+def slhdsa_select(entries, mode):
+    """The committed selection of one mode's (group, case, kind) entries."""
+    picked = []
+    reasons = []
+    for index, name in enumerate(SLHDSA_SETS):
+        mine = [e for e in entries if e[0]["parameterSet"] == name]
+        if mode == "keyGen":
+            picked += mine[:3]
+            continue
+
+        def shortest(kind, want):
+            found = [e for e in mine if e[2] == kind and want(e)]
+            return min(found, key=lambda e: (len(e[1]["message"]),
+                       e[1]["tcId"]), default=None)
+
+        fits = lambda e: e[2] in ("pure", "internal") or \
+            slhdsa_n(name) <= SLHDSA_HASHES[e[1]["hashAlg"]][1]
+        if mode == "sigGen":
+            if name.endswith("s"):
+                wanted = [("pure", index % 2 == 0), ("internal",
+                    index % 2 == 1), ("sha512", True)]
+            else:
+                wanted = [(k, d) for k in ("pure", "internal")
+                    for d in (True, False)] + \
+                    [(k, True) for k, _ in SLHDSA_HASHES.values()]
+            for kind, deterministic in wanted:
+                entry = shortest(kind, lambda e: fits(e) and
+                    e[0]["deterministic"] == deterministic) or \
+                    shortest(kind, fits)
+                if entry:
+                    picked.append(entry)
+            continue
+        passed = lambda e: e[1]["testPassed"] and fits(e)
+        for kind in ("pure", "internal", "sha512"):
+            entry = shortest(kind, passed)
+            if entry:
+                picked.append(entry)
+        if not reasons:
+            reasons = sorted({e[1]["reason"] for e in entries
+                              if not e[1]["testPassed"]})
+        for offset in range(len(reasons)):
+            reason = reasons[(index + offset) % len(reasons)]
+            bad = [e for e in mine if e[1]["reason"] == reason and fits(e)]
+            if bad:
+                picked.append(min(bad, key=lambda e: (len(e[1]["message"]),
+                                  e[1]["tcId"])))
+                break
+    return picked
+
+
+def slhdsa_cases(data, everything):
+    mode = data["mode"]
+    entries = []
+    left_out = 0
+    other = 0
+    for group in data["testGroups"]:
+        for case in group["tests"]:
+            if group["parameterSet"] not in SLHDSA_SETS:
+                other += 1
+                continue
+            kind = None if mode == "keyGen" else slhdsa_kind(group, case)
+            if mode != "keyGen" and kind is None:
+                left_out += 1
+                continue
+            entries.append((group, case, kind))
+    picked = entries if everything else slhdsa_select(entries, mode)
+    out = []
+    for group, case, kind in picked:
+        out += slhdsa_case(mode, group, case, kind)
+    note = "%s: %d of %d cases; %d with a pre-hash not offered" % (
+        mode, len(picked), len(entries), left_out)
+    if other:
+        note += "; %d for other parameter sets" % other
+    return note + ".", out
+
+
 def main(argv):
     if len(argv) < 4 or argv[1] not in SETS:
         sys.stderr.write(__doc__)
@@ -238,6 +381,13 @@ def main(argv):
             body += b
         notes = ["%d cases; %d for ML-KEM-512 and ML-KEM-1024 left out."
                  % (kept, other)]
+    elif kind.startswith("slhdsa"):
+        body = []
+        notes = []
+        for data in datas:
+            note, b = slhdsa_cases(data, kind.endswith("all"))
+            notes.append(note)
+            body += b
     elif kind.startswith("mldsa"):
         body = []
         kept = 0
@@ -255,7 +405,8 @@ def main(argv):
         if len(datas) != 1:
             raise SystemExit("one file for a hash set")
         notes, body = hash_set(kind, datas[0])
-    lines = header(kind, sources, commit, notes) + body
+    lines = header("slhdsa" if kind == "slhdsa_all" else kind, sources,
+                   commit, notes) + body
     sys.stdout.write("\n".join(lines) + "\n")
     return 0
 

@@ -36,6 +36,8 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
 
+#include "sha512_rounds.h"
+
 #define GSEC_SHA512_MAGIC 0x53484135u
 #define GSEC_SHA384_MAGIC 0x53483338u
 #define GSEC_SHA512_256_MAGIC 0x53483532u
@@ -134,9 +136,8 @@ static void store_be(unsigned char * p, uint64_t x) {
   p[7] = (unsigned char)x;
 }
 
-static void compress(uint64_t state[8], const unsigned char block[128]) {
-  uint64_t w[80];
-  uint64_t s[8];
+void sha512_rounds(uint64_t state[8], const unsigned char block[128],
+    uint64_t w[80], uint64_t s[8]) {
   unsigned i;
 
   for (i = 0; i < 16u; i++) {
@@ -166,6 +167,13 @@ static void compress(uint64_t state[8], const unsigned char block[128]) {
   for (i = 0; i < 8u; i++) {
     state[i] += s[i];
   }
+}
+
+static void compress(uint64_t state[8], const unsigned char block[128]) {
+  uint64_t w[80];
+  uint64_t s[8];
+
+  sha512_rounds(state, block, w, s);
 
   /* The schedule and the working variables are the block. The chaining
    * value in the context is what the next block needs; these are not. */

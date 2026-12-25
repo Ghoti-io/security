@@ -23,6 +23,7 @@ image, and the digests must be the same. GSEC_SHA256_BIN is that library,
 built by `make check-oracle`.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -119,6 +120,7 @@ COVERED = (
     "scrypt", "bcrypt", "argon2",
     "mlkem768",
     "mldsa44", "mldsa65", "mldsa87",
+    "slhdsa",
 )
 SEEN = set()
 
@@ -3254,8 +3256,198 @@ def diff_mldsa():
                 % (sizes[0], MLDSA_ROUNDS))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    return finish()
+    return diff_slhdsa()
 
+
+# SLH-DSA, the twelve parameter sets. Wycheproof has no SLH-DSA files. OpenSSL
+# and this library work from each other's keys and signatures, in the RFC 9909
+# encodings: the raw public key in the SubjectPublicKeyInfo and the raw
+# private key in PKCS#8. HashSLH-DSA goes both ways too: OpenSSL is given M',
+# built here from algorithm 23, and told to sign it as it stands.
+SLHDSA_SETS = tuple(
+    # name here, OpenSSL's name, object identifier arc, n, signature length
+    ("%s-%s%s" % (family, bits, shape),
+        "SLH-DSA-%s-%s%s" % (family.upper(), bits, shape),
+        20 + 6 * f + 2 * b + s, bits // 8,
+        {"128s": 7856, "128f": 17088, "192s": 16224, "192f": 35664,
+         "256s": 29792, "256f": 49856}["%s%s" % (bits, shape)])
+    for f, family in enumerate(("sha2", "shake"))
+    for b, bits in enumerate((128, 192, 256))
+    for s, shape in enumerate("sf"))
+# name, last byte of the object identifier, largest n it is allowed for, and
+# the digest.
+SLHDSA_PREHASHES = (
+    ("sha256", 0x01, 16, lambda m: hashlib.sha256(m).digest()),
+    ("sha512", 0x03, 32, lambda m: hashlib.sha512(m).digest()),
+    ("shake128", 0x0b, 16, lambda m: hashlib.shake_128(m).digest(32)),
+    ("shake256", 0x0c, 32, lambda m: hashlib.shake_256(m).digest(64)),
+)
+
+
+def slhdsa_openssl_set(binary, scratch, sizes, index):
+    """One key pair from each side. Returns an error string, or None."""
+    name, theirs_name, arc, n, sig_len = sizes
+
+    def run(argv):
+        return subprocess.run(oracle_env.command("openssl", argv,
+            scratch=scratch), capture_output=True)
+
+    def ours(*args):
+        return mldsa_run(binary, name, *args)
+
+    def path(label):
+        return os.path.join(scratch, "%s-%s" % (label, name))
+
+    def write(label, data):
+        with open(path(label), "wb") as handle:
+            handle.write(data)
+        return path(label)
+
+    def read(label):
+        with open(path(label), "rb") as handle:
+            return handle.read()
+
+    def sign(key, data, out, options, form=()):
+        done = run(["openssl", "pkeyutl", "-sign"] + list(form) + ["-inkey",
+            key, "-rawin", "-in", data, "-out", path(out)] + options)
+        return read(out) if done.returncode == 0 else None
+
+    def verifies(data, signature, options):
+        return run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform",
+            "DER", "-inkey", path("spki"), "-rawin", "-in", data, "-sigfile",
+            write("given", signature)] + options).returncode == 0
+
+    def one_line(*args):
+        code, out = ours(*args)
+        return bytes.fromhex(out[0]) if code == 0 and len(out) == 1 else None
+
+    message = os.urandom(1 + 97 * index)
+    context = ("", "ghoti", "c" * 255)[index % 3]
+    ctx = context.encode()
+    message_path = write("msg", message)
+    other_path = write("other", message + b"x")
+    context_opt = ["-pkeyopt", "context-string:" + context] if context else []
+    det_opt = ["-pkeyopt", "deterministic:1"] + context_opt
+
+    # OpenSSL generates; this library reads the key.
+    made = run(["openssl", "genpkey", "-algorithm", theirs_name, "-out",
+        path("key")])
+    if made.returncode != 0:
+        return "openssl genpkey: " + made.stderr.decode("utf-8", "replace")
+    shown = run(["openssl", "pkey", "-in", path("key"), "-noout", "-text"])
+    text = shown.stdout.decode("utf-8", "replace")
+    pk = openssl_text_block(text, "pub")
+    sk = openssl_text_block(text, "priv")
+    if pk is None or sk is None or len(pk) != 2 * n or len(sk) != 4 * n:
+        return "openssl did not print an %s key" % theirs_name
+    if one_line("public", sk.hex()) != pk:
+        return "the public key recovered from OpenSSL's key differs"
+    code, keys = ours("seed", sk[:3 * n].hex())
+    if code != 0 or keys != [pk.hex(), sk.hex()]:
+        return "the key pair of OpenSSL's seed differs here (%s)" % code
+    # OpenSSL signs, hedged; this library verifies.
+    signed = sign(path("key"), message_path, "sig", context_opt)
+    if signed is None or len(signed) != sig_len:
+        return "openssl sign failed"
+    code, out = ours("verify", pk.hex(), message.hex(), signed.hex(),
+        ctx.hex())
+    if code != 0:
+        return "OpenSSL's signature does not verify here (%s)" % code
+    changed = bytearray(signed)
+    changed[len(changed) // 2] ^= 1
+    code, out = ours("verify", pk.hex(), message.hex(), bytes(changed).hex(),
+        ctx.hex())
+    if code != 5:
+        return "a changed signature of OpenSSL's exited %s" % code
+    # The deterministic signatures are the same bytes.
+    signed = sign(path("key"), message_path, "det", det_opt)
+    if signed is None or one_line("sign-det", sk.hex(), message.hex(),
+            ctx.hex()) != signed:
+        return "the deterministic signatures differ"
+
+    # This library generates and signs; OpenSSL reads and verifies.
+    code, keys = ours("keygen")
+    if code != 0 or len(keys) != 2:
+        return "keygen exited %s" % code
+    pk, sk = (bytes.fromhex(x) for x in keys)
+    write("spki", mldsa_spki(arc, pk))
+    pkcs8 = write("pk8", mldsa_pkcs8(arc, sk))
+    der_form = ["-keyform", "DER"]
+    shown = run(["openssl", "pkey", "-inform", "DER", "-in", pkcs8, "-noout",
+        "-text"])
+    text = shown.stdout.decode("utf-8", "replace")
+    if shown.returncode != 0 or openssl_text_block(text, "pub") != pk or \
+            openssl_text_block(text, "priv") != sk:
+        return "OpenSSL reads another key pair from our PKCS#8"
+    mine = one_line("sign", sk.hex(), message.hex(), ctx.hex())
+    if mine is None or not verifies(message_path, mine, context_opt):
+        return "OpenSSL refuses our signature"
+    if verifies(other_path, mine, context_opt):
+        return "OpenSSL accepts our signature over another message"
+    signed = sign(pkcs8, message_path, "det-ours", det_opt, der_form)
+    if signed is None or one_line("sign-det", sk.hex(), message.hex(),
+            ctx.hex()) != signed:
+        return "the deterministic signatures differ for our key"
+
+    # HashSLH-DSA. An `s` set takes seconds a signature, so each takes one of
+    # its pre-hashes, in turn; an `f` set takes all of them.
+    allowed = [entry for entry in SLHDSA_PREHASHES if n <= entry[2]]
+    for entry in SLHDSA_PREHASHES:
+        if entry not in allowed:
+            code, out = ours("--prehash", entry[0], "sign-det", sk.hex(),
+                message.hex(), ctx.hex())
+            if code != 1:
+                return "%s with n of %s exited %s" % (entry[0], n, code)
+    if name.endswith("s"):
+        allowed = [allowed[(index // 2) % len(allowed)]]
+    raw_opt = ["-pkeyopt", "message-encoding:0"]
+    for hash_name, last, _, digest in allowed:
+        oid = bytes.fromhex("06096086480165030402") + bytes([last])
+        framed = write("framed", bytes([1, len(ctx)]) + ctx + oid
+            + digest(message))
+        signed = sign(pkcs8, framed, "pre", ["-pkeyopt", "deterministic:1"]
+            + raw_opt, der_form)
+        mine = one_line("--prehash", hash_name, "sign-det", sk.hex(),
+            message.hex(), ctx.hex())
+        if signed is None or mine != signed:
+            return "the deterministic %s signatures differ" % hash_name
+        signed = sign(pkcs8, framed, "pre-hedged", raw_opt, der_form)
+        if signed is None:
+            return "openssl sign of M' failed"
+        code, out = ours("--prehash", hash_name, "verify", pk.hex(),
+            message.hex(), signed.hex(), ctx.hex())
+        if code != 0:
+            return "OpenSSL's %s signature exited %s" % (hash_name, code)
+        code, out = ours("verify", pk.hex(), message.hex(), signed.hex(),
+            ctx.hex())
+        if code != 5:
+            return "a %s signature verified as a pure one" % hash_name
+        mine = one_line("--prehash", hash_name, "sign", sk.hex(),
+            message.hex(), ctx.hex())
+        if mine is None or not verifies(framed, mine, raw_opt):
+            return "OpenSSL refuses our %s signature" % hash_name
+    return None
+
+
+def diff_slhdsa():
+    saw("slhdsa")
+    binary = os.environ.get("GSEC_SLHDSA_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_SLHDSA_BIN is not set\n")
+        return 1
+    scratch = tempfile.mkdtemp(prefix="gsec-slhdsa-")
+    try:
+        for index, sizes in enumerate(SLHDSA_SETS):
+            error = slhdsa_openssl_set(binary, scratch, sizes, index)
+            if error:
+                sys.stderr.write("slhdsa %s openssl: %s\n" % (
+                    sizes[0], error))
+                return 1
+            print("slhdsa %s openssl both ways, pure and HashSLH-DSA"
+                % sizes[0])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return finish()
 
 if __name__ == "__main__":
     sys.exit(main())

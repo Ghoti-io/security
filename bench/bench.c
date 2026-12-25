@@ -208,6 +208,47 @@ static GSEC_Result gcm_prepared(size_t n) {
       tag, 16);
 }
 
+/* Key generation, signing and verification of every SLH-DSA set. A signature
+ * with an `s` set takes longer than the time a row is given, so its row is one
+ * operation. */
+static void slhdsa_rows(void) {
+  static const char * const names[GSEC_SLHDSA_SET_COUNT] = {"sha2-128s",
+      "sha2-128f", "sha2-192s", "sha2-192f", "sha2-256s", "sha2-256f",
+      "shake-128s", "shake-128f", "shake-192s", "shake-192f", "shake-256s",
+      "shake-256f"};
+  static unsigned char sig[GSEC_SLHDSA_SIGNATURE_MAX];
+  unsigned char pk[GSEC_SLHDSA_PUBLIC_KEY_MAX];
+  unsigned char sk[GSEC_SLHDSA_PRIVATE_KEY_MAX];
+  unsigned char seed[GSEC_SLHDSA_SEED_MAX] = {1};
+  uint32_t set;
+
+  for (set = 1; set <= GSEC_SLHDSA_SET_COUNT; set++) {
+    size_t pk_len = gsec_slhdsa_public_key_len(set);
+    size_t sk_len = gsec_slhdsa_private_key_len(set);
+    size_t sig_len = gsec_slhdsa_signature_len(set);
+    size_t seed_len = gsec_slhdsa_seed_len(set);
+    char name[64];
+
+    snprintf(name, sizeof name, "slhdsa %s keygen", names[set - 1u]);
+    if (filter != NULL && strstr("slhdsa", filter) == NULL &&
+        strstr(name, filter) == NULL) {
+      continue;
+    }
+    need(gsec_slhdsa_keygen_from_seed(set, seed, seed_len, pk, pk_len, sk,
+        sk_len), name);
+    RATE(name, gsec_slhdsa_keygen_from_seed(set, seed, seed_len, pk, pk_len,
+        sk, sk_len));
+    snprintf(name, sizeof name, "slhdsa %s sign", names[set - 1u]);
+    RATE(name, gsec_slhdsa_sign_deterministic(set, sk, sk_len, seed, 32, NULL,
+        0, sig, sig_len));
+    need(gsec_slhdsa_sign_deterministic(set, sk, sk_len, seed, 32, NULL, 0,
+        sig, sig_len), name);
+    snprintf(name, sizeof name, "slhdsa %s verify", names[set - 1u]);
+    RATE(name, gsec_slhdsa_verify(set, pk, pk_len, seed, 32, sig, sig_len,
+        NULL, 0));
+  }
+}
+
 static void aes_rows(const size_t * sizes, size_t count) {
   unsigned impl;
   size_t i;
@@ -341,6 +382,7 @@ int main(int argc, char ** argv) {
         seed, sizeof seed, sig, GSEC_MLDSA87_SIG_LEN, NULL, 0));
     gsec_wipe(sk, sizeof sk);
   }
+  slhdsa_rows();
   RATE("pbkdf2-sha256 10000, 8-byte pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, key,
       8, nonce, 16, 10000, tag, 32, NULL));
   RATE("pbkdf2-sha256 1000, 1 KiB pw", gsec_pbkdf2(GSEC_PBKDF2_SHA256, input,

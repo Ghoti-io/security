@@ -30,6 +30,7 @@
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/x25519.h>
 #include <ghoti.io/security/mldsa.h>
+#include <ghoti.io/security/slhdsa.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/sha1.h>
@@ -44,6 +45,7 @@
 
 #include "../../src/aes/aes_impl.h"
 #include "../../src/mldsa/mldsa.h"
+#include "../../src/slhdsa/slhdsa.h"
 #include "../../src/mlkem/mlkem.h"
 #include "../../src/sha3/sha3.h"
 
@@ -408,6 +410,47 @@ int main(void) {
       gsec_wipe(sk, sizeof sk);
     }
     fprintf(stderr, "ct-mldsa: checked\n");
+  }
+  /* SLH-DSA: an `f` set of each hash and each width of the SHA2 ones. The
+   * secrets are SK.seed and SK.prf, with the randomness. The public values the
+   * library declares as it makes them (R and the roots) are what branches and
+   * addresses follow from. */
+  {
+    static unsigned char sig[GSEC_SLHDSA_SIGNATURE_MAX];
+    static const uint32_t sets[4] = {GSEC_SLHDSA_SHA2_128F,
+        GSEC_SLHDSA_SHA2_192F, GSEC_SLHDSA_SHAKE_128F,
+        GSEC_SLHDSA_SHAKE_256F};
+    unsigned n;
+
+    for (n = 0; n < 4; n++) {
+      const SlhdsaParams * p = slhdsa_lookup(sets[n]);
+      unsigned char seeds[GSEC_SLHDSA_SEED_MAX];
+      unsigned char pk[GSEC_SLHDSA_PUBLIC_KEY_MAX];
+      unsigned char sk[GSEC_SLHDSA_PRIVATE_KEY_MAX];
+      unsigned char addrnd[SLHDSA_N_MAX];
+      unsigned char message[4] = {1, 2, 3, 4};
+      SlhdsaPart part = {message, sizeof message};
+
+      memset(seeds, 0x42, sizeof seeds);
+      /* SK.seed and SK.prf; PK.seed is in the public key. */
+      gsec_poison(seeds, 2u * p->n);
+      slhdsa_keygen_internal(p, seeds, pk, sk);
+      memset(addrnd, 7, sizeof addrnd);
+      gsec_poison(addrnd, p->n);
+      if (slhdsa_sign_internal(p, sk, &part, 1, addrnd, sig) != GSEC_OK) {
+        return 54;
+      }
+      if (slhdsa_verify_internal(p, pk, &part, 1, sig) != GSEC_OK) {
+        return 55;
+      }
+      if (gsec_slhdsa_public(sets[n], sk, 4u * p->n, pk, 2u * p->n) !=
+          GSEC_OK) {
+        return 56;
+      }
+      gsec_wipe(seeds, sizeof seeds);
+      gsec_wipe(sk, sizeof sk);
+    }
+    fprintf(stderr, "ct-slhdsa: checked\n");
   }
   /* AES and GHASH on every implementation this host can run. The
    * instruction paths are opaque to memcheck: it sees a poisoned key go in

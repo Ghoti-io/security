@@ -186,6 +186,17 @@ other's hedged one; and OpenSSL reads this library's key in the seed,
 expandedKey and both forms, makes the same deterministic signature with each,
 and accepts this library's hedged signature and not one over another message.
 
+SLH-DSA has no Wycheproof files at the pinned commit, so its oracles are
+NIST's ACVP sets and OpenSSL. The helper is `examples/slhdsa.c`. For each of
+the twelve sets: from a key OpenSSL generated this library recovers the public
+key and, from its seed, the same pair; each verifies the other's hedged
+signature, and the deterministic ones are the same bytes; and OpenSSL reads
+this library's key from the RFC 9909 PKCS#8 and SubjectPublicKeyInfo and does
+the same. HashSLH-DSA is checked in both directions by giving OpenSSL the
+message M' of FIPS 205 algorithm 23, built by the script, to sign or verify as
+it stands. An `f` set takes every pre-hash it allows and an `s` set one of
+them.
+
 A host-mode run (`GHOTI_ORACLE=host`) uses the `openssl` on `PATH` and still
 requires the version string. It is a way to run the probe without a
 container. It is not a second pin: the container is the one `check-oracle`
@@ -204,12 +215,12 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mldsa44`, `mldsa65` and `mldsa87` each
+`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
 have a file;
 `mlkem768_tr1` is NIST's revised ML-KEM set, run beside it. So do `sha3_256`,
 `sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
 hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
-They and the ML-KEM and ML-DSA files are NIST's ACVP sets, converted by
+They and the ML-KEM, ML-DSA and SLH-DSA files are NIST's ACVP sets, converted by
 `tools/acvp_vec.py`, whose header in each file names the ACVP-Server commit
 and the SHA-256 of each JSON file it read. `sha512_256_cavp.vec` is a second
 file for SHA-512/256: NIST's CAVP short messages, 33 of its 128 long ones, and
@@ -218,3 +229,15 @@ the archive's SHA-256. The ACVP set for that hash has no message shorter than
 215 bytes, and the padding boundaries are below that. A
 later primitive adds a file in the same commit as the function, and names
 it on the registry row.
+
+`slhdsa.vec` is a selection, because the whole of ACVP's SLH-DSA signatures
+would be tens of megabytes: for each set three key pairs, the shortest signing
+message of each interface and pre-hash (three of them for an `s` set), a valid
+signature of each interface and one invalid one, the reason rotating over the
+sets. Signatures to be generated are stored as their SHA3-256.
+`tools/acvp_vec.py slhdsa_all` writes every case instead; to run it, put it at
+`DIR/vectors/slhdsa.vec` and run `testSlhdsa` with `GSEC_TEST_DATA=DIR`. The
+ACVP cases with a pre-hash this library does not have (SHA-224, SHA-384, the
+SHA-512 truncations and SHA-3) are in neither, and each file's header counts
+them.
+

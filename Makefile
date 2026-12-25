@@ -738,9 +738,14 @@ ifeq ($(OS_NAME), Linux)
 		printf 'check-ct: the ML-DSA cases did not run:\n%s\n' "$$out" >&2; \
 		exit 1; \
 	fi; \
+	if ! printf '%s\n' "$$out" | grep -q '^ct-slhdsa: checked$$'; then \
+		printf 'check-ct: the SLH-DSA cases did not run:\n%s\n' "$$out" >&2; \
+		exit 1; \
+	fi; \
 	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'; \
 	printf 'check-ct: ML-KEM-768 keygen, encaps and decaps (both arms) checked\n'; \
-	printf 'check-ct: ML-DSA keygen, sign and public, all three parameter sets, checked\n'
+	printf 'check-ct: ML-DSA keygen, sign and public, all three parameter sets, checked\n'; \
+	printf 'check-ct: SLH-DSA keygen, sign and public checked\n'
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/leak 2>&1); \
 	rc=$$?; \
 	if [ $$rc -eq 0 ]; then \
@@ -931,7 +936,7 @@ test-valgrind: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) ## Run the tests under V
 ifeq ($(OS_NAME), Linux)
 	@for test_exe in $(TEST_EXECUTABLES); do \
 		printf '\n### Valgrind %s ###\n\n' "$$(basename $$test_exe)"; \
-		LD_LIBRARY_PATH="$(TEST_LD_PATH)" valgrind $(VALGRIND_FLAGS) $$test_exe --gtest_brief=1 || exit 1; \
+		GSEC_TEST_SLOW_TOOL=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" valgrind $(VALGRIND_FLAGS) $$test_exe --gtest_brief=1 || exit 1; \
 	done
 else
 	@printf 'Valgrind is only available on Linux\n' >&2; exit 1
@@ -943,7 +948,7 @@ ifeq ($(OS_NAME), Linux)
 	printf '\n%-30s %8s %10s %s\n' "Test Suite (Valgrind)" "Tests" "Time" "Status"; \
 	for test_exe in $(TEST_EXECUTABLES); do \
 		test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
-		output=$$(LD_LIBRARY_PATH="$(TEST_LD_PATH)" valgrind $(VALGRIND_FLAGS) $$test_exe --gtest_brief=1 2>&1); \
+		output=$$(GSEC_TEST_SLOW_TOOL=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" valgrind $(VALGRIND_FLAGS) $$test_exe --gtest_brief=1 2>&1); \
 		exit_code=$$?; \
 		num_tests=$$(echo "$$output" | grep -oP '\[\s*=+\s*\]\s*\K\d+(?=\s+tests?)' | head -1); \
 		time_ms=$$(echo "$$output" | grep -oP '\(\K\d+(?=\s*ms\s*total\))' | head -1); \
@@ -1036,7 +1041,7 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # runs the scans there.
 STACK_LEVELS := O0 O1 O3
 STACK_SCAN_FILTER := *LeftOnTheStack*
-STACK_SCAN_TESTS := testMlkem768 testMldsa testEc_stack testRsa_stack
+STACK_SCAN_TESTS := testMlkem768 testMldsa testSlhdsa testEc_stack testRsa_stack
 
 check-stack-levels: ## Run the stack-residue scans with the library at -O0, -O1 and -O3
 ifeq ($(OS_NAME), Linux)
@@ -1165,6 +1170,8 @@ $(eval $(call fuzz-rule,fuzz_mlkem768_decaps,mlkem768_decaps))
 $(eval $(call fuzz-rule,fuzz_mlkem768_ek,mlkem768_ek))
 $(eval $(call fuzz-rule,fuzz_mldsa_verify,mldsa_verify))
 $(eval $(call fuzz-rule,fuzz_mldsa_sk,mldsa_sk))
+$(eval $(call fuzz-rule,fuzz_slhdsa_verify,slhdsa_verify))
+$(eval $(call fuzz-rule,fuzz_slhdsa_sk,slhdsa_sk))
 $(eval $(call fuzz-rule,fuzz_ed25519,ed25519))
 $(eval $(call fuzz-rule,fuzz_ecdh_p256,ecdh_p256))
 $(eval $(call fuzz-rule,fuzz_ecdh_p384,ecdh_p384))
@@ -1183,7 +1190,7 @@ $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek mldsa_verify mldsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 
@@ -1330,6 +1337,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/slhdsa$(EXE_EXTENSION) \
 		$(ORACLE_MLKEM) $(ORACLE_MLDSA) ## Fail if OpenSSL and this library disagree
 	@GHOTI_ORACLE_REQUIRED=1 GSEC_SHA256_BIN="$(APP_DIR)/examples/sha256$(EXE_EXTENSION)" \
 		GSEC_HASH_BIN="$(APP_DIR)/examples/hash$(EXE_EXTENSION)" \
@@ -1357,6 +1365,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
 		GSEC_MLKEM768_BIN="$(ORACLE_MLKEM)" \
 		GSEC_MLDSA_BIN="$(ORACLE_MLDSA)" \
+		GSEC_SLHDSA_BIN="$(APP_DIR)/examples/slhdsa$(EXE_EXTENSION)" \
 		$(ORACLE_RUN) openssl,wycheproof,libcrypt -- python3 $(ORACLE)/openssl_kat.py
 
 ####################################################################

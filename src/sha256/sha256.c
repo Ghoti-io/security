@@ -32,6 +32,8 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha256.h>
 
+#include "sha256_rounds.h"
+
 #define GSEC_SHA256_MAGIC 0x53484132u
 
 static const uint32_t K[64] = {
@@ -92,9 +94,8 @@ static int live(const GSEC_Sha256 * ctx) {
   return ctx->magic == GSEC_SHA256_MAGIC;
 }
 
-static void compress(GSEC_Sha256 * ctx, const unsigned char block[64]) {
-  uint32_t w[64];
-  uint32_t s[8];
+void sha256_rounds(uint32_t state[8], const unsigned char block[64],
+    uint32_t w[64], uint32_t s[8]) {
   unsigned i;
 
   for (i = 0; i < 16u; i++) {
@@ -105,7 +106,7 @@ static void compress(GSEC_Sha256 * ctx, const unsigned char block[64]) {
   }
 
   for (i = 0; i < 8u; i++) {
-    s[i] = ctx->state[i];
+    s[i] = state[i];
   }
 
   for (i = 0; i < 64u; i++) {
@@ -122,8 +123,15 @@ static void compress(GSEC_Sha256 * ctx, const unsigned char block[64]) {
   }
 
   for (i = 0; i < 8u; i++) {
-    ctx->state[i] += s[i];
+    state[i] += s[i];
   }
+}
+
+static void compress(GSEC_Sha256 * ctx, const unsigned char block[64]) {
+  uint32_t w[64];
+  uint32_t s[8];
+
+  sha256_rounds(ctx->state, block, w, s);
 
   /* The schedule and the working variables are the block. The chaining
    * value in the context is what the next block needs; these are not. */
