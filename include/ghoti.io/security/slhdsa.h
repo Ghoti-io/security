@@ -60,7 +60,9 @@
  * Nothing is allocated. Signing checks that the key's PK.root is the one its
  * seeds give, and returns ::GSEC_ERR_CORRUPT with no signature when it is
  * not, so a damaged key never produces a signature that cannot verify. No
- * branch or address depends on a secret.
+ * branch or address depends on a secret. That check is not a defense against
+ * fault attacks: a fault in a lower layer of the hypertree passes it, and
+ * neither signing form stops one.
  *
  * No output may share a byte with an input or with another output of the same
  * call. A call given such an overlap returns ::GSEC_ERR_INVALID before it
@@ -220,7 +222,10 @@ GSEC_API GSEC_Result gsec_slhdsa_public(uint32_t set, const void * sk,
  * @return ::GSEC_OK; ::GSEC_ERR_INVALID for an unknown set, a null argument,
  *   an overlap, or a wrong length; ::GSEC_ERR_CORRUPT for a private key whose
  *   PK.root is not the one its seeds give; ::GSEC_ERR_IO when the kernel
- *   generator failed; or ::GSEC_ERR_LIMIT for a message past 2^61 bytes.
+ *   generator failed; or, with ::GSEC_SLHDSA_SHA2_128S and
+ *   ::GSEC_SLHDSA_SHA2_128F, whose hash of the message is SHA-256,
+ *   ::GSEC_ERR_LIMIT for a message past 2^61 bytes. The other sets have no
+ *   limit that a message can reach.
  */
 GSEC_API GSEC_Result gsec_slhdsa_sign(uint32_t set, const void * sk,
     size_t sk_len, const void * data, size_t n, const void * ctx,
@@ -250,8 +255,9 @@ GSEC_API GSEC_Result gsec_slhdsa_sign_deterministic(uint32_t set,
  * @param ctx_len Its length, at most ::GSEC_SLHDSA_CONTEXT_MAX.
  * @return ::GSEC_OK when the signature verifies; ::GSEC_ERR_MISMATCH when it
  *   does not; ::GSEC_ERR_INVALID for an unknown set, a null argument, or a
- *   wrong length; or ::GSEC_ERR_LIMIT for a message past 2^61 bytes. Anything
- *   but ::GSEC_OK is a refusal.
+ *   wrong length; or ::GSEC_ERR_LIMIT for a message past 2^61 bytes, with the
+ *   SHA2-128 sets only, as for ::gsec_slhdsa_sign. Anything but ::GSEC_OK is
+ *   a refusal.
  */
 GSEC_API GSEC_Result gsec_slhdsa_verify(uint32_t set, const void * pk,
     size_t pk_len, const void * data, size_t n, const void * sig,
@@ -267,6 +273,9 @@ GSEC_API GSEC_Result gsec_slhdsa_verify(uint32_t set, const void * pk,
  * @param prehash A GSEC_SLHDSA_PREHASH_* id. The 192 and 256 sets take only
  *   SHA-512 and SHAKE256 (FIPS 205 section 10.2.2); the other two are
  *   ::GSEC_ERR_INVALID with them.
+ *
+ * The limit of 2^61 bytes is the pre-hash's here: ::GSEC_ERR_LIMIT with
+ * ::GSEC_SLHDSA_PREHASH_SHA256, whatever the set, and with no other.
  */
 GSEC_API GSEC_Result gsec_slhdsa_sign_prehash(uint32_t set, uint32_t prehash,
     const void * sk, size_t sk_len, const void * data, size_t n,
@@ -281,7 +290,8 @@ GSEC_API GSEC_Result gsec_slhdsa_sign_prehash_deterministic(uint32_t set,
  * @brief Verify a HashSLH-DSA signature (algorithm 25).
  *
  * As ::gsec_slhdsa_verify, with @p prehash as
- * ::gsec_slhdsa_sign_prehash takes it.
+ * ::gsec_slhdsa_sign_prehash takes it, and the length limit that call
+ * describes.
  */
 GSEC_API GSEC_Result gsec_slhdsa_verify_prehash(uint32_t set,
     uint32_t prehash, const void * pk, size_t pk_len, const void * data,

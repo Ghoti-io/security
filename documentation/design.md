@@ -123,6 +123,11 @@ each, and each public call that handles a secret then clears 12 KiB below its
 own frame, so signing, key generation and `gsec_slhdsa_public` need about
 **14 KB**, and verification about 7.
 
+`gsec_selftest` needs the most, about **47 KB** at every level from `-O0` to
+`-O3`: it holds a 17 KB SLH-DSA signature above the calls that make and check
+it. A small-stack program that runs the self-test first needs that much for it,
+whatever it goes on to call.
+
 A thread with an 8 or 16 KB stack cannot sign. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
 pthread stack - so the number is recorded here rather than left to be

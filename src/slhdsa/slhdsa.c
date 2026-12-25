@@ -184,6 +184,7 @@ static void wots_leaf(SlhdsaHash * h, const unsigned char * sk_seed,
   }
   set_type(adrs, SLHDSA_WOTS_PK, keypair);
   slhdsa_t(h, adrs, ends, (size_t)len * p->n, out);
+  /* By now the end of the last chain, which is not a secret. */
   gsec_wipe(value, sizeof value);
 }
 
@@ -481,8 +482,10 @@ GSEC_Result slhdsa_sign_internal(const SlhdsaParams * p,
   slhdsa_hash_wipe(&h);
   /* Every byte written is what the signature publishes. */
   gsec_unpoison(sig, slhdsa_sig_bytes(p));
-  /* The top root is the key's, unless the key is not the one its seeds give
-   * or a fault changed the computation. Either way there is no signature. */
+  /* A root that is not the key's means the key is not the one its seeds give,
+   * or a fault changed the top tree: there is no signature. A fault in a lower
+   * layer is not seen here, because the top tree is built from the seeds
+   * alone, and its signature is returned. */
   if (gsec_equal(msg, pk_root, n) != GSEC_OK) {
     gsec_wipe(sig, slhdsa_sig_bytes(p));
     return GSEC_ERR_CORRUPT;

@@ -47,6 +47,11 @@ extern "C" {
  * Later primitives add their vectors here in the same commit that adds the
  * primitive.
  *
+ * It needs about 47 KB of stack, more than any one operation of the library:
+ * measured on x86-64 with GCC at -O0 to -O3, most of it an SLH-DSA signature
+ * held above the call that makes it. A program that runs this on a thread with
+ * a small stack must allow for that, even if nothing else it calls would.
+ *
  * @return ::GSEC_OK, or the status of the first check that failed.
  */
 GSEC_API GSEC_Result gsec_selftest(void);
