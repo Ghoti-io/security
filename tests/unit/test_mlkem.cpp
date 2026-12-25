@@ -521,6 +521,16 @@ TEST_P(Mlkem, HashCheckCoversTheEncapsulationKey) {
 TEST_P(Mlkem, WrongLengthsAndNullsAreInvalid) {
   const Set & ps = GetParam();
   Fixture f(ps, 4);
+  /* Each input is in a buffer as long as the longest length claimed for any of
+   * them: a call takes a wrong-length input to span what it was told, and an
+   * output the heap had put in that span would rightly be left unwiped. */
+  const size_t longest = std::max(ps.dk, ps.ct) + 1;
+  Bytes ek_in = f.ek;
+  Bytes dk_in = f.dk;
+  Bytes ct_in = f.ct;
+  ek_in.resize(longest);
+  dk_in.resize(longest);
+  ct_in.resize(longest);
   Bytes ct(ps.ct, 0xee);
   Bytes ss(kSs, 0xee);
   auto reset = [&] {
@@ -529,20 +539,20 @@ TEST_P(Mlkem, WrongLengthsAndNullsAreInvalid) {
   };
   for (size_t len : {size_t(0), ps.ek - 1, ps.ek + 1, ps.dk}) {
     reset();
-    EXPECT_EQ(ps.encaps(f.ek.data(), len, ct.data(), ss.data()),
+    EXPECT_EQ(ps.encaps(ek_in.data(), len, ct.data(), ss.data()),
         GSEC_ERR_INVALID) << len;
     EXPECT_TRUE(all_zero(ct.data(), ps.ct));
     EXPECT_TRUE(all_zero(ss.data(), kSs));
   }
   for (size_t len : {size_t(0), ps.dk - 1, ps.dk + 1, ps.ek}) {
     reset();
-    EXPECT_EQ(ps.decaps(f.dk.data(), len, f.ct.data(), ps.ct,
+    EXPECT_EQ(ps.decaps(dk_in.data(), len, ct_in.data(), ps.ct,
         ss.data()), GSEC_ERR_INVALID) << len;
     EXPECT_TRUE(all_zero(ss.data(), kSs));
   }
   for (size_t len : {size_t(0), ps.ct - 1, ps.ct + 1}) {
     reset();
-    EXPECT_EQ(ps.decaps(f.dk.data(), ps.dk, f.ct.data(), len,
+    EXPECT_EQ(ps.decaps(dk_in.data(), ps.dk, ct_in.data(), len,
         ss.data()), GSEC_ERR_INVALID) << len;
     EXPECT_TRUE(all_zero(ss.data(), kSs));
   }
@@ -552,22 +562,22 @@ TEST_P(Mlkem, WrongLengthsAndNullsAreInvalid) {
   EXPECT_TRUE(all_zero(ct.data(), ps.ct));
   EXPECT_TRUE(all_zero(ss.data(), kSs));
   reset();
-  EXPECT_EQ(ps.encaps(f.ek.data(), ps.ek, nullptr, ss.data()),
+  EXPECT_EQ(ps.encaps(ek_in.data(), ps.ek, nullptr, ss.data()),
       GSEC_ERR_INVALID);
   EXPECT_TRUE(all_zero(ss.data(), kSs));
   reset();
-  EXPECT_EQ(ps.encaps(f.ek.data(), ps.ek, ct.data(), nullptr),
+  EXPECT_EQ(ps.encaps(ek_in.data(), ps.ek, ct.data(), nullptr),
       GSEC_ERR_INVALID);
   EXPECT_TRUE(all_zero(ct.data(), ps.ct));
   reset();
-  EXPECT_EQ(ps.decaps(nullptr, ps.dk, f.ct.data(), ps.ct, ss.data()),
+  EXPECT_EQ(ps.decaps(nullptr, ps.dk, ct_in.data(), ps.ct, ss.data()),
       GSEC_ERR_INVALID);
   EXPECT_TRUE(all_zero(ss.data(), kSs));
   reset();
-  EXPECT_EQ(ps.decaps(f.dk.data(), ps.dk, nullptr, ps.ct, ss.data()),
+  EXPECT_EQ(ps.decaps(dk_in.data(), ps.dk, nullptr, ps.ct, ss.data()),
       GSEC_ERR_INVALID);
   EXPECT_TRUE(all_zero(ss.data(), kSs));
-  EXPECT_EQ(ps.decaps(f.dk.data(), ps.dk, f.ct.data(), ps.ct,
+  EXPECT_EQ(ps.decaps(dk_in.data(), ps.dk, ct_in.data(), ps.ct,
       nullptr), GSEC_ERR_INVALID);
 
   Bytes ek(ps.ek, 0xee);
