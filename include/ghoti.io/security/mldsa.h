@@ -48,9 +48,11 @@
  * fault attacks are a concern.
  *
  * Signing runs a loop whose number of turns depends on the key and the
- * message, as the standard defines it. Apart from that loop and the
- * standard's rejection sampling of s1 and s2, which shows how many draws were
- * rejected and not what was kept, no branch or address depends on a secret.
+ * message, as the standard defines it. The challenge of a rejected attempt is
+ * declassified: it is sampled from in variable time, as the challenge of the
+ * signature is. Apart from that loop, that sampling, and the standard's
+ * rejection sampling of s1 and s2, which shows how many draws were rejected
+ * and not what was kept, no branch or address depends on a secret.
  * Each call uses working memory from the default allocator, up to 112 KiB,
  * which is wiped before it is freed.
  *
