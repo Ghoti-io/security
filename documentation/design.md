@@ -34,9 +34,9 @@ blinding does not change the signature bytes. The PSS salt is the
 caller's. ML-KEM-512, ML-KEM-768 and ML-KEM-1024 are FIPS 203: key
 generation, encapsulation and decapsulation, with the input checks of section 7
 on every call and implicit rejection in constant time. The callers of the two
-larger sets are TLS 1.3's X25519MLKEM768 and SecP384r1MLKEM1024 groups
-(RFC 10024); no group there uses ML-KEM-512, which is for a protocol that
-asks for security category 1.
+larger sets are TLS 1.3's X25519MLKEM768, SecP256r1MLKEM768 and
+SecP384r1MLKEM1024 groups (RFC 10024); no group there uses ML-KEM-512, which
+is for a protocol that asks for security category 1.
 ML-DSA-44, -65 and -87 are FIPS 204: pure ML-DSA, hedged or deterministic,
 with a context string. Its callers are X.509 certificates (RFC 9881) and TLS
 1.3's mldsa44, mldsa65 and mldsa87 signature schemes (draft-ietf-tls-mldsa),
@@ -575,8 +575,8 @@ draw of m, the one moment between check and use it can reach).
 
 A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
 key), is wiped by its caller after that use. The combination of this shared
-secret with X25519's, or P-384's with ML-KEM-1024's, is the TLS library's,
-not this one's.
+secret with X25519's or P-256's, or of P-384's with ML-KEM-1024's, is the TLS
+library's, not this one's.
 
 ### How ML-DSA is built
 
@@ -850,7 +850,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 14 | Strict DER, PEM, unencrypted PKCS#8, and X.509 are implemented | A certificate is what phase 8 was for. The reader does not allocate and the parsed pointers address the caller's buffer. **Moved to the `certificate` library on 2026-10-06** |
 | 15 | P-384 ECDH and RSA encryption are implemented | TLS 1.2 names both: the curve for key agreement, and RSA key transport for a peer that offers no ECDHE. RSAES-PKCS1-v1_5 and RSAES-OAEP. A new encryption is OAEP, and a new key agreement is X25519 or P-256 |
 | 16 | Encrypted PKCS#8, PKCS#12, a CRL, a basic OCSP response, and certificate issuance are implemented | What a caller holding a key file and checking a chain needs. PBES2 with AES for a new key or bag; PBES1 and the PKCS#12 PBE schemes are opened so an old file can be read, which is why RC2 and two-key Triple DES are public. **Moved to the `certificate` library on 2026-10-06** |
-| 17 | ML-KEM-512, -768 and -1024 are implemented | All three sets of FIPS 203: TLS 1.3's X25519MLKEM768 and SecP384r1MLKEM1024 groups use the two larger. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
+| 17 | ML-KEM-512, -768 and -1024 are implemented | All three sets of FIPS 203: TLS 1.3's X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 groups use the two larger. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
 | 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
 | 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
 | 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |

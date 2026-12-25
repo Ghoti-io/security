@@ -24,9 +24,10 @@
  * ML-KEM-768, as FIPS 203 specifies it: k = 3, eta1 = eta2 = 2, du = 10,
  * dv = 4.
  *
- * The caller is TLS 1.3's X25519MLKEM768 group (RFC 10024), which
- * concatenates this key exchange's shared secret with X25519's; that
- * combination is the TLS library's, not this one's. ML-KEM-1024 is in
+ * The callers are TLS 1.3's X25519MLKEM768 and SecP256r1MLKEM768 groups
+ * (RFC 10024), which concatenate this key exchange's shared secret with
+ * X25519's or with P-256's; that combination is the TLS library's, not this
+ * one's. ML-KEM-1024 is in
  * mlkem1024.h, and ML-KEM-512 in mlkem512.h.
  *
  * Key generation draws d and z, and encapsulation draws m, from the kernel
