@@ -317,6 +317,11 @@ void add_blinded(Needles & out, const GSEC_RsaPrivateKey * made,
   bn_modsub(&h, &m1, &h, &made->crt.p);
   bn_mont_mul(&h, &h, &made->crt.qinv, &made->crt.p);
   add_limbs(out, "Garner's h", h);
+
+  /* m2 + h q is the blinded result, so the halves looked for are its own. */
+  bn whole = raised;
+  bn_mul_add(whole.v, n->mod.n, &h, &made->crt.q.mod, &m2);
+  EXPECT_EQ(bn_same(&whole, &raised), 1u);
 }
 #endif
 
