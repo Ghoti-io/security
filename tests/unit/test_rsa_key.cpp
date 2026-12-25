@@ -496,6 +496,45 @@ TEST(RsaKey, APssSaltLengthThatCannotBeIsRefused) {
       GSEC_OK);
 }
 
+/* 2^bit + 1, in length bytes. */
+Bytes power_and_one(size_t bit, size_t length) {
+  Bytes out(length, 0);
+  out[length - 1 - bit / 8] = static_cast<uint8_t>(1u << (bit % 8));
+  out.back() |= 1u;
+  return out;
+}
+
+/* With primes over 2048 bits, p q is longer than the largest modulus, and a
+ * number that agrees with it that far is still not it. A whole key built so is
+ * refused by the test run of it whatever this says, so this asks directly. */
+TEST(RsaKey, PTimesQIsComparedInFull) {
+  bn n;
+  bn p;
+  bn q;
+  /* (2^2100 + 1)^2 = 2^4200 + 2^2101 + 1, and n is its low 4096 bits. */
+  const Bytes wide = power_and_one(2100, 263);
+  const Bytes low = power_and_one(2101, 263);
+  ASSERT_EQ(bn_from_be(&p, wide.data(), wide.size()), 1);
+  ASSERT_EQ(bn_from_be(&n, low.data(), low.size()), 1);
+  EXPECT_EQ(rsa_is_product(&n, &p, &p), 0u);
+
+  /* (2^3000 + 1) (2^1000 + 1), which fits and is right. */
+  const Bytes a = power_and_one(3000, 376);
+  const Bytes b = power_and_one(1000, 126);
+  Bytes product(501, 0);
+  for (size_t bit : {4000u, 3000u, 1000u, 0u}) {
+    product[product.size() - 1 - bit / 8] |=
+        static_cast<uint8_t>(1u << (bit % 8));
+  }
+  ASSERT_EQ(bn_from_be(&p, a.data(), a.size()), 1);
+  ASSERT_EQ(bn_from_be(&q, b.data(), b.size()), 1);
+  ASSERT_EQ(bn_from_be(&n, product.data(), product.size()), 1);
+  q.n = p.n;
+  EXPECT_EQ(rsa_is_product(&n, &p, &q), 1u);
+  n.v[0] ^= 2u;
+  EXPECT_EQ(rsa_is_product(&n, &p, &q), 0u);
+}
+
 TEST(RsaKey, LeadingZerosAreIgnored) {
   Key k = named("p-shorter");
   for (Bytes Key::* m : {&Key::n, &Key::e, &Key::d, &Key::p, &Key::q,

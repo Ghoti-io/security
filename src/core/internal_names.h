@@ -183,6 +183,7 @@
 #define rsa_blinded GHOTIIO_SECURITY(rsa_blinded)
 #define rsa_em_shape GHOTIIO_SECURITY(rsa_em_shape)
 #define rsa_hash_one GHOTIIO_SECURITY(rsa_hash_one)
+#define rsa_is_product GHOTIIO_SECURITY(rsa_is_product)
 #define rsa_load_private GHOTIIO_SECURITY(rsa_load_private)
 #define rsa_load_public GHOTIIO_SECURITY(rsa_load_public)
 #define rsa_mgf1 GHOTIIO_SECURITY(rsa_mgf1)

@@ -144,38 +144,44 @@ static void reduce_narrow(bn * out, const bn * a, const bn_mont * ctx) {
   bn_reduce(out, a->v, a->n, ctx);
 }
 
-/* Whether n is p * q and qInv * q is 1 modulo p. crt->qinv holds qInv as
- * loaded on the way in, and its Montgomery form on the way out. */
-static int consistent(const rsa_public * pub, rsa_crt * crt) {
-  bn_limb product[BN_LIMBS];
+/* All of p q: each prime may be up to the modulus's width, so the product may
+ * be up to twice as long as n, and none of it is left out. */
+uint32_t rsa_is_product(const bn * n, const bn * p, const bn * q) {
+  bn_limb product[2 * BN_LIMBS];
   bn_limb diff = 0;
   bn zero;
-  bn q_mod_p;
-  bn check;
-  bn form;
-  int width = crt->p.mod.n;
-  int n = pub->n.mod.n;
-  int limbs = 2 * width < BN_LIMBS ? 2 * width : BN_LIMBS;
+  int limbs = 2 * p->n;
   int i;
-  int good;
 
-  if (n > limbs) {
+  if (n->n > limbs) {
     return 0;
   }
   memset(&zero, 0, sizeof zero);
-  zero.n = width;
-  memset(product, 0, sizeof product);
-  bn_mul_add(product, limbs, &crt->p.mod, &crt->q.mod, &zero);
+  zero.n = p->n;
+  bn_mul_add(product, limbs, p, q, &zero);
   for (i = 0; i < limbs; i++) {
-    diff |= product[i] ^ (i < n ? pub->n.mod.v[i] : 0);
+    diff |= product[i] ^ (i < n->n ? n->v[i] : 0);
   }
+  gsec_wipe(product, sizeof product[0] * (size_t)limbs);
+  return bn_fold(diff) ^ 1u;
+}
+
+/* Whether n is p * q and qInv * q is 1 modulo p. crt->qinv holds qInv as
+ * loaded on the way in, and its Montgomery form on the way out. */
+static int consistent(const rsa_public * pub, rsa_crt * crt) {
+  uint32_t product;
+  bn q_mod_p;
+  bn check;
+  bn form;
+  int good;
+
+  product = rsa_is_product(&pub->n.mod, &crt->p.mod, &crt->q.mod);
   reduce_narrow(&q_mod_p, &crt->q.mod, &crt->p);
   bn_modmul(&check, &crt->qinv, &q_mod_p, &crt->p);
   check.v[0] ^= 1u;
-  good = rsa_publish((bn_fold(diff) ^ 1u) & (bn_nonzero(&check) ^ 1u));
+  good = rsa_publish(product & (bn_nonzero(&check) ^ 1u));
   bn_mont_mul(&form, &crt->qinv, &crt->p.rr, &crt->p);
   crt->qinv = form;
-  gsec_wipe(product, sizeof product);
   gsec_wipe(&q_mod_p, sizeof q_mod_p);
   gsec_wipe(&check, sizeof check);
   gsec_wipe(&form, sizeof form);

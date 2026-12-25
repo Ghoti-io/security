@@ -144,6 +144,9 @@ def cases():
     yield "balanced-2048", random_prime(1024, f4), random_prime(1024, f4), f4
     yield "balanced-3072", random_prime(1536, f4), random_prime(1536, f4), f4
     yield "balanced-4096", random_prime(2048, f4), random_prime(2048, f4), f4
+    # One prime wider than half of the largest modulus. Last, so that the
+    # keys above are the ones the seed gave before this one was here.
+    yield "p-over-2048", random_prime(2304, f4), random_prime(512, f4), f4
 
 
 def main():

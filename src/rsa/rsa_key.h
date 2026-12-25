@@ -84,6 +84,10 @@ int rsa_publish(uint32_t bit);
 GSEC_Result rsa_public_init(rsa_public * pub, const bn * mod,
     const unsigned char * exp, size_t e_len, size_t k);
 
+/* 1 when p times q is n, the whole product compared. p and q have one width.
+ * No branch on their values. */
+uint32_t rsa_is_product(const bn * n, const bn * p, const bn * q);
+
 /* c^d mod n, both n wide. The one operation that knows about the primes. */
 void rsa_private_exp(bn * out, const bn * c, const rsa_private * priv);
 
