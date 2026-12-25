@@ -53,6 +53,7 @@
 /** One row of FIPS 203 table 2, with the lengths of table 3. */
 typedef struct MlkemParams {
   unsigned k;
+  unsigned eta1;   /**< 2 or 3. eta2 is 2 in every set. */
   unsigned du;
   unsigned dv;
   size_t ek_len;   /**< 384k + 32. */
@@ -60,6 +61,7 @@ typedef struct MlkemParams {
   size_t ct_len;   /**< 32(du k + dv). */
 } MlkemParams;
 
+extern const MlkemParams mlkem512_params;
 extern const MlkemParams mlkem768_params;
 extern const MlkemParams mlkem1024_params;
 

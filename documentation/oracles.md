@@ -151,7 +151,7 @@ treats the key length as the effective length. DES two-key CBC is
 `openssl enc -des-ede-cbc`. An OAEP group whose hash this
 library does not name fails the probe.
 
-ML-KEM-768 and ML-KEM-1024 each run Wycheproof's four files for the set, each
+ML-KEM-512, ML-KEM-768 and ML-KEM-1024 each run Wycheproof's four files for the set, each
 hashed in `CORPUS`:
 key generation from a seed, decapsulation (including ciphertexts of the wrong
 length, and ciphertexts changed at one position so that a comparison which
@@ -216,9 +216,9 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
+`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
 have a file;
-`mlkem768_tr1` and `mlkem1024_tr1` are NIST's revised ML-KEM sets, run beside
+`mlkem512_tr1`, `mlkem768_tr1` and `mlkem1024_tr1` are NIST's revised ML-KEM sets, run beside
 them. So do `sha3_256`,
 `sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
 hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.

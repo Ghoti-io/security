@@ -2,7 +2,8 @@
  * @file
  *
  * The body of the harnesses for ML-KEM encapsulation and its key check, one
- * parameter set each: fuzz_mlkem768_ek.cpp and fuzz_mlkem1024_ek.cpp.
+ * parameter set each: fuzz_mlkem512_ek.cpp, fuzz_mlkem768_ek.cpp and
+ * fuzz_mlkem1024_ek.cpp.
  *
  * The input is m (32 bytes, zero-filled when short), then an encapsulation
  * key of whatever length is left. The draw of m that encapsulation makes is
@@ -32,6 +33,7 @@
 #include <cstring>
 
 #include <ghoti.io/security/mlkem1024.h>
+#include <ghoti.io/security/mlkem512.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/secret.h>
 

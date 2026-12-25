@@ -27,7 +27,7 @@
  * The caller is TLS 1.3's X25519MLKEM768 group (RFC 10024), which
  * concatenates this key exchange's shared secret with X25519's; that
  * combination is the TLS library's, not this one's. ML-KEM-1024 is in
- * mlkem1024.h. ML-KEM-512 is not here.
+ * mlkem1024.h, and ML-KEM-512 in mlkem512.h.
  *
  * Key generation draws d and z, and encapsulation draws m, from the kernel
  * generator. The deterministic forms of FIPS 203 section 6, which take those

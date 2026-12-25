@@ -32,6 +32,7 @@
 #include <ghoti.io/security/mldsa.h>
 #include <ghoti.io/security/slhdsa.h>
 #include <ghoti.io/security/mlkem1024.h>
+#include <ghoti.io/security/mlkem512.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/sha1.h>
@@ -322,7 +323,7 @@ int main(void) {
     gsec_wipe(digest, sizeof digest);
     gsec_wipe(message, sizeof message);
   }
-  /* ML-KEM-768 and -1024 through the section 6 functions, so the secret
+  /* ML-KEM-512, -768 and -1024 through the section 6 functions, so the secret
    * inputs can be marked: d and z for key generation, m for encapsulation,
    * and in decapsulation dk_PKE and z, the two secret parts of the key. The
    * ciphertext, ek and H(ek) are public. Decapsulation runs twice, on a
@@ -332,13 +333,14 @@ int main(void) {
     static unsigned char ek[MLKEM_MAX_EK_LEN];
     static unsigned char dk[MLKEM_MAX_DK_LEN];
     static unsigned char ct[MLKEM_MAX_CT_LEN];
-    const MlkemParams * sets[2] = {&mlkem768_params, &mlkem1024_params};
+    const MlkemParams * sets[3] = {&mlkem512_params, &mlkem768_params,
+        &mlkem1024_params};
     unsigned char seed[64];
     unsigned char key[MLKEM_SS_LEN];
     int set;
     int pass;
 
-    for (set = 0; set < 2; set++) {
+    for (set = 0; set < 3; set++) {
       const MlkemParams * p = sets[set];
 
       memset(seed, 0x6b, sizeof seed);
@@ -356,6 +358,8 @@ int main(void) {
         gsec_poison(dk, 384u * p->k);
         gsec_poison(dk + p->dk_len - 32, 32);
         result = set == 0
+            ? gsec_mlkem512_decaps(dk, p->dk_len, ct, p->ct_len, key)
+            : set == 1
             ? gsec_mlkem768_decaps(dk, p->dk_len, ct, p->ct_len, key)
             : gsec_mlkem1024_decaps(dk, p->dk_len, ct, p->ct_len, key);
         if (result != GSEC_OK) {

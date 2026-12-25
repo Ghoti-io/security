@@ -31,10 +31,12 @@ can be checked and then rejected for the algorithm. Signing takes the
 private exponent as well. The exponentiation does not branch on it, and
 each signature is blinded with a value from the kernel generator. The
 blinding does not change the signature bytes. The PSS salt is the
-caller's. ML-KEM-768 and ML-KEM-1024 are FIPS 203: key generation,
-encapsulation and decapsulation, with the input checks of section 7 on every
-call and implicit rejection in constant time. Their callers are TLS 1.3's
-X25519MLKEM768 and SecP384r1MLKEM1024 groups (RFC 10024).
+caller's. ML-KEM-512, ML-KEM-768 and ML-KEM-1024 are FIPS 203: key
+generation, encapsulation and decapsulation, with the input checks of section 7
+on every call and implicit rejection in constant time. The callers of the two
+larger sets are TLS 1.3's X25519MLKEM768 and SecP384r1MLKEM1024 groups
+(RFC 10024); no group there uses ML-KEM-512, which is for a protocol that
+asks for security category 1.
 ML-DSA-44, -65 and -87 are FIPS 204: pure ML-DSA, hedged or deterministic,
 with a context string. Its callers are X.509 certificates (RFC 9881) and TLS
 1.3's mldsa44, mldsa65 and mldsa87 signature schemes (draft-ietf-tls-mldsa),
@@ -111,8 +113,8 @@ frame, most of it the window table, `rsa_blinded` 5,328, `sign_pss` 2,944,
 `crt_exp` 2,704, `gsec_rsa_private_pss_sign` 2,256. A private-key operation
 or making a private key object then clears 24 KiB below its entry point, deeper
 than anything it reached (about 22 KB at most, GCC and Clang from `-O0` to
-`-O3`), so each needs about **26 KB**. For ML-KEM, whose frames are sized for the larger set and so are the same
-for ML-KEM-768 and ML-KEM-1024, also with GCC 16 at `-O2`: key generation is
+`-O3`), so each needs about **26 KB**. For ML-KEM, whose frames are sized for the largest set and so are the same
+for all three sets, also with GCC 16 at `-O2`: key generation is
 5,376 bytes in one frame, decapsulation 3,408, and encapsulation 1,664 for the
 public call's copy of the key above 1,952. Each section 6 function then clears
 6,656 bytes below its frame, in a frame of its own a little over that size,
@@ -403,10 +405,11 @@ every input, as a consensus protocol's must, have to be the same verifier.
 ### How ML-KEM is built
 
 Each function is the algorithm of the same name in FIPS 203, written from its
-pseudocode, and there is one of each for both parameter sets: k, du, dv and
-the three lengths of table 2 and table 3 come from a `MlkemParams`, the two
-public headers are wrappers over it, and arrays are sized for k = 4. eta1 and
-eta2 are 2 in both sets, so the sampling has one form. A coefficient is a
+pseudocode, and there is one of each for all three parameter sets: k, du, dv and
+the three lengths of table 2 and table 3 come from a `MlkemParams`, the three
+public headers are wrappers over it, and arrays are sized for k = 4. eta1 is
+3 in ML-KEM-512 and 2 in the others, and eta2 is 2 in all, so one sampler
+takes eta, which is public, and reads 64 eta bytes of its PRF. A coefficient is a
 `uint16_t` held in [0, q) between operations. A product is reduced by one multiplication by floor(2^32 / q) and one masked
 subtraction, and Compress divides the same way, so no coefficient chooses a
 branch, a table entry or a division's running time. The matrix A is sampled
@@ -501,7 +504,7 @@ Every local that held a secret is wiped by name before a function returns,
 and each section 6 function then clears 6,656 bytes below its own frame, where
 its helpers left what no name reaches: spilled temporaries, and at `-O0` every
 scalar a loop kept, products of secret coefficients among them.
-`tests/unit/test_mlkem.cpp` runs each call, for both sets, on a stack it
+`tests/unit/test_mlkem.cpp` runs each call, for every set, on a stack it
 painted first and afterwards looks for d, z, sigma and its PRF outputs, s and e, m and
 Decompress_1(m), r and its PRF outputs, y, e1, e2, K and the rejection
 key, sixteen bytes at a time as each is held in memory; the public calls are
@@ -509,7 +512,7 @@ handed the test's d, z and m through the replaced generator, so what is looked
 for is what they held. It also requires the kilobyte above the deepest 128
 bytes the call reached (the clear's own call to `gsec_wipe`) to be zero,
 which is what sizes the clear. Trying sizes 512 bytes apart on x86-64, the
-smallest that passed for both sets was 4,608 bytes with GCC 16 at `-O0` and
+smallest that passed for all three sets was 4,608 bytes with GCC 16 at `-O0` and
 Clang 19 at `-O0` and `-O1`, 5,120 with GCC at `-O1` to `-O3` and Clang at
 `-O2`, and 5,632 with Clang at `-O3`. The clear is a kilobyte over the most
 needed. `make test` runs the scan on the
@@ -573,9 +576,7 @@ draw of m, the one moment between check and use it can reach).
 A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
 key), is wiped by its caller after that use. The combination of this shared
 secret with X25519's, or P-384's with ML-KEM-1024's, is the TLS library's,
-not this one's. ML-KEM-512 is not here: no group RFC 10024 defines uses it.
-It would be a registry row of its own, a third `MlkemParams`, and the
-eta1 = 3 sampling that neither set here has.
+not this one's.
 
 ### How ML-DSA is built
 
@@ -755,13 +756,13 @@ traps if a byte of the wiped region is not zero. `fuzz_sha256` traps if a
 one-shot digest and a streaming digest of the same bytes differ. `make test`
 does not run the fuzzers.
 
-The four ML-KEM harnesses are the exception: `make test` replays their seeds,
+The six ML-KEM harnesses are the exception: `make test` replays their seeds,
 each one whole, at every truncation length from empty to one byte short, and
 with one bit flipped every 41 bytes, through the same function the fuzzer
 calls, built without libFuzzer (`tests/unit/test_fuzz_mlkem.cpp`), and it
 counts the runs. Each set has a decapsulation and a key harness, with one body
 for both (`tests/fuzz/mlkem_decaps_harness.h` and `mlkem_ek_harness.h`).
-`fuzz_mlkem768_decaps` and `fuzz_mlkem1024_decaps` make a key pair and an
+The decapsulation harnesses (`fuzz_mlkem512_decaps` and so on) make a key pair and an
 honest ciphertext from d, z and m in their input and read the rest as a
 difference XORed into that ciphertext. Each traps unless the honest ciphertext
 gives the encapsulated key, any other length gives `GSEC_ERR_INVALID` with the
@@ -771,8 +772,8 @@ never the honest key and always J(z || c). A changed ciphertext that was
 itself the encryption of the message it decrypts to would give that message's
 key, which is correct, and the harness would trap on it; a mutation reaches
 one with negligible probability, and such a trap is told apart by
-encapsulating the decrypted message. `fuzz_mlkem768_ek` and
-`fuzz_mlkem1024_ek` read m and then an encapsulation key from their input,
+encapsulating the decrypted message. The key harnesses
+(`fuzz_mlkem512_ek` and so on) read m and then an encapsulation key from their input,
 answer encapsulation's draw with that m through a `getrandom` of their own
 (the library's objects are linked into the program), decode the coefficients
 themselves, and trap unless encapsulation refuses the key with
@@ -781,9 +782,9 @@ other length with `GSEC_ERR_INVALID`, wipes both outputs on either refusal,
 and, for a key it accepts, gives exactly the ciphertext and shared secret the
 deterministic encapsulation gives for that key and m. The decapsulation seeds
 are an honest and a rejected ciphertext under the seeds of keyGen vector 26,
-or 51 for ML-KEM-1024; the key seeds are a valid and an over-modulus key from
-the ACVP encapsulation-key-check set, each after the m of encapsulation vector
-26, or 51.
+or 1 for ML-KEM-512 and 51 for ML-KEM-1024; the key seeds are a valid and an
+over-modulus key from the ACVP encapsulation-key-check set, each after the m
+of encapsulation vector 26, 1 or 51.
 
 The ML-DSA harnesses are replayed the same way
 (`tests/unit/test_fuzz_mldsa.cpp`), with one seed per parameter set each.
@@ -849,7 +850,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 14 | Strict DER, PEM, unencrypted PKCS#8, and X.509 are implemented | A certificate is what phase 8 was for. The reader does not allocate and the parsed pointers address the caller's buffer. **Moved to the `certificate` library on 2026-10-06** |
 | 15 | P-384 ECDH and RSA encryption are implemented | TLS 1.2 names both: the curve for key agreement, and RSA key transport for a peer that offers no ECDHE. RSAES-PKCS1-v1_5 and RSAES-OAEP. A new encryption is OAEP, and a new key agreement is X25519 or P-256 |
 | 16 | Encrypted PKCS#8, PKCS#12, a CRL, a basic OCSP response, and certificate issuance are implemented | What a caller holding a key file and checking a chain needs. PBES2 with AES for a new key or bag; PBES1 and the PKCS#12 PBE schemes are opened so an old file can be read, which is why RC2 and two-key Triple DES are public. **Moved to the `certificate` library on 2026-10-06** |
-| 17 | ML-KEM-768 and ML-KEM-1024 are implemented | TLS 1.3's X25519MLKEM768 and SecP384r1MLKEM1024 groups. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
+| 17 | ML-KEM-512, -768 and -1024 are implemented | All three sets of FIPS 203: TLS 1.3's X25519MLKEM768 and SecP384r1MLKEM1024 groups use the two larger. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
 | 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
 | 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
 | 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |

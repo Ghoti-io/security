@@ -28,7 +28,7 @@
  * The caller is TLS 1.3's SecP384r1MLKEM1024 group (RFC 10024), which
  * concatenates P-384's shared secret (::gsec_ecdh_p384) and then this key
  * exchange's; that combination is the TLS library's, not this one's.
- * ML-KEM-768 is in mlkem768.h. ML-KEM-512 is not here.
+ * ML-KEM-768 is in mlkem768.h, and ML-KEM-512 in mlkem512.h.
  *
  * Key generation draws d and z, and encapsulation draws m, from the kernel
  * generator. The deterministic forms of FIPS 203 section 6, which take those

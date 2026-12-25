@@ -146,6 +146,7 @@
 #define mldsa_verify_mu GHOTIIO_SECURITY(mldsa_verify_mu)
 #define mldsa_zetas GHOTIIO_SECURITY(mldsa_zetas)
 #define mlkem1024_params GHOTIIO_SECURITY(mlkem1024_params)
+#define mlkem512_params GHOTIIO_SECURITY(mlkem512_params)
 #define mlkem768_params GHOTIIO_SECURITY(mlkem768_params)
 #define mlkem_check_dk GHOTIIO_SECURITY(mlkem_check_dk)
 #define mlkem_check_ek GHOTIIO_SECURITY(mlkem_check_ek)

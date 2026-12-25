@@ -330,6 +330,21 @@ int main(int argc, char ** argv) {
   RATE("ecdh p384", gsec_ecdh_p384_public(key, pub));
   RATE("ecdsa p384 sign", gsec_ecdsa_p384_sign(key, input, 32, sig));
   {
+    static unsigned char ek[GSEC_MLKEM512_EK_LEN];
+    static unsigned char dk[GSEC_MLKEM512_DK_LEN];
+    static unsigned char ct[GSEC_MLKEM512_CT_LEN];
+    unsigned char ss[GSEC_MLKEM512_SS_LEN];
+
+    RATE("mlkem512 keygen", gsec_mlkem512_keygen(ek, dk));
+    need(gsec_mlkem512_keygen(ek, dk), "mlkem512 keygen");
+    RATE("mlkem512 encaps", gsec_mlkem512_encaps(ek, sizeof ek, ct, ss));
+    need(gsec_mlkem512_encaps(ek, sizeof ek, ct, ss), "mlkem512 encaps");
+    RATE("mlkem512 decaps", gsec_mlkem512_decaps(dk, sizeof dk, ct,
+        sizeof ct, ss));
+    gsec_wipe(dk, sizeof dk);
+    gsec_wipe(ss, sizeof ss);
+  }
+  {
     static unsigned char ek[GSEC_MLKEM768_EK_LEN];
     static unsigned char dk[GSEC_MLKEM768_DK_LEN];
     static unsigned char ct[GSEC_MLKEM768_CT_LEN];

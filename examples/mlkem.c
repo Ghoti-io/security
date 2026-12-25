@@ -21,7 +21,7 @@
 /**
  * @file
  *
- * ML-KEM-768 and ML-KEM-1024 on the command line.
+ * ML-KEM-512, ML-KEM-768 and ML-KEM-1024 on the command line.
  *
  * `mlkem 768 keygen` (or `mlkem 1024 keygen`) prints the encapsulation key
  * and the decapsulation key, one hex line each. `mlkem 768 encaps <hexek>` prints the ciphertext and the
@@ -34,6 +34,7 @@
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/mlkem1024.h>
+#include <ghoti.io/security/mlkem512.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/secret.h>
 
@@ -121,6 +122,8 @@ typedef struct {
 } Set;
 
 static const Set SETS[] = {
+  {"512", GSEC_MLKEM512_EK_LEN, GSEC_MLKEM512_DK_LEN, GSEC_MLKEM512_CT_LEN,
+      gsec_mlkem512_keygen, gsec_mlkem512_encaps, gsec_mlkem512_decaps},
   {"768", GSEC_MLKEM768_EK_LEN, GSEC_MLKEM768_DK_LEN, GSEC_MLKEM768_CT_LEN,
       gsec_mlkem768_keygen, gsec_mlkem768_encaps, gsec_mlkem768_decaps},
   {"1024", GSEC_MLKEM1024_EK_LEN, GSEC_MLKEM1024_DK_LEN,
@@ -180,8 +183,8 @@ int main(int argc, char ** argv) {
     gsec_wipe(ss, sizeof ss);
     return ok ? status(result) : 3;
   }
-  fprintf(stderr, "usage: mlkem 768|1024 keygen\n"
-      "       mlkem 768|1024 encaps hexek\n"
-      "       mlkem 768|1024 decaps hexdk hexct\n");
+  fprintf(stderr, "usage: mlkem 512|768|1024 keygen\n"
+      "       mlkem 512|768|1024 encaps hexek\n"
+      "       mlkem 512|768|1024 decaps hexdk hexct\n");
   return 2;
 }

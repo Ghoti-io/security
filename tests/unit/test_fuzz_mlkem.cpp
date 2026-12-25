@@ -1,15 +1,15 @@
 /**
  * @file
  *
- * The four ML-KEM fuzz harnesses, run by `make test` on their committed
+ * The six ML-KEM fuzz harnesses, run by `make test` on their committed
  * seeds and on mutations of them made here: every truncation length, from
  * empty to one byte short, and one bit flipped every 41 bytes. A harness
  * traps on a broken property, which ends this program, so a failure is not
  * quiet.
  *
  * The harnesses are compiled here as they are, with their entry point
- * renamed; a fuzzing build of one is `make fuzz-mlkem768_decaps`,
- * `fuzz-mlkem768_ek`, `fuzz-mlkem1024_decaps` or `fuzz-mlkem1024_ek`.
+ * renamed; a fuzzing build of one is `make fuzz-mlkem512_decaps`,
+ * `fuzz-mlkem512_ek`, and so on for 768 and 1024.
  *
  * Copyright 2026 by Corey Pennycuff
  */
@@ -23,6 +23,14 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+#define LLVMFuzzerTestOneInput fuzz_mlkem512_decaps_one
+#include "../fuzz/fuzz_mlkem512_decaps.cpp"
+#undef LLVMFuzzerTestOneInput
+
+#define LLVMFuzzerTestOneInput fuzz_mlkem512_ek_one
+#include "../fuzz/fuzz_mlkem512_ek.cpp"
+#undef LLVMFuzzerTestOneInput
 
 #define LLVMFuzzerTestOneInput fuzz_mlkem768_decaps_one
 #include "../fuzz/fuzz_mlkem768_decaps.cpp"
@@ -83,6 +91,22 @@ size_t replay(const std::string & name, Harness one) {
 }
 
 }  /* namespace */
+
+TEST(FuzzMlkem512, DecapsSeedsReplay) {
+  ASSERT_GE(seeds("mlkem512_decaps").size(), 2u);
+  /* Two seeds of 96 + 768 bytes: each whole, at 864 truncations, and with
+   * 22 flips. */
+  EXPECT_EQ(replay("mlkem512_decaps", fuzz_mlkem512_decaps_one),
+      2u * (1u + 864u + 22u));
+}
+
+TEST(FuzzMlkem512, EncapsulationKeySeedsReplay) {
+  ASSERT_GE(seeds("mlkem512_ek").size(), 2u);
+  /* Two seeds of 32 + 800 bytes: each whole, at 832 truncations, and with
+   * 21 flips. */
+  EXPECT_EQ(replay("mlkem512_ek", fuzz_mlkem512_ek_one),
+      2u * (1u + 832u + 21u));
+}
 
 TEST(FuzzMlkem768, DecapsSeedsReplay) {
   ASSERT_GE(seeds("mlkem768_decaps").size(), 2u);

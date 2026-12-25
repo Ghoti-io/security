@@ -1,11 +1,11 @@
 /**
  * @file
  *
- * ML-KEM-768 and ML-KEM-1024 (FIPS 203) against NIST's ACVP sets, the
- * arithmetic against the definitions, the section 7 checks one by one,
+ * ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203) against NIST's ACVP
+ * sets, the arithmetic against the definitions, the section 7 checks one by one,
  * implicit rejection, the aliasing rules the headers state, and the wipes: of
  * every output when a call fails, and of the stack when one succeeds. Every
- * test that goes through a parameter set runs on both.
+ * test that goes through a parameter set runs on all three.
  *
  * The deterministic functions of section 6 are internal (src/mlkem/mlkem.h),
  * reached through the static archive the tests link.
@@ -17,6 +17,7 @@
 #include "vec_reader.h"
 
 #include <ghoti.io/security/mlkem1024.h>
+#include <ghoti.io/security/mlkem512.h>
 #include <ghoti.io/security/mlkem768.h>
 
 extern "C" {
@@ -48,6 +49,7 @@ namespace {
 
 constexpr size_t kSs = GSEC_MLKEM768_SS_LEN;
 static_assert(GSEC_MLKEM768_SS_LEN == GSEC_MLKEM1024_SS_LEN, "one length");
+static_assert(GSEC_MLKEM768_SS_LEN == GSEC_MLKEM512_SS_LEN, "one length");
 constexpr uint32_t kQ = 3329;
 
 /* One parameter set: its internal parameters, the lengths and the calls the
@@ -66,6 +68,9 @@ struct Set {
 };
 
 const Set kSets[] = {
+  {"Mlkem512", &mlkem512_params, GSEC_MLKEM512_EK_LEN, GSEC_MLKEM512_DK_LEN,
+      GSEC_MLKEM512_CT_LEN, gsec_mlkem512_keygen, gsec_mlkem512_encaps,
+      gsec_mlkem512_decaps, "mlkem512", "mlkem512_tr1"},
   {"Mlkem768", &mlkem768_params, GSEC_MLKEM768_EK_LEN, GSEC_MLKEM768_DK_LEN,
       GSEC_MLKEM768_CT_LEN, gsec_mlkem768_keygen, gsec_mlkem768_encaps,
       gsec_mlkem768_decaps, "mlkem768", "mlkem768_tr1"},
@@ -718,20 +723,25 @@ TEST(MlkemSets, TheOtherSetsKeysAndCiphertextsAreRefused) {
       SCOPED_TRACE(std::string(other.name) + " given to " + ps.name);
       Fixture theirs(other, 12);
       Fixture ours(ps, 13);
-      Bytes ct(ps.ct, 0xee);
-      Bytes ss(kSs, 0xee);
-      EXPECT_EQ(ps.encaps(theirs.ek.data(), theirs.ek.size(), ct.data(),
-          ss.data()), GSEC_ERR_INVALID);
-      EXPECT_TRUE(all_zero(ct.data(), ct.size()));
-      EXPECT_TRUE(all_zero(ss.data(), kSs));
-      std::fill(ss.begin(), ss.end(), 0xee);
+      /* Static, so that neither output can lie within a key's span: for a
+       * wrong length that is the set's length, past the end of a shorter
+       * key, and an output found there is left unwiped. */
+      static unsigned char ct[MLKEM_MAX_CT_LEN];
+      static unsigned char ss[kSs];
+      std::memset(ct, 0xee, sizeof ct);
+      std::memset(ss, 0xee, sizeof ss);
+      EXPECT_EQ(ps.encaps(theirs.ek.data(), theirs.ek.size(), ct,
+          ss), GSEC_ERR_INVALID);
+      EXPECT_TRUE(all_zero(ct, ps.ct));
+      EXPECT_TRUE(all_zero(ss, kSs));
+      std::memset(ss, 0xee, sizeof ss);
       EXPECT_EQ(ps.decaps(theirs.dk.data(), theirs.dk.size(), ours.ct.data(),
-          ours.ct.size(), ss.data()), GSEC_ERR_INVALID);
-      EXPECT_TRUE(all_zero(ss.data(), kSs));
-      std::fill(ss.begin(), ss.end(), 0xee);
+          ours.ct.size(), ss), GSEC_ERR_INVALID);
+      EXPECT_TRUE(all_zero(ss, kSs));
+      std::memset(ss, 0xee, sizeof ss);
       EXPECT_EQ(ps.decaps(ours.dk.data(), ours.dk.size(), theirs.ct.data(),
-          theirs.ct.size(), ss.data()), GSEC_ERR_INVALID);
-      EXPECT_TRUE(all_zero(ss.data(), kSs));
+          theirs.ct.size(), ss), GSEC_ERR_INVALID);
+      EXPECT_TRUE(all_zero(ss, kSs));
     }
   }
 }
@@ -935,23 +945,29 @@ bool supply(const unsigned char * p, size_t n) {
 #endif
 }
 
-/* FIPS 203 algorithm 8 with eta = 2, written from the standard: coefficient
- * i is the sum of bits 4i and 4i+1 less the sum of bits 4i+2 and 4i+3. */
-void cbd2(const unsigned char buf[128], uint16_t out[256]) {
+/* FIPS 203 algorithm 8, written from the standard: coefficient i is the sum
+ * of the eta bits from 2 i eta less the sum of the eta bits after them. */
+void cbd(const Bytes & buf, unsigned eta, uint16_t out[256]) {
   auto bit = [&](size_t k) { return (buf[k / 8] >> (k % 8)) & 1u; };
   for (size_t i = 0; i < 256; i++) {
-    unsigned x = bit(4 * i) + bit(4 * i + 1);
-    unsigned y = bit(4 * i + 2) + bit(4 * i + 3);
+    unsigned x = 0;
+    unsigned y = 0;
+    for (size_t j = 0; j < eta; j++) {
+      x += bit(2 * i * eta + j);
+      y += bit(2 * i * eta + eta + j);
+    }
     out[i] = static_cast<uint16_t>((x + kQ - y) % kQ);
   }
 }
 
-/* PRF_2(s, b) = SHAKE256(s || b, 128 bytes) (section 4.1). */
-void prf(const unsigned char s[32], unsigned char b, unsigned char out[128]) {
+/* PRF_eta(s, b) = SHAKE256(s || b, 64 eta bytes) (section 4.1). */
+Bytes prf(const unsigned char s[32], unsigned char b, unsigned eta) {
   unsigned char in[33];
   std::memcpy(in, s, 32);
   in[32] = b;
-  shake256(in, sizeof in, out, 128);
+  Bytes out(64 * eta);
+  shake256(in, sizeof in, out.data(), out.size());
+  return out;
 }
 
 /* Outputs live off the painted stack, so a copy of a secret found on it is
@@ -1012,7 +1028,8 @@ void one_call(void * arg) {
  *
  * Some needles of e1, e2 and mu are nearly all zeros, so a match means
  * something only inside the stack the call used; stack_scan.h says where
- * that ends. */
+ * that ends. Even there, a piece with one or two nonzero bytes is what a
+ * small integer beside zeros looks like, so it is not looked for. */
 namespace {
 
 void scan_set(const Set & ps) {
@@ -1026,7 +1043,8 @@ void scan_set(const Set & ps) {
       size_t width) {
     const unsigned char * b = static_cast<const unsigned char *>(p);
     for (size_t at = 0; at + width <= n; at += width) {
-      if (!all_zero(b + at, width)) {
+      if (width - static_cast<size_t>(std::count(b + at, b + at + width, 0))
+          >= 3) {
         needles.emplace_back(what + "@" + std::to_string(at),
             Bytes(b + at, b + at + width));
       }
@@ -1048,12 +1066,11 @@ void scan_set(const Set & ps) {
   sha3_512(dk3, sizeof dk3, g);
   add("sigma", g + 32, 32, 16);
   for (unsigned b = 0; b < 2 * k; b++) {
-    unsigned char out[128];
-    prf(g + 32, static_cast<unsigned char>(b), out);
-    add("PRF(sigma, " + std::to_string(b) + ")", out, sizeof out, 16);
+    const Bytes out = prf(g + 32, static_cast<unsigned char>(b), ps.p->eta1);
+    add("PRF(sigma, " + std::to_string(b) + ")", out.data(), out.size(), 16);
     if (b >= k) {
       uint16_t e[256];
-      cbd2(out, e);
+      cbd(out, ps.p->eta1, e);
       mlkem_ntt(e);
       add("e[" + std::to_string(b - k) + "] in the NTT domain", e, sizeof e,
           16);
@@ -1075,11 +1092,11 @@ void scan_set(const Set & ps) {
   add("K", kr, 32, 16);
   add("r", kr + 32, 32, 16);
   for (unsigned b = 0; b < 2 * k + 1; b++) {
-    unsigned char out[128];
-    prf(kr + 32, static_cast<unsigned char>(b), out);
-    add("PRF(r, " + std::to_string(b) + ")", out, sizeof out, 16);
+    const unsigned eta = b < k ? ps.p->eta1 : 2;
+    const Bytes out = prf(kr + 32, static_cast<unsigned char>(b), eta);
+    add("PRF(r, " + std::to_string(b) + ")", out.data(), out.size(), 16);
     uint16_t v[256];
-    cbd2(out, v);
+    cbd(out, eta, v);
     if (b < k) {
       mlkem_ntt(v);
       add("y[" + std::to_string(b) + "] in the NTT domain", v, sizeof v, 16);
@@ -1091,7 +1108,7 @@ void scan_set(const Set & ps) {
   }
   Bytes kbar = j_hash(Bytes(f.dk.end() - 32, f.dk.end()), bad);
   add("K-bar", kbar.data(), 32, 16);
-  ASSERT_GT(needles.size(), 500u) << needles.size();
+  ASSERT_GT(needles.size(), 400u) << needles.size();
 
   const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
       "decaps of a rejected ciphertext", "keygen", "encaps"};

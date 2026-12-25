@@ -37,6 +37,7 @@
 #include <cstring>
 
 #include <ghoti.io/security/mlkem1024.h>
+#include <ghoti.io/security/mlkem512.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/secret.h>
 
@@ -124,7 +125,7 @@ int mlkem_decaps_one(const MlkemParams * p,
   }
 
   /* The byte of ek inside dk that the input's first byte names. */
-  dk[384u * p->k + (size > 0 ? data[0] : 0) * 4u] ^= 0x01;
+  dk[384u * p->k + (size > 0 ? data[0] : 0) * 4u % p->ek_len] ^= 0x01;
   std::memset(got, 0xa5, sizeof got);
   if (decaps(dk, p->dk_len, honest, p->ct_len, got) !=
       GSEC_ERR_CORRUPT || !mlkem_decaps_zero(got, sizeof got)) {

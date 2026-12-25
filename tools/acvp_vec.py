@@ -12,7 +12,8 @@
 
     acvp_vec.py <kind> <internalProjection.json> <commit> > tests/data/vectors/<file>.vec
 
-kind is sha3_256, sha3_512, shake128, shake256, mlkem768, mlkem768_tr1,
+kind is sha3_256, sha3_512, shake128, shake256, mlkem512, mlkem512_tr1,
+mlkem768, mlkem768_tr1,
 mlkem1024, mlkem1024_tr1,
 mldsa44, mldsa65, mldsa87, slhdsa, or slhdsa_all.
 The JSON is gen-val/json-files/<set>/internalProjection.json from
@@ -60,6 +61,8 @@ SETS = {
     "sha3_512": "SHA3-512-2.0",
     "shake128": "SHAKE-128-FIPS202",
     "shake256": "SHAKE-256-FIPS202",
+    "mlkem512": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
+    "mlkem512_tr1": "ML-KEM-encapDecap-FIPS203-tr1",
     "mlkem768": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
     "mlkem768_tr1": "ML-KEM-encapDecap-FIPS203-tr1",
     "mlkem1024": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",

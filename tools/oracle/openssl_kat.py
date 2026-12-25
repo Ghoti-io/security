@@ -119,7 +119,7 @@ COVERED = (
     "rsa_pss", "rsa_pkcs1_v15_verify", "rsa_private", "rsa_public_key",
     "rsa_pkcs1_v15", "rsa_oaep",
     "scrypt", "bcrypt", "argon2",
-    "mlkem768", "mlkem1024",
+    "mlkem512", "mlkem768", "mlkem1024",
     "mldsa44", "mldsa65", "mldsa87",
     "slhdsa",
 )
@@ -2619,7 +2619,7 @@ def diff_rc2():
     return diff_rc4()
 
 
-# ML-KEM-768 and ML-KEM-1024. Each set's four Wycheproof files run through
+# ML-KEM-512, ML-KEM-768 and ML-KEM-1024. Each set's four Wycheproof files run through
 # the library, by way of tools/oracle/mlkem_main.c, which adds FIPS 203's
 # deterministic forms to the example program (the key-generation cases give d
 # and z, and the encapsulation cases m). Then OpenSSL and this library exchange
@@ -2634,6 +2634,7 @@ def diff_rc2():
 MlkemSet = collections.namedtuple("MlkemSet", "n ek_len dk_len ct_len c2 "
     "oid_byte not_asked keygen_cases test_cases encaps_cases decaps_cases")
 MLKEM_SETS = (
+    MlkemSet("512", 800, 1632, 768, 640, 0x01, 20, 100, 200, 261, 9),
     MlkemSet("768", 1184, 2400, 1088, 960, 0x02, 20, 100, 201, 265, 9),
     MlkemSet("1024", 1568, 3168, 1568, 1408, 0x03, 20, 100, 202, 269, 9),
 )
@@ -2656,7 +2657,8 @@ def der(tag, value):
 
 
 def mlkem_oid(kem):
-    """id-alg-ml-kem-768 or -1024, 2.16.840.1.101.3.4.4.2 or .3, in DER."""
+    """id-alg-ml-kem-512, -768 or -1024, 2.16.840.1.101.3.4.4.1, .2 or .3,
+    in DER."""
     return bytes.fromhex("06096086480165030404") + bytes([kem.oid_byte])
 
 

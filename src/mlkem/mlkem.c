@@ -25,7 +25,7 @@
  * standard, written from its pseudocode, with the parameters of table 2 taken
  * from a MlkemParams. The parameters are public, so a loop they bound and an
  * array index they give depend on no secret. Arrays are sized for the largest
- * set here. eta1 and eta2 are 2 in every set this library has.
+ * set here. eta1 is 3 in ML-KEM-512 and 2 in the others; eta2 is 2 in all.
  *
  * Every coefficient is held in [0, q) between operations, as a uint16_t.
  * Products are reduced by one multiplication by floor(2^32 / q) and one
@@ -43,6 +43,7 @@
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/mlkem1024.h>
+#include <ghoti.io/security/mlkem512.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
@@ -55,6 +56,9 @@
 #include <string.h>
 
 #define Q MLKEM_Q
+/* eta2, and the largest eta1, which sizes the buffer PRF fills. */
+#define ETA2 2u
+#define MAX_ETA 3u
 #define POLY_BYTES 384u
 /* The length of dk_PKE, and of ek before rho. */
 #define PKE_BYTES(p) ((p)->k * POLY_BYTES)
@@ -80,13 +84,18 @@ typedef struct {
   uint16_t c[256];
 } Poly;
 
+const MlkemParams mlkem512_params = {
+  2, 3, 10, 4,
+  GSEC_MLKEM512_EK_LEN, GSEC_MLKEM512_DK_LEN, GSEC_MLKEM512_CT_LEN,
+};
+
 const MlkemParams mlkem768_params = {
-  3, 10, 4,
+  3, 2, 10, 4,
   GSEC_MLKEM768_EK_LEN, GSEC_MLKEM768_DK_LEN, GSEC_MLKEM768_CT_LEN,
 };
 
 const MlkemParams mlkem1024_params = {
-  4, 11, 5,
+  4, 2, 11, 5,
   GSEC_MLKEM1024_EK_LEN, GSEC_MLKEM1024_DK_LEN, GSEC_MLKEM1024_CT_LEN,
 };
 
@@ -337,26 +346,43 @@ static void sample_ntt(Poly * a, const unsigned char rho[32], unsigned char x,
   }
 }
 
-/* Algorithm 8 with eta = 2, after PRF (equation 4.3): 128 bytes of
- * SHAKE256(s || b). */
-static void sample_cbd(Poly * f, const unsigned char s[32], unsigned char b) {
+/* Algorithm 8, after PRF (equation 4.3): 64 eta bytes of SHAKE256(s || b),
+ * for eta 2 or 3. Each coefficient takes the next 2 eta bits and is the number
+ * of ones in the first eta of them less the number in the rest. eta is public,
+ * so the loops it bounds depend on no secret. */
+static void sample_cbd(Poly * f, const unsigned char s[32], unsigned char b,
+    unsigned eta) {
   Sha3 prf;
-  unsigned char buf[128];
+  unsigned char buf[64u * MAX_ETA];
+  uint32_t acc = 0;
+  unsigned bits = 0;
+  unsigned next = 0;
   unsigned i;
+  unsigned t;
 
   sha3_init(&prf, SHAKE256_RATE, SHAKE_DOMAIN);
   sha3_absorb(&prf, s, 32);
   sha3_absorb(&prf, &b, 1);
   sha3_finish(&prf);
-  sha3_squeeze(&prf, buf, sizeof buf);
+  sha3_squeeze(&prf, buf, 64u * eta);
   for (i = 0; i < 256; i++) {
-    uint32_t nibble = (uint32_t)buf[i >> 1] >> (4u * (i & 1u));
-    uint32_t x = (nibble & 1u) + ((nibble >> 1) & 1u);
-    uint32_t y = ((nibble >> 2) & 1u) + ((nibble >> 3) & 1u);
+    uint32_t x = 0;
+    uint32_t y = 0;
 
+    while (bits < 2u * eta) {
+      acc |= (uint32_t)buf[next++] << bits;
+      bits += 8;
+    }
+    for (t = 0; t < eta; t++) {
+      x += (acc >> t) & 1u;
+      y += (acc >> (eta + t)) & 1u;
+    }
+    acc >>= 2u * eta;
+    bits -= 2u * eta;
     f->c[i] = (uint16_t)csubq(x + Q - y);
   }
   gsec_wipe(buf, sizeof buf);
+  gsec_wipe(&acc, sizeof acc);
   sha3_wipe(&prf);
 }
 
@@ -375,7 +401,7 @@ static void kpke_encrypt(const MlkemParams * p, unsigned char * c,
   unsigned j;
 
   for (i = 0; i < p->k; i++) {
-    sample_cbd(&y[i], r, (unsigned char)i);
+    sample_cbd(&y[i], r, (unsigned char)i, p->eta1);
     mlkem_ntt(y[i].c);
   }
   for (i = 0; i < p->k; i++) {
@@ -386,7 +412,7 @@ static void kpke_encrypt(const MlkemParams * p, unsigned char * c,
       basemul_acc(&u, &a, &y[j]);
     }
     mlkem_invntt(u.c);
-    sample_cbd(&e, r, (unsigned char)(p->k + i));
+    sample_cbd(&e, r, (unsigned char)(p->k + i), ETA2);
     poly_add(&u, &e);
     compress_encode(c + i * 32u * p->du, &u, p->du);
   }
@@ -397,7 +423,7 @@ static void kpke_encrypt(const MlkemParams * p, unsigned char * c,
     basemul_acc(&u, &a, &y[j]);
   }
   mlkem_invntt(u.c);
-  sample_cbd(&e, r, (unsigned char)(2u * p->k));
+  sample_cbd(&e, r, (unsigned char)(2u * p->k), ETA2);
   poly_add(&u, &e);
   byte_decode(&a, m, 1);
   for (i = 0; i < 256; i++) {
@@ -469,10 +495,10 @@ void mlkem_keygen_internal(const MlkemParams * p, const unsigned char d[32],
    * sampled from it branches on it. Under the constant-time gate, say so. */
   gsec_unpoison(seeds, 32);
   for (i = 0; i < p->k; i++) {
-    sample_cbd(&s[i], seeds + 32, (unsigned char)i);
+    sample_cbd(&s[i], seeds + 32, (unsigned char)i, p->eta1);
   }
   for (i = 0; i < p->k; i++) {
-    sample_cbd(&e[i], seeds + 32, (unsigned char)(p->k + i));
+    sample_cbd(&e[i], seeds + 32, (unsigned char)(p->k + i), p->eta1);
   }
   for (i = 0; i < p->k; i++) {
     mlkem_ntt(s[i].c);
@@ -704,6 +730,20 @@ static GSEC_Result mlkem_decaps(const MlkemParams * p, const void * dk,
   mlkem_decaps_internal(p, (const unsigned char *)dk,
       (const unsigned char *)ct, (unsigned char *)ss);
   return GSEC_OK;
+}
+
+GSEC_Result gsec_mlkem512_keygen(void * ek, void * dk) {
+  return mlkem_keygen(&mlkem512_params, ek, dk);
+}
+
+GSEC_Result gsec_mlkem512_encaps(const void * ek, size_t ek_len, void * ct,
+    void * ss) {
+  return mlkem_encaps(&mlkem512_params, ek, ek_len, ct, ss);
+}
+
+GSEC_Result gsec_mlkem512_decaps(const void * dk, size_t dk_len,
+    const void * ct, size_t ct_len, void * ss) {
+  return mlkem_decaps(&mlkem512_params, dk, dk_len, ct, ct_len, ss);
 }
 
 GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {

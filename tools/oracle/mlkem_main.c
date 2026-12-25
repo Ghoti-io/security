@@ -12,8 +12,8 @@
  * and z and its encapsulation cases give m, so those two need the
  * deterministic forms; everything else goes to the example as it is.
  *
- * `768|1024 keygen-seed <hex d||z>` prints ek and dk.
- * `768|1024 encaps-m <hexek> <hexm>` runs the section 7.2 checks as the
+ * `512|768|1024 keygen-seed <hex d||z>` prints ek and dk.
+ * `512|768|1024 encaps-m <hexek> <hexm>` runs the section 7.2 checks as the
  * public call does, then prints the ciphertext and the key for that m. Exit
  * statuses are the example's.
  */
@@ -77,7 +77,9 @@ int main(int argc, char ** argv) {
   unsigned char key[MLKEM_SS_LEN];
   const MlkemParams * p = NULL;
 
-  if (argc > 1 && strcmp(argv[1], "768") == 0) {
+  if (argc > 1 && strcmp(argv[1], "512") == 0) {
+    p = &mlkem512_params;
+  } else if (argc > 1 && strcmp(argv[1], "768") == 0) {
     p = &mlkem768_params;
   } else if (argc > 1 && strcmp(argv[1], "1024") == 0) {
     p = &mlkem1024_params;
