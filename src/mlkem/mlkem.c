@@ -42,6 +42,7 @@
 
 #include <ghoti.io/security/macros.h>
 
+#include <ghoti.io/security/mlkem1024.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
@@ -68,12 +69,12 @@
  * name reaches (spilled temporaries, and at -O0 every scalar a loop kept,
  * products of secret coefficients among them). Its own locals are wiped by
  * name. The size is what the stack test shows: it fails when the deepest
- * kilobyte a call reached is not zero. On x86-64 with GCC 16 and Clang 19
- * that happened at 4096 bytes (GCC at -O3, Clang at -O2 and -O3, where a
- * piece of e2's sampling stayed behind) and at 4608 (Clang at -O3), and not
- * at 5120; this is that with a kilobyte to spare. A compiler that builds
- * deeper frames fails that test rather than leaving residue unseen. */
-#define MLKEM_SCRUB_BYTES 6144u
+ * kilobyte a call reached is not zero. On x86-64 with GCC 16 and Clang 19,
+ * from -O0 to -O3, the most any build needed was 5632 bytes (Clang at -O3,
+ * where 5120 left residue); this is that with a kilobyte to spare. A
+ * compiler that builds deeper frames fails that test rather than leaving
+ * residue unseen. */
+#define MLKEM_SCRUB_BYTES 6656u
 
 typedef struct {
   uint16_t c[256];
@@ -82,6 +83,11 @@ typedef struct {
 const MlkemParams mlkem768_params = {
   3, 10, 4,
   GSEC_MLKEM768_EK_LEN, GSEC_MLKEM768_DK_LEN, GSEC_MLKEM768_CT_LEN,
+};
+
+const MlkemParams mlkem1024_params = {
+  4, 11, 5,
+  GSEC_MLKEM1024_EK_LEN, GSEC_MLKEM1024_DK_LEN, GSEC_MLKEM1024_CT_LEN,
 };
 
 const uint16_t mlkem_zetas[128] = {
@@ -712,4 +718,18 @@ GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
 GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
     const void * ct, size_t ct_len, void * ss) {
   return mlkem_decaps(&mlkem768_params, dk, dk_len, ct, ct_len, ss);
+}
+
+GSEC_Result gsec_mlkem1024_keygen(void * ek, void * dk) {
+  return mlkem_keygen(&mlkem1024_params, ek, dk);
+}
+
+GSEC_Result gsec_mlkem1024_encaps(const void * ek, size_t ek_len, void * ct,
+    void * ss) {
+  return mlkem_encaps(&mlkem1024_params, ek, ek_len, ct, ss);
+}
+
+GSEC_Result gsec_mlkem1024_decaps(const void * dk, size_t dk_len,
+    const void * ct, size_t ct_len, void * ss) {
+  return mlkem_decaps(&mlkem1024_params, dk, dk_len, ct, ct_len, ss);
 }

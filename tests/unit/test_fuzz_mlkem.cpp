@@ -1,14 +1,15 @@
 /**
  * @file
  *
- * The two ML-KEM-768 fuzz harnesses, run by `make test` on their committed
+ * The four ML-KEM fuzz harnesses, run by `make test` on their committed
  * seeds and on mutations of them made here: every truncation length, from
- * empty to one byte short, and one bit flipped every 41 bytes. A harness traps on a broken
- * property, which ends this program, so a failure is not quiet.
+ * empty to one byte short, and one bit flipped every 41 bytes. A harness
+ * traps on a broken property, which ends this program, so a failure is not
+ * quiet.
  *
  * The harnesses are compiled here as they are, with their entry point
- * renamed; a fuzzing build of them is `make fuzz-mlkem768_decaps` and
- * `make fuzz-mlkem768_ek`.
+ * renamed; a fuzzing build of one is `make fuzz-mlkem768_decaps`,
+ * `fuzz-mlkem768_ek`, `fuzz-mlkem1024_decaps` or `fuzz-mlkem1024_ek`.
  *
  * Copyright 2026 by Corey Pennycuff
  */
@@ -29,6 +30,14 @@
 
 #define LLVMFuzzerTestOneInput fuzz_mlkem768_ek_one
 #include "../fuzz/fuzz_mlkem768_ek.cpp"
+#undef LLVMFuzzerTestOneInput
+
+#define LLVMFuzzerTestOneInput fuzz_mlkem1024_decaps_one
+#include "../fuzz/fuzz_mlkem1024_decaps.cpp"
+#undef LLVMFuzzerTestOneInput
+
+#define LLVMFuzzerTestOneInput fuzz_mlkem1024_ek_one
+#include "../fuzz/fuzz_mlkem1024_ek.cpp"
 #undef LLVMFuzzerTestOneInput
 
 namespace {
@@ -89,6 +98,22 @@ TEST(FuzzMlkem768, EncapsulationKeySeedsReplay) {
    * with 30 flips. */
   EXPECT_EQ(replay("mlkem768_ek", fuzz_mlkem768_ek_one),
       2u * (1u + 1216u + 30u));
+}
+
+TEST(FuzzMlkem1024, DecapsSeedsReplay) {
+  ASSERT_GE(seeds("mlkem1024_decaps").size(), 2u);
+  /* Two seeds of 96 + 1568 bytes: each whole, at 1664 truncations, and
+   * with 41 flips. */
+  EXPECT_EQ(replay("mlkem1024_decaps", fuzz_mlkem1024_decaps_one),
+      2u * (1u + 1664u + 41u));
+}
+
+TEST(FuzzMlkem1024, EncapsulationKeySeedsReplay) {
+  ASSERT_GE(seeds("mlkem1024_ek").size(), 2u);
+  /* Two seeds of 32 + 1568 bytes: each whole, at 1600 truncations, and
+   * with 40 flips. */
+  EXPECT_EQ(replay("mlkem1024_ek", fuzz_mlkem1024_ek_one),
+      2u * (1u + 1600u + 40u));
 }
 
 int main(int argc, char ** argv) {

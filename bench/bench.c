@@ -345,6 +345,21 @@ int main(int argc, char ** argv) {
     gsec_wipe(ss, sizeof ss);
   }
   {
+    static unsigned char ek[GSEC_MLKEM1024_EK_LEN];
+    static unsigned char dk[GSEC_MLKEM1024_DK_LEN];
+    static unsigned char ct[GSEC_MLKEM1024_CT_LEN];
+    unsigned char ss[GSEC_MLKEM1024_SS_LEN];
+
+    RATE("mlkem1024 keygen", gsec_mlkem1024_keygen(ek, dk));
+    need(gsec_mlkem1024_keygen(ek, dk), "mlkem1024 keygen");
+    RATE("mlkem1024 encaps", gsec_mlkem1024_encaps(ek, sizeof ek, ct, ss));
+    need(gsec_mlkem1024_encaps(ek, sizeof ek, ct, ss), "mlkem1024 encaps");
+    RATE("mlkem1024 decaps", gsec_mlkem1024_decaps(dk, sizeof dk, ct,
+        sizeof ct, ss));
+    gsec_wipe(dk, sizeof dk);
+    gsec_wipe(ss, sizeof ss);
+  }
+  {
     static unsigned char pk[GSEC_MLDSA87_PK_LEN];
     static unsigned char sk[GSEC_MLDSA87_SK_LEN];
     static unsigned char sig[GSEC_MLDSA87_SIG_LEN];

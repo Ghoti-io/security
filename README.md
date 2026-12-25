@@ -78,7 +78,7 @@ every one of them.
 | Turn a password into a key | [`pbkdf2.h`](include/ghoti.io/security/pbkdf2.h) |
 | Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS) |
 | Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h) |
-| Do that in a way meant to withstand quantum computers | [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) to agree on a secret, [`mldsa.h`](include/ghoti.io/security/mldsa.h) (ML-DSA) or [`slhdsa.h`](include/ghoti.io/security/slhdsa.h) (SLH-DSA) to sign |
+| Do that in a way meant to withstand quantum computers | [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) or [`mlkem1024.h`](include/ghoti.io/security/mlkem1024.h) (ML-KEM-1024) to agree on a secret, [`mldsa.h`](include/ghoti.io/security/mldsa.h) (ML-DSA) or [`slhdsa.h`](include/ghoti.io/security/slhdsa.h) (SLH-DSA) to sign |
 | Encrypt to an RSA key | [`rsa.h`](include/ghoti.io/security/rsa.h) (OAEP) |
 | Compare secrets, or erase them from memory | [`secret.h`](include/ghoti.io/security/secret.h) |
 | Check the library works on this machine at startup | [`selftest.h`](include/ghoti.io/security/selftest.h) |
@@ -233,7 +233,7 @@ long it takes.
 
 - **Checked by an automated test:** AES and its modes, ChaCha20-Poly1305, MD5, the
   SHA hashes, HMAC, HKDF, PBKDF2, X25519, Ed25519, ECDH, ECDSA, RSA with a private
-  key, ML-KEM-768, ML-DSA key generation and signing (apart from the standard's
+  key, ML-KEM-768 and -1024, ML-DSA key generation and signing (apart from the standard's
   rejection loop), SLH-DSA, and `gsec_equal()`. The test runs sample calls under Valgrind on
   Linux and fails if a branch or a memory address depends on a secret. That is
   not a proof, and it does not measure time or cover every compiler and

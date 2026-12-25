@@ -151,14 +151,15 @@ treats the key length as the effective length. DES two-key CBC is
 `openssl enc -des-ede-cbc`. An OAEP group whose hash this
 library does not name fails the probe.
 
-ML-KEM-768 runs Wycheproof's four ML-KEM-768 files, each hashed in `CORPUS`:
+ML-KEM-768 and ML-KEM-1024 each run Wycheproof's four files for the set, each
+hashed in `CORPUS`:
 key generation from a seed, decapsulation (including ciphertexts of the wrong
 length, and ciphertexts changed at one position so that a comparison which
 skips it is caught), encapsulation with a given m (including keys that fail
 the modulus check and keys of the wrong length), and decapsulation keys of the
 wrong length or whose hash or embedded key was changed. Those cases give d, z
-or m, so the helper is `examples/mlkem768.c` linked with
-`tools/oracle/mlkem768_main.c`, which adds FIPS 203's deterministic forms from
+or m, so the helper is `examples/mlkem.c` linked with
+`tools/oracle/mlkem_main.c`, which adds FIPS 203's deterministic forms from
 the static archive. A wrong length must exit as `GSEC_ERR_INVALID` and a failed
 check as `GSEC_ERR_CORRUPT`, by the public call as well as the helper. A seed
 that is not 64 bytes is not asked, because the library takes no seed; those
@@ -215,9 +216,10 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
+`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
 have a file;
-`mlkem768_tr1` is NIST's revised ML-KEM set, run beside it. So do `sha3_256`,
+`mlkem768_tr1` and `mlkem1024_tr1` are NIST's revised ML-KEM sets, run beside
+them. So do `sha3_256`,
 `sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
 hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
 They and the ML-KEM, ML-DSA and SLH-DSA files are NIST's ACVP sets, converted by

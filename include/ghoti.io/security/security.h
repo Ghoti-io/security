@@ -58,6 +58,7 @@
 #include <ghoti.io/security/macros.h>
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/mldsa.h>
+#include <ghoti.io/security/mlkem1024.h>
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/bcrypt.h>

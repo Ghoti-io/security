@@ -47,6 +47,7 @@ rsa_public_key	implemented	openssl	tests/data/vectors/rsa_crt.vec
 rsa_pkcs1_v15	implemented	openssl	tests/data/vectors/rsaes_pkcs1.vec
 rsa_oaep	implemented	wycheproof	tests/data/vectors/rsa_oaep.vec
 mlkem768	implemented	nist	tests/data/vectors/mlkem768.vec
+mlkem1024	implemented	nist	tests/data/vectors/mlkem1024.vec
 mldsa44	implemented	nist	tests/data/vectors/mldsa44.vec
 mldsa65	implemented	nist	tests/data/vectors/mldsa65.vec
 mldsa87	implemented	nist	tests/data/vectors/mldsa87.vec

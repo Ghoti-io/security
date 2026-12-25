@@ -13,6 +13,7 @@
     acvp_vec.py <kind> <internalProjection.json> <commit> > tests/data/vectors/<file>.vec
 
 kind is sha3_256, sha3_512, shake128, shake256, mlkem768, mlkem768_tr1,
+mlkem1024, mlkem1024_tr1,
 mldsa44, mldsa65, mldsa87, slhdsa, or slhdsa_all.
 The JSON is gen-val/json-files/<set>/internalProjection.json from
 github.com/usnistgov/ACVP-Server at <commit>; its SHA-256 goes into the
@@ -26,7 +27,7 @@ What is left out is said in the header, with the count:
 - The large-data tests, which hash up to 8 GiB. The sponge has no length
   counter for them to reach, and ML-KEM-768 never hashes more than the
   1,184 bytes of an encapsulation key.
-- Every ML-KEM case whose parameter set is not ML-KEM-768.
+- Each ML-KEM file takes the cases of its own parameter set.
 - Each ML-DSA file takes the cases of its own parameter set, and leaves out
   the pre-hash (HashML-DSA) ones, which this library does not have.
 
@@ -61,6 +62,8 @@ SETS = {
     "shake256": "SHAKE-256-FIPS202",
     "mlkem768": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
     "mlkem768_tr1": "ML-KEM-encapDecap-FIPS203-tr1",
+    "mlkem1024": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
+    "mlkem1024_tr1": "ML-KEM-encapDecap-FIPS203-tr1",
     "mldsa44": "ML-DSA-44",
     "mldsa65": "ML-DSA-65",
     "mldsa87": "ML-DSA-87",
@@ -132,12 +135,12 @@ def hash_set(kind, data):
     return notes, out
 
 
-def mlkem_cases(data, tr1):
+def mlkem_cases(data, wanted):
     out = []
     kept = 0
     other = 0
     for group in data["testGroups"]:
-        if group["parameterSet"] != "ML-KEM-768":
+        if group["parameterSet"] != wanted:
             other += len(group["tests"])
             continue
         function = group.get("function", "keyGen")
@@ -371,16 +374,19 @@ def main(argv):
                         hashlib.sha256(raw).hexdigest()))
         datas.append(json.loads(raw))
     if kind.startswith("mlkem"):
+        wanted = "ML-KEM-" + kind[len("mlkem"):].split("_")[0]
         body = []
         kept = 0
         other = 0
         for data in datas:
-            k, o, b = mlkem_cases(data, kind.endswith("tr1"))
+            k, o, b = mlkem_cases(data, wanted)
             kept += k
             other += o
             body += b
-        notes = ["%d cases; %d for ML-KEM-512 and ML-KEM-1024 left out."
-                 % (kept, other)]
+        rest = [name for name in ("ML-KEM-512", "ML-KEM-768", "ML-KEM-1024")
+                if name != wanted]
+        notes = ["%d cases; %d for %s left out."
+                 % (kept, other, " and ".join(rest))]
     elif kind.startswith("slhdsa"):
         body = []
         notes = []

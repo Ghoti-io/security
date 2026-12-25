@@ -31,9 +31,10 @@ can be checked and then rejected for the algorithm. Signing takes the
 private exponent as well. The exponentiation does not branch on it, and
 each signature is blinded with a value from the kernel generator. The
 blinding does not change the signature bytes. The PSS salt is the
-caller's. ML-KEM-768 is FIPS 203: key generation, encapsulation and
-decapsulation, with the input checks of section 7 on every call and implicit
-rejection in constant time. Its caller is TLS 1.3's X25519MLKEM768 group.
+caller's. ML-KEM-768 and ML-KEM-1024 are FIPS 203: key generation,
+encapsulation and decapsulation, with the input checks of section 7 on every
+call and implicit rejection in constant time. Their callers are TLS 1.3's
+X25519MLKEM768 and SecP384r1MLKEM1024 groups (RFC 10024).
 ML-DSA-44, -65 and -87 are FIPS 204: pure ML-DSA, hedged or deterministic,
 with a context string. Its callers are X.509 certificates (RFC 9881) and TLS
 1.3's mldsa44, mldsa65 and mldsa87 signature schemes (draft-ietf-tls-mldsa),
@@ -110,13 +111,14 @@ frame, most of it the window table, `rsa_blinded` 5,328, `sign_pss` 2,944,
 `crt_exp` 2,704, `gsec_rsa_private_pss_sign` 2,256. The deepest chain is a
 private-key operation through the Chinese remainder theorem at roughly
 **24 KB**. Making a private key object takes about 18 KB, because it tries the
-key. For ML-KEM-768, also at `-O2`: key generation is
-4,288 bytes in one frame, decapsulation 2,896 (the decryption is inlined into
-it) above a re-encryption of about 4 KB (`kpke_encrypt` 3,216 with SampleNTT
-and Keccak under it), and encapsulation 1,280 for the public call's copy of
-the key above 1,472; each section 6 function then clears 6 KiB below its frame
-in a frame of its own a little over that size, so key generation, the deepest,
-needs about **10.6 KB**, and decapsulation and encapsulation about 9. For
+key. For ML-KEM, whose frames are sized for the larger set and so are the same
+for ML-KEM-768 and ML-KEM-1024, also with GCC 16 at `-O2`: key generation is
+5,376 bytes in one frame, decapsulation 3,408, and encapsulation 1,664 for the
+public call's copy of the key above 1,952. Each section 6 function then clears
+6,656 bytes below its frame, in a frame of its own a little over that size,
+which is deeper than any of its helpers (the re-encryption, `kpke_encrypt`, is
+3,744 with SampleNTT and Keccak under it). So key generation, the deepest,
+needs about **12 KB**, and decapsulation and encapsulation about 10. For
 SLH-DSA, which allocates nothing, the frames under a signature are
 `slhdsa_sign_internal` 3,280, `tree_hash` 2,944 and a hash of a few hundred
 each, and each public call that handles a secret then clears 12 KiB below its
@@ -180,6 +182,7 @@ crash rather than a silent corruption.
 | `gsec_mlkem768_keygen` | FIPS 203 ML-KEM-768 key generation, with d and z from the kernel generator. The encapsulation key is 1184 bytes and the decapsulation key 2400. Outputs that overlap are `GSEC_ERR_INVALID`; a generator failure is `GSEC_ERR_IO`. Both outputs are wiped on any failure. |
 | `gsec_mlkem768_encaps` | Encapsulation to a peer's key, with m from the kernel generator: a 1088-byte ciphertext and a 32-byte shared secret. A key of the wrong length is `GSEC_ERR_INVALID`, and one with a coefficient not below q (the modulus check of section 7.2) is `GSEC_ERR_CORRUPT`. Neither output may overlap the key or the other output (`GSEC_ERR_INVALID`, and the key is left as it was); both are wiped on any other failure. The key is copied once, and the copy is what is checked and used. |
 | `gsec_mlkem768_decaps` | Decapsulation. A key or ciphertext of the wrong length is `GSEC_ERR_INVALID`; a key whose stored hash is not the hash of its encapsulation key (section 7.3) is `GSEC_ERR_CORRUPT`. A ciphertext that does not re-encrypt is not an error: the result is the implicit-rejection key J(z ‖ c), chosen by a mask, so neither the return value nor the time says which. The output may not overlap either input (`GSEC_ERR_INVALID`, and the input is left as it was); it is wiped on any other failure. |
+| `gsec_mlkem1024_keygen`, `_encaps`, `_decaps` | ML-KEM-1024, with the contract of the three rows above. The encapsulation key and the ciphertext are 1568 bytes each, the decapsulation key 3168, the shared secret 32. A key or ciphertext of the other set is a wrong length. |
 | `gsec_mldsa44_keygen`, `_keygen_from_seed` (and `65`, `87`) | FIPS 204 key generation from a 32-byte seed, drawn from the kernel generator or given. `keygen` returns the seed, which is the form of the private key to store (RFC 9881 section 6). The public and private keys are 1312 and 2560 bytes (44), 1952 and 4032 (65), 2592 and 4896 (87). |
 | `gsec_mldsa44_public` (and `65`, `87`) | Checks an expanded private key against itself (s1 and s2 in range, t0 and tr the ones the rest gives) and recovers its public key. A key that fails is `GSEC_ERR_CORRUPT`. Nothing in the key ties K to the rest, so no check sees a changed K. |
 | `gsec_mldsa44_sign`, `_sign_deterministic` (and `65`, `87`) | FIPS 204 ML-DSA.Sign with a context of at most 255 bytes: hedged with 32 bytes from the kernel generator, or with none. The signature is 2420, 3309 or 4627 bytes. A coefficient of s1 or s2 out of range is `GSEC_ERR_CORRUPT`; t0 and tr are not checked here. No output may overlap an input; a failure wipes the signature. |
@@ -386,11 +389,14 @@ signature to bind one key - a key-ownership proof, say - hashes the key into the
 message, which is what `k` already does here. Two verifiers that must agree on
 every input, as a consensus protocol's must, have to be the same verifier.
 
-### How ML-KEM-768 is built
+### How ML-KEM is built
 
 Each function is the algorithm of the same name in FIPS 203, written from its
-pseudocode. A coefficient is a `uint16_t` held in [0, q) between operations.
-A product is reduced by one multiplication by floor(2^32 / q) and one masked
+pseudocode, and there is one of each for both parameter sets: k, du, dv and
+the three lengths of table 2 and table 3 come from a `MlkemParams`, the two
+public headers are wrappers over it, and arrays are sized for k = 4. eta1 and
+eta2 are 2 in both sets, so the sampling has one form. A coefficient is a
+`uint16_t` held in [0, q) between operations. A product is reduced by one multiplication by floor(2^32 / q) and one masked
 subtraction, and Compress divides the same way, so no coefficient chooses a
 branch, a table entry or a division's running time. The matrix A is sampled
 an entry at a time where it is used and never stored, which samples it as
@@ -412,7 +418,7 @@ key, and A is public (section 3.3 of the standard says the same). The modulus
 and hash checks return a result the caller branches on, and the inputs they
 read are the encapsulation key and its hash, which are public; the hash check
 compares through `gsec_equal`. Decapsulation's comparison of the ciphertext
-with its re-encryption reads all 1088 bytes every time and becomes a mask
+with its re-encryption reads the whole ciphertext every time and becomes a mask
 through `src/core/mask.h`, and the key is selected through that mask.
 
 The constant-time gate runs all three through the deterministic forms of
@@ -452,8 +458,8 @@ ciphertexts made to fail re-encryption by one coefficient, runs beside the
 first; a seed-form case checks that the seed makes the expanded key it gives,
 because this library takes the expanded key only.
 
-`make check-oracle` holds ML-KEM-768 to Wycheproof's four ML-KEM-768 files
-and to OpenSSL. Wycheproof's seed-form file has 20 cases whose seed is not
+`make check-oracle` holds each set to its four Wycheproof files and to
+OpenSSL. In each set, Wycheproof's test file has 20 cases whose seed is not
 64 bytes, for an interface that takes a seed; this library takes none, so
 they are not asked, and the count is pinned at 20 so that a new file moving
 more cases out of reach is seen. Every case asked must pass, and the gate
@@ -481,23 +487,21 @@ caller who imports keys and wants the stricter check can encapsulate to the
 embedded encapsulation key, which section 7.2 refuses.
 
 Every local that held a secret is wiped by name before a function returns,
-and each section 6 function then clears 6 KiB below its own frame, where its
-helpers left what no name reaches: spilled temporaries, and at `-O0` every
+and each section 6 function then clears 6,656 bytes below its own frame, where
+its helpers left what no name reaches: spilled temporaries, and at `-O0` every
 scalar a loop kept, products of secret coefficients among them.
-`tests/unit/test_mlkem768.cpp` runs each call on a stack it painted first and
-afterwards looks for d, z, sigma and its six PRF outputs, s and e, m and
-Decompress_1(m), r and its seven PRF outputs, y, e1, e2, K and the rejection
+`tests/unit/test_mlkem.cpp` runs each call, for both sets, on a stack it
+painted first and afterwards looks for d, z, sigma and its PRF outputs, s and e, m and
+Decompress_1(m), r and its PRF outputs, y, e1, e2, K and the rejection
 key, sixteen bytes at a time as each is held in memory; the public calls are
 handed the test's d, z and m through the replaced generator, so what is looked
 for is what they held. It also requires the kilobyte above the deepest 128
 bytes the call reached (the clear's own call to `gsec_wipe`) to be zero,
-which is what sizes the clear: at 3 KiB that kilobyte held callee residue at
-`-O0` and `-O2` with GCC 16, the re-encryption under decapsulation going
-deepest. 4 KiB was not enough either: with GCC 16 at `-O3`, and Clang 19 at
-`-O2` and `-O3`, part of e2's sampling stayed below it, and at 4,608 bytes
-Clang at `-O3` still left some. It is zero at 5 KiB with both compilers from
-`-O0` to `-O3` on x86-64, and the clear is 6 KiB. Without the clear it holds
-99 to 221 nonzero bytes, at every level. `make test` runs the scan on the
+which is what sizes the clear. Trying sizes 512 bytes apart on x86-64, the
+smallest that passed for both sets was 4,608 bytes with GCC 16 at `-O0` and
+Clang 19 at `-O0` and `-O1`, 5,120 with GCC at `-O1` to `-O3` and Clang at
+`-O2`, and 5,632 with Clang at `-O3`. The clear is a kilobyte over the most
+needed. `make test` runs the scan on the
 release build (`-O2`) and, through `check-stack-levels`, on builds at `-O0`,
 `-O1` and `-O3`: at `-O1` GCC copied z into the decapsulation key through a
 spill slot in key generation's own frame, out of the clear's reach, which no
@@ -515,19 +519,23 @@ coefficient: the test failed there with nothing left on the stack, and passed
 under a kernel that sets a flag. Each scan is first shown a call that does
 leave a needle, and fails if it cannot see it.
 
-`make bench` prints a row for each of the three calls. Measured with GCC 16.2.0
-at `-O2` on a 32-thread x86-64 build host shared with other work (load average
-up to 2.7), operations per second, the median of three runs, at `bd4736e`; X25519 (one
-scalar multiplication, `gsec_x25519_public`) on the same runs for scale. Key
-generation and encapsulation include the kernel generator call, all three the
-6 KiB clear below the frame, encapsulation the copy of its key, and
-encapsulation and decapsulation the section 7 checks.
+`make bench` prints a row for each of the three calls of each set. Measured
+with GCC 16.2.0 at `-O2` on one CPU of a 32-thread x86-64 build host that was
+busy with other work (load average 32 to 40, so compare the rows with each
+other rather than with another machine), operations per second, the median of
+five runs; X25519 (one scalar multiplication, `gsec_x25519_public`) on the
+same runs for scale. Key generation and encapsulation include the kernel
+generator call, all three the clear below the frame, encapsulation the copy of
+its key, and encapsulation and decapsulation the section 7 checks.
 
 ```
-mlkem768 keygen        15762 /s     63.4 us
-mlkem768 encaps        14905 /s     67.1 us
-mlkem768 decaps        12350 /s     81.0 us
-x25519                  3001 /s    333.2 us
+mlkem768 keygen        15378 /s     65.0 us
+mlkem768 encaps        14111 /s     70.9 us
+mlkem768 decaps        11275 /s     88.7 us
+mlkem1024 keygen        9914 /s    100.9 us
+mlkem1024 encaps        9455 /s    105.8 us
+mlkem1024 decaps        7771 /s    128.7 us
+x25519                  1752 /s    570.8 us
 ```
 
 No output of the three calls may share a byte with an input or with the
@@ -553,9 +561,10 @@ draw of m, the one moment between check and use it can reach).
 
 A key pair used once, as TLS uses one (SP 800-227 calls this an ephemeral
 key), is wiped by its caller after that use. The combination of this shared
-secret with X25519's is the TLS library's, not this one's. ML-KEM-512 and
-ML-KEM-1024 are not here: neither has a caller, and each would arrive as a
-registry row of its own.
+secret with X25519's, or P-384's with ML-KEM-1024's, is the TLS library's,
+not this one's. ML-KEM-512 is not here: no group RFC 10024 defines uses it.
+It would be a registry row of its own, a third `MlkemParams`, and the
+eta1 = 3 sampling that neither set here has.
 
 ### How ML-DSA is built
 
@@ -735,31 +744,35 @@ traps if a byte of the wiped region is not zero. `fuzz_sha256` traps if a
 one-shot digest and a streaming digest of the same bytes differ. `make test`
 does not run the fuzzers.
 
-The two ML-KEM-768 harnesses are the exception: `make test` replays their
-seeds, each one whole, at every truncation length from empty to one byte
-short, and with one bit flipped every 41 bytes, through the same function the
-fuzzer calls, built without libFuzzer (`tests/unit/test_fuzz_mlkem768.cpp`),
-and it counts the runs. `fuzz_mlkem768_decaps` makes a key pair and an honest
-ciphertext from d, z and m in its input and reads the rest as a difference
-XORed into that ciphertext. It traps unless the honest ciphertext gives the
-encapsulated key, any other length gives `GSEC_ERR_INVALID` with the output
-wiped, and a 1088-byte ciphertext gives `GSEC_OK` with the same key twice:
-the honest key when the difference is zero, and otherwise never the honest
-key and always J(z || c). A changed ciphertext that was itself the encryption
-of the message it decrypts to would give that message's key, which is
-correct, and the harness would trap on it; a mutation reaches one with
-negligible probability, and such a trap is told apart by encapsulating the
-decrypted message. `fuzz_mlkem768_ek` reads m and then an encapsulation key
-from its input, answers encapsulation's draw with that m through a
-`getrandom` of its own (the library's objects are linked into the program),
-decodes the coefficients itself, and traps unless encapsulation refuses the
-key with `GSEC_ERR_CORRUPT` exactly when a coefficient is at least q,
-refuses every other length with `GSEC_ERR_INVALID`, wipes both outputs on
-either refusal, and, for a key it accepts, gives exactly the ciphertext and
-shared secret the deterministic encapsulation gives for that key and m. The
-decapsulation seeds are an honest and a rejected ciphertext under keyGen
-vector 26's seeds; the key seeds are a valid and an over-modulus key from the
-ACVP encapsulation-key-check set, each after the m of encapsulation vector 26.
+The four ML-KEM harnesses are the exception: `make test` replays their seeds,
+each one whole, at every truncation length from empty to one byte short, and
+with one bit flipped every 41 bytes, through the same function the fuzzer
+calls, built without libFuzzer (`tests/unit/test_fuzz_mlkem.cpp`), and it
+counts the runs. Each set has a decapsulation and a key harness, with one body
+for both (`tests/fuzz/mlkem_decaps_harness.h` and `mlkem_ek_harness.h`).
+`fuzz_mlkem768_decaps` and `fuzz_mlkem1024_decaps` make a key pair and an
+honest ciphertext from d, z and m in their input and read the rest as a
+difference XORed into that ciphertext. Each traps unless the honest ciphertext
+gives the encapsulated key, any other length gives `GSEC_ERR_INVALID` with the
+output wiped, and a ciphertext of the set's length gives `GSEC_OK` with the
+same key twice: the honest key when the difference is zero, and otherwise
+never the honest key and always J(z || c). A changed ciphertext that was
+itself the encryption of the message it decrypts to would give that message's
+key, which is correct, and the harness would trap on it; a mutation reaches
+one with negligible probability, and such a trap is told apart by
+encapsulating the decrypted message. `fuzz_mlkem768_ek` and
+`fuzz_mlkem1024_ek` read m and then an encapsulation key from their input,
+answer encapsulation's draw with that m through a `getrandom` of their own
+(the library's objects are linked into the program), decode the coefficients
+themselves, and trap unless encapsulation refuses the key with
+`GSEC_ERR_CORRUPT` exactly when a coefficient is at least q, refuses every
+other length with `GSEC_ERR_INVALID`, wipes both outputs on either refusal,
+and, for a key it accepts, gives exactly the ciphertext and shared secret the
+deterministic encapsulation gives for that key and m. The decapsulation seeds
+are an honest and a rejected ciphertext under the seeds of keyGen vector 26,
+or 51 for ML-KEM-1024; the key seeds are a valid and an over-modulus key from
+the ACVP encapsulation-key-check set, each after the m of encapsulation vector
+26, or 51.
 
 The ML-DSA harnesses are replayed the same way
 (`tests/unit/test_fuzz_mldsa.cpp`), with one seed per parameter set each.
@@ -825,7 +838,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 14 | Strict DER, PEM, unencrypted PKCS#8, and X.509 are implemented | A certificate is what phase 8 was for. The reader does not allocate and the parsed pointers address the caller's buffer. **Moved to the `certificate` library on 2026-10-06** |
 | 15 | P-384 ECDH and RSA encryption are implemented | TLS 1.2 names both: the curve for key agreement, and RSA key transport for a peer that offers no ECDHE. RSAES-PKCS1-v1_5 and RSAES-OAEP. A new encryption is OAEP, and a new key agreement is X25519 or P-256 |
 | 16 | Encrypted PKCS#8, PKCS#12, a CRL, a basic OCSP response, and certificate issuance are implemented | What a caller holding a key file and checking a chain needs. PBES2 with AES for a new key or bag; PBES1 and the PKCS#12 PBE schemes are opened so an old file can be read, which is why RC2 and two-key Triple DES are public. **Moved to the `certificate` library on 2026-10-06** |
-| 17 | ML-KEM-768 is implemented | TLS 1.3's X25519MLKEM768 group. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
+| 17 | ML-KEM-768 and ML-KEM-1024 are implemented | TLS 1.3's X25519MLKEM768 and SecP384r1MLKEM1024 groups. FIPS 203 with the section 7 checks, implicit rejection in constant time, and SHA-3 and SHAKE inside the library |
 | 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
 | 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
 | 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |

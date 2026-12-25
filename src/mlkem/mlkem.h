@@ -45,10 +45,10 @@
 /** The shared secret's length, the same in every set. */
 #define MLKEM_SS_LEN 32u
 /** The largest set's k and lengths, which size the arrays. */
-#define MLKEM_MAX_K 3u
-#define MLKEM_MAX_EK_LEN 1184u
-#define MLKEM_MAX_DK_LEN 2400u
-#define MLKEM_MAX_CT_LEN 1088u
+#define MLKEM_MAX_K 4u
+#define MLKEM_MAX_EK_LEN 1568u
+#define MLKEM_MAX_DK_LEN 3168u
+#define MLKEM_MAX_CT_LEN 1568u
 
 /** One row of FIPS 203 table 2, with the lengths of table 3. */
 typedef struct MlkemParams {
@@ -61,6 +61,7 @@ typedef struct MlkemParams {
 } MlkemParams;
 
 extern const MlkemParams mlkem768_params;
+extern const MlkemParams mlkem1024_params;
 
 /** zeta^BitRev7(i) mod q, and zeta^(2 BitRev7(i) + 1) mod q, for i from 0 to
  *  127 (FIPS 203 appendix A). Exposed so a test can derive them again. */

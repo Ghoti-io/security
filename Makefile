@@ -731,7 +731,7 @@ ifeq ($(OS_NAME), Linux)
 		exit 1; \
 	fi; \
 	if ! printf '%s\n' "$$out" | grep -q '^ct-mlkem: checked$$'; then \
-		printf 'check-ct: the ML-KEM-768 cases did not run:\n%s\n' "$$out" >&2; \
+		printf 'check-ct: the ML-KEM cases did not run:\n%s\n' "$$out" >&2; \
 		exit 1; \
 	fi; \
 	if ! printf '%s\n' "$$out" | grep -q '^ct-mldsa: checked$$'; then \
@@ -743,7 +743,7 @@ ifeq ($(OS_NAME), Linux)
 		exit 1; \
 	fi; \
 	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'; \
-	printf 'check-ct: ML-KEM-768 keygen, encaps and decaps (both arms) checked\n'; \
+	printf 'check-ct: ML-KEM-768 and -1024 keygen, encaps and decaps (both arms) checked\n'; \
 	printf 'check-ct: ML-DSA keygen, sign and public, all three parameter sets, checked\n'; \
 	printf 'check-ct: SLH-DSA keygen, sign and public checked\n'
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/leak 2>&1); \
@@ -1041,7 +1041,7 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # runs the scans there.
 STACK_LEVELS := O0 O1 O3
 STACK_SCAN_FILTER := *LeftOnTheStack*
-STACK_SCAN_TESTS := testMlkem768 testMldsa testSlhdsa testEc_stack testRsa_stack
+STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack
 
 check-stack-levels: ## Run the stack-residue scans with the library at -O0, -O1 and -O3
 ifeq ($(OS_NAME), Linux)
@@ -1168,6 +1168,8 @@ $(eval $(call fuzz-rule,fuzz_chacha20_poly1305,chacha20_poly1305))
 $(eval $(call fuzz-rule,fuzz_x25519,x25519))
 $(eval $(call fuzz-rule,fuzz_mlkem768_decaps,mlkem768_decaps))
 $(eval $(call fuzz-rule,fuzz_mlkem768_ek,mlkem768_ek))
+$(eval $(call fuzz-rule,fuzz_mlkem1024_decaps,mlkem1024_decaps))
+$(eval $(call fuzz-rule,fuzz_mlkem1024_ek,mlkem1024_ek))
 $(eval $(call fuzz-rule,fuzz_mldsa_verify,mldsa_verify))
 $(eval $(call fuzz-rule,fuzz_mldsa_sk,mldsa_sk))
 $(eval $(call fuzz-rule,fuzz_slhdsa_verify,slhdsa_verify))
@@ -1190,7 +1192,7 @@ $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 
@@ -1255,15 +1257,15 @@ $(ORACLE_AES_DIR)/%$(EXE_EXTENSION): examples/%.c $(ORACLE)/aes_impl_main.c \
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/aes_impl_main.c $@.example.o \
 		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
-# The ML-KEM-768 example with FIPS 203's deterministic forms added, for the
-# Wycheproof cases that give d, z or m. tools/oracle/mlkem768_main.c says how.
-ORACLE_MLKEM := $(APP_DIR)/oracle-mlkem/mlkem768$(EXE_EXTENSION)
+# The ML-KEM example with FIPS 203's deterministic forms added, for the
+# Wycheproof cases that give d, z or m. tools/oracle/mlkem_main.c says how.
+ORACLE_MLKEM := $(APP_DIR)/oracle-mlkem/mlkem$(EXE_EXTENSION)
 
-$(ORACLE_MLKEM): examples/mlkem768.c $(ORACLE)/mlkem768_main.c \
+$(ORACLE_MLKEM): examples/mlkem.c $(ORACLE)/mlkem_main.c \
 		$(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -Dmain=example_main -c $< -o $@.example.o
-	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/mlkem768_main.c $@.example.o \
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(ORACLE)/mlkem_main.c $@.example.o \
 		$(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
 # The same for ML-DSA: tools/oracle/mldsa_main.c adds signing with given
@@ -1363,7 +1365,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_BCRYPT_BIN="$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION)" \
 		GSEC_ECDH_P384_BIN="$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION)" \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
-		GSEC_MLKEM768_BIN="$(ORACLE_MLKEM)" \
+		GSEC_MLKEM_BIN="$(ORACLE_MLKEM)" \
 		GSEC_MLDSA_BIN="$(ORACLE_MLDSA)" \
 		GSEC_SLHDSA_BIN="$(APP_DIR)/examples/slhdsa$(EXE_EXTENSION)" \
 		$(ORACLE_RUN) openssl,wycheproof,libcrypt -- python3 $(ORACLE)/openssl_kat.py
