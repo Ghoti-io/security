@@ -15,6 +15,14 @@
  * frame of the call and of what it calls is below that; nothing above it can
  * be written by the call as stack.
  *
+ * The function that makes the call is not the thread's start routine. After
+ * the start routine returns, the thread's exit path runs in the stack just
+ * below its frame and overwrites whatever a call left there, which on arm64
+ * reached about 2 KiB down. A secret in a shallow frame would be gone before
+ * it was looked for. So the start routine keeps a large unused frame between
+ * itself and the call: the exit path runs in that, above the end of the scan.
+ * test_stack_scan.cpp holds the scan to seeing bytes left at every depth.
+ *
  * Copyright 2026 by Corey Pennycuff
  */
 
@@ -81,6 +89,9 @@ class ScanStack {
 
  private:
   static constexpr unsigned char kPaint = 0xa5;
+  /* Room for the thread's exit path, above everything that is scanned. Far
+   * more than it has been seen to use. */
+  static constexpr size_t kExitRoom = 32 * 1024;
 
   struct Entry {
     void (*fn)(void *);
@@ -89,11 +100,21 @@ class ScanStack {
     uintptr_t self;
   };
 
+  __attribute__((noinline)) static void call(Entry * entry) {
+    entry->frame = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    entry->fn(entry->arg);
+    /* Not a tail call: fn's frames must be below the recorded one. */
+    __asm__ __volatile__("" ::: "memory");
+  }
+
   __attribute__((noinline)) static void * start(void * p) {
     Entry * entry = static_cast<Entry *>(p);
-    entry->frame = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    volatile unsigned char exit_room[kExitRoom];
+    exit_room[0] = 0;
     entry->self = (uintptr_t)pthread_self();
-    entry->fn(entry->arg);
+    call(entry);
+    /* Read after the call, so the room is still there while it runs. */
+    (void)exit_room[0];
     return nullptr;
   }
 
@@ -111,6 +132,21 @@ __attribute__((noinline)) inline void leave_on_stack(void * arg) {
   for (size_t i = 0; i < sizeof left; i++) {
     left[i] = i < bytes->size() ? (*bytes)[i] : 0;
   }
+}
+
+/** The same, from a frame `depth` bytes further down. */
+struct LeaveAt {
+  size_t depth;
+  const std::vector<uint8_t> * bytes;
+};
+
+__attribute__((noinline)) inline void leave_on_stack_at(void * arg) {
+  const LeaveAt * at = static_cast<const LeaveAt *>(arg);
+  volatile unsigned char * gap =
+      static_cast<volatile unsigned char *>(__builtin_alloca(at->depth + 1));
+  gap[0] = 0;
+  leave_on_stack(const_cast<std::vector<uint8_t> *>(at->bytes));
+  (void)gap[0];
 }
 
 } /* namespace gsectest */
