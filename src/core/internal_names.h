@@ -182,6 +182,7 @@
 #define rfc6979_init GHOTIIO_SECURITY(rfc6979_init)
 #define rfc6979_next GHOTIIO_SECURITY(rfc6979_next)
 #define rfc6979_reject GHOTIIO_SECURITY(rfc6979_reject)
+#define rsa_burn GHOTIIO_SECURITY(rsa_burn)
 #define rsa_blinded GHOTIIO_SECURITY(rsa_blinded)
 #define rsa_em_shape GHOTIIO_SECURITY(rsa_em_shape)
 #define rsa_hash_one GHOTIIO_SECURITY(rsa_hash_one)

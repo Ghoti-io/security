@@ -218,7 +218,7 @@ There is a small program for each algorithm in [`examples/`](examples).
 - **RSA keys are your responsibility.** There is no function to generate one,
   the largest size is 4096 bits, and there is no smallest size: a 512-bit key,
   which is far too weak, is accepted. (The Certificate library refuses weak keys
-  when it checks a certificate chain.) A private-key operation uses about 24 KB
+  when it checks a certificate chain.) A private-key operation uses about 26 KB
   of stack, so it does not fit a thread with an 8 or 16 KB stack. A program that
   uses one key many times should make a key object (`gsec_rsa_private_key_new`):
   given the primes, it signs and decrypts several times faster.

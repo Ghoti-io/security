@@ -108,10 +108,10 @@ ML-DSA-87 signature, come from the default allocator, and are
 wiped before they are freed), and the RSA private path is the deep one.
 Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 10,352 bytes in one
 frame, most of it the window table, `rsa_blinded` 5,328, `sign_pss` 2,944,
-`crt_exp` 2,704, `gsec_rsa_private_pss_sign` 2,256. The deepest chain is a
-private-key operation through the Chinese remainder theorem at roughly
-**24 KB**. Making a private key object takes about 18 KB, because it tries the
-key. For ML-KEM, whose frames are sized for the larger set and so are the same
+`crt_exp` 2,704, `gsec_rsa_private_pss_sign` 2,256. A private-key operation
+or making a private key object then clears 24 KiB below its entry point, deeper
+than anything it reached (about 22 KB at most, GCC and Clang from `-O0` to
+`-O3`), so each needs about **26 KB**. For ML-KEM, whose frames are sized for the larger set and so are the same
 for ML-KEM-768 and ML-KEM-1024, also with GCC 16 at `-O2`: key generation is
 5,376 bytes in one frame, decapsulation 3,408, and encapsulation 1,664 for the
 public call's copy of the key above 1,952. Each section 6 function then clears
@@ -125,7 +125,7 @@ each, and each public call that handles a secret then clears 12 KiB below its
 own frame, so signing, key generation and `gsec_slhdsa_public` need about
 **14 KB**, and verification about 7.
 
-`gsec_selftest` needs the most, about **47 KB** at every level from `-O0` to
+`gsec_selftest` needs the most, about **50 KB** at every level from `-O0` to
 `-O3`: it holds a 17 KB SLH-DSA signature above the calls that make and check
 it. A small-stack program that runs the self-test first needs that much for it,
 whatever it goes on to call.
@@ -236,10 +236,21 @@ TCHES 2019), a fixed number of them for the width. A limb is 32 bits where
 there is no 128-bit integer, and `tests/unit/test_bn.cpp` also runs that form.
 
 What a private operation or the key constructor computes from a secret is
-wiped by name before it returns. `tests/unit/test_rsa_stack.cpp` runs each on
-a stack it painted first and looks there for the key's numbers, what is made of
-them, and the message of a decryption; `check-stack-levels` repeats it with the
-library at `-O0`, `-O1` and `-O3`.
+wiped by name before it returns. That does not reach what the compiler keeps
+for itself: at `-O0` on arm64 the 128-bit accumulator of the last
+multiplication stayed in a dead frame, holding the top sixteen bytes of the
+blinded result. That value is the answer times a random factor that is not
+kept, so it says nothing about the key or a message without that factor, but
+nothing wiped it. So each private call and the key constructor does its work in
+a function of its own and then clears 24 KiB below its entry point, which is
+more than any of them reaches.
+
+`tests/unit/test_rsa_stack.cpp` runs each on a stack it painted first and looks
+there for the key's numbers, what is made of them, and the message of a
+decryption. It also requires every byte the call wrote below its entry point to
+be zero afterwards, which fails wherever the clear is missing or too shallow,
+whether or not that compiler left a secret there. `check-stack-levels` repeats
+it with the library at `-O0`, `-O1` and `-O3`.
 
 A key object is allocated, is not changed after it is made, and is wiped when
 it is freed. There is no RSA key generation here.

@@ -418,7 +418,7 @@ static GSEC_Result load_signer(rsa_public * pub, bn * d, uint32_t hash,
   return result;
 }
 
-GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
+RSA_BODY static GSEC_Result one_shot_pkcs1_sign(uint32_t hash, const void * n,
     size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
     const void * msg, size_t msg_len, void * sig, size_t sig_len) {
   rsa_public pub;
@@ -439,7 +439,17 @@ GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
   return result;
 }
 
-GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
+GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * msg, size_t msg_len, void * sig, size_t sig_len) {
+  GSEC_Result result = one_shot_pkcs1_sign(hash, n, n_len, e, e_len, d, d_len,
+      msg, msg_len, sig, sig_len);
+
+  rsa_burn();
+  return result;
+}
+
+RSA_BODY static GSEC_Result one_shot_pss_sign(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
     size_t d_len, const void * msg, size_t msg_len, void * sig, size_t sig_len,
     const void * salt, size_t salt_len) {
@@ -458,6 +468,17 @@ GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
   }
   result = sign_pss(&priv, hash, mgf_hash, msg, msg_len, sig, salt, salt_len);
   gsec_wipe(&exponent, sizeof exponent);
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
+    const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
+    size_t d_len, const void * msg, size_t msg_len, void * sig, size_t sig_len,
+    const void * salt, size_t salt_len) {
+  GSEC_Result result = one_shot_pss_sign(hash, mgf_hash, n, n_len, e, e_len, d,
+      d_len, msg, msg_len, sig, sig_len, salt, salt_len);
+
+  rsa_burn();
   return result;
 }
 
@@ -481,7 +502,7 @@ static GSEC_Result key_signer(const GSEC_RsaPrivateKey * key,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign(const GSEC_RsaPrivateKey * key,
+RSA_BODY static GSEC_Result key_pkcs1_sign(const GSEC_RsaPrivateKey * key,
     uint32_t hash, const void * msg, size_t msg_len, void * sig,
     size_t sig_len) {
   rsa_private priv;
@@ -494,7 +515,16 @@ GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign(const GSEC_RsaPrivateKey * key,
   return sign_pkcs1(&priv, hash, msg, msg_len, sig);
 }
 
-GSEC_Result gsec_rsa_private_key_pss_sign(const GSEC_RsaPrivateKey * key,
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, const void * msg,
+    size_t msg_len, void * sig, size_t sig_len) {
+  GSEC_Result result = key_pkcs1_sign(key, hash, msg, msg_len, sig, sig_len);
+
+  rsa_burn();
+  return result;
+}
+
+RSA_BODY static GSEC_Result key_pss_sign(const GSEC_RsaPrivateKey * key,
     uint32_t hash, uint32_t mgf_hash, const void * msg, size_t msg_len,
     void * sig, size_t sig_len, const void * salt, size_t salt_len) {
   rsa_private priv;
@@ -505,6 +535,16 @@ GSEC_Result gsec_rsa_private_key_pss_sign(const GSEC_RsaPrivateKey * key,
     return result;
   }
   return sign_pss(&priv, hash, mgf_hash, msg, msg_len, sig, salt, salt_len);
+}
+
+GSEC_Result gsec_rsa_private_key_pss_sign(const GSEC_RsaPrivateKey * key,
+    uint32_t hash, uint32_t mgf_hash, const void * msg, size_t msg_len,
+    void * sig, size_t sig_len, const void * salt, size_t salt_len) {
+  GSEC_Result result = key_pss_sign(key, hash, mgf_hash, msg, msg_len, sig,
+      sig_len, salt, salt_len);
+
+  rsa_burn();
+  return result;
 }
 
 /* The salt is as long as the digest of hash. */

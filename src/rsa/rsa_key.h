@@ -100,6 +100,21 @@ GSEC_Result rsa_public_init(rsa_public * pub, const bn * mod,
  * No branch on their values. */
 uint32_t rsa_is_product(const bn * n, const bn * p, const bn * q);
 
+/*
+ * A private call leaves what its callees computed on the stack: spilled
+ * registers, and at -O0 the accumulator of every multiplication, which no name
+ * reaches. So each public function that handles a private key does its work in
+ * a function of its own, marked RSA_BODY so that no frame of it becomes part of
+ * the caller's, and then calls rsa_burn, which clears the stack below.
+ */
+#if defined(__GNUC__) || defined(__clang__)
+#define RSA_BODY __attribute__((noinline))
+#else
+#define RSA_BODY
+#endif
+
+void rsa_burn(void);
+
 /* c^d mod n, both n wide. The one operation that knows about the primes. */
 void rsa_private_exp(bn * out, const bn * c, const rsa_private * priv);
 

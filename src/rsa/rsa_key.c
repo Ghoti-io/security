@@ -351,7 +351,7 @@ static GSEC_Result fill(GSEC_RsaPrivateKey * key,
   return result;
 }
 
-GSEC_Result rsa_private_key_new_internal(const GSEC_Allocator * alloc,
+RSA_BODY static GSEC_Result make_private_key(const GSEC_Allocator * alloc,
     const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key) {
   GSEC_RsaPrivateKey * made;
   GSEC_Result result;
@@ -375,6 +375,14 @@ GSEC_Result rsa_private_key_new_internal(const GSEC_Allocator * alloc,
   made->alloc = alloc;
   *key = made;
   return GSEC_OK;
+}
+
+GSEC_Result rsa_private_key_new_internal(const GSEC_Allocator * alloc,
+    const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key) {
+  GSEC_Result result = make_private_key(alloc, parts, key);
+
+  rsa_burn();
+  return result;
 }
 
 GSEC_Result gsec_rsa_private_key_new(const GSEC_RsaPrivateParts * parts,

@@ -528,8 +528,8 @@ static GSEC_Result decrypt_fixed(const rsa_private * priv,
   return result;
 }
 
-GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
-    const void * e, size_t e_len, const void * d, size_t d_len,
+RSA_BODY static GSEC_Result one_shot_pkcs1_decrypt(const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
     const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
     size_t * msg_len) {
   rsa_public pub;
@@ -547,9 +547,20 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
   return result;
 }
 
-GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(
-    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
-    void * msg, size_t msg_cap, size_t * msg_len) {
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
+  GSEC_Result result = one_shot_pkcs1_decrypt(n, n_len, e, e_len, d, d_len,
+      cipher, cipher_len, msg, msg_cap, msg_len);
+
+  rsa_burn();
+  return result;
+}
+
+RSA_BODY static GSEC_Result key_pkcs1_decrypt(const GSEC_RsaPrivateKey * key,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
   rsa_private priv;
   GSEC_Result result;
 
@@ -560,8 +571,18 @@ GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(
   return decrypt_pkcs1(&priv, cipher, msg, msg_cap, msg_len);
 }
 
-GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
-    const void * e, size_t e_len, const void * d, size_t d_len,
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_cap, size_t * msg_len) {
+  GSEC_Result result = key_pkcs1_decrypt(key, cipher, cipher_len, msg, msg_cap,
+      msg_len);
+
+  rsa_burn();
+  return result;
+}
+
+RSA_BODY static GSEC_Result one_shot_fixed_decrypt(const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
     const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
   rsa_public pub;
   bn exponent;
@@ -582,9 +603,18 @@ GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
   return result;
 }
 
-GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
-    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
-    void * msg, size_t msg_len) {
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
+  GSEC_Result result = one_shot_fixed_decrypt(n, n_len, e, e_len, d, d_len,
+      cipher, cipher_len, msg, msg_len);
+
+  rsa_burn();
+  return result;
+}
+
+RSA_BODY static GSEC_Result key_fixed_decrypt(const GSEC_RsaPrivateKey * key,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
   rsa_private priv;
   size_t unused = 0;
   GSEC_Result result;
@@ -597,6 +627,16 @@ GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
     return result;
   }
   return decrypt_fixed(&priv, cipher, msg, msg_len);
+}
+
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_len) {
+  GSEC_Result result = key_fixed_decrypt(key, cipher, cipher_len, msg,
+      msg_len);
+
+  rsa_burn();
+  return result;
 }
 
 static GSEC_Result label_hash(uint32_t hash, const void * label,
@@ -843,11 +883,11 @@ fail_em:
   return result;
 }
 
-GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
-    const void * n, size_t n_len, const void * e, size_t e_len,
-    const void * d, size_t d_len, const void * label, size_t label_len,
-    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
-    size_t * msg_len) {
+RSA_BODY static GSEC_Result one_shot_oaep_decrypt(uint32_t hash,
+    uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
+    size_t e_len, const void * d, size_t d_len, const void * label,
+    size_t label_len, const void * cipher, size_t cipher_len, void * msg,
+    size_t msg_cap, size_t * msg_len) {
   rsa_public pub;
   bn exponent;
   rsa_private priv = {&pub, &exponent, NULL};
@@ -868,7 +908,19 @@ GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
   return result;
 }
 
-GSEC_Result gsec_rsa_private_key_oaep_decrypt(const GSEC_RsaPrivateKey * key,
+GSEC_Result gsec_rsa_oaep_mgf_decrypt(uint32_t hash, uint32_t mgf_hash,
+    const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
+    size_t d_len, const void * label, size_t label_len, const void * cipher,
+    size_t cipher_len, void * msg, size_t msg_cap, size_t * msg_len) {
+  GSEC_Result result = one_shot_oaep_decrypt(hash, mgf_hash, n, n_len, e,
+      e_len, d, d_len, label, label_len, cipher, cipher_len, msg, msg_cap,
+      msg_len);
+
+  rsa_burn();
+  return result;
+}
+
+RSA_BODY static GSEC_Result key_oaep_decrypt(const GSEC_RsaPrivateKey * key,
     uint32_t hash, uint32_t mgf_hash, const void * label, size_t label_len,
     const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
     size_t * msg_len) {
@@ -885,6 +937,17 @@ GSEC_Result gsec_rsa_private_key_oaep_decrypt(const GSEC_RsaPrivateKey * key,
   }
   return decrypt_oaep(&priv, hash, mgf_hash, label, label_len, cipher, msg,
       msg_cap, msg_len);
+}
+
+GSEC_Result gsec_rsa_private_key_oaep_decrypt(const GSEC_RsaPrivateKey * key,
+    uint32_t hash, uint32_t mgf_hash, const void * label, size_t label_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_cap,
+    size_t * msg_len) {
+  GSEC_Result result = key_oaep_decrypt(key, hash, mgf_hash, label, label_len,
+      cipher, cipher_len, msg, msg_cap, msg_len);
+
+  rsa_burn();
+  return result;
 }
 
 GSEC_Result gsec_rsa_oaep_encrypt(uint32_t hash, const void * n, size_t n_len,

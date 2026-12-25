@@ -101,6 +101,11 @@ using gsectest::Bytes;
 using gsectest::Needles;
 
 constexpr size_t kStack = 256 * 1024;
+/* The frames above the clear: the one that makes the call and the public
+ * function's own. */
+constexpr size_t kAbove = 1024;
+/* The frames below it: those of the clear's own call to gsec_wipe. */
+constexpr size_t kBelow = 128;
 
 struct Key {
   Bytes n, e, d, p, q, dp, dq, qinv;
@@ -212,6 +217,7 @@ struct Call {
   const Bytes * cipher;
   Bytes * out;
   GSEC_Result result;
+  GSEC_RsaPrivateKey * built = nullptr;
 };
 
 /* What it writes to is the heap's, and was made before it ran. */
@@ -225,9 +231,9 @@ void one_call(void * arg) {
   case kMake:
   case kRefuse: {
     const GSEC_RsaPrivateParts parts = k.parts();
-    GSEC_RsaPrivateKey * key = nullptr;
-    c->result = gsec_rsa_private_key_new(&parts, &key);
-    gsec_rsa_private_key_free(key);
+    /* Freed by the caller: a free after the call would run in the stack the
+     * call cleared. */
+    c->result = gsec_rsa_private_key_new(&parts, &c->built);
     break;
   }
   case kSignPkcs1:
@@ -371,6 +377,18 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
     g_known_random = false;
     ASSERT_FALSE(::testing::Test::HasFatalFailure());
     ASSERT_EQ(call.result, what == kRefuse ? GSEC_ERR_INVALID : GSEC_OK);
+    gsec_rsa_private_key_free(call.built);
+
+    /* Everything the call used below its entry point was cleared. This holds
+     * the clear in place where a compiler happens to leave no secret. */
+    ASSERT_GT(stack.top() - stack.deepest(), kAbove + kBelow);
+    size_t residue = 0;
+    for (size_t at = stack.deepest() + kBelow; at < stack.top() - kAbove;
+        at++) {
+      residue += stack.data()[at] != 0;
+    }
+    EXPECT_EQ(residue, 0u) << "nonzero bytes below the entry point, "
+        << stack.top() - stack.deepest() << " bytes deep";
 
     Needles wanted = secrets;
     if (what == kDecrypt || what == kDecryptFixed || what == kDecryptOaep ||
