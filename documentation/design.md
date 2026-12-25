@@ -190,11 +190,13 @@ makes the second form safe to have: a fault in one half of it gives a result
 whose greatest common divisor with n is a prime (D. Boneh, R. DeMillo, R.
 Lipton, "On the importance of checking cryptographic protocols for faults",
 EUROCRYPT 1997). The key itself is checked when it is made: n = p q, qInv q = 1
-modulo p, e dP = 1 modulo p - 1, e dQ = 1 modulo q - 1, and a private operation
-on 2 is undone by e. The two congruences on the exponents are computed exactly,
-by a remainder that takes one bit at a time, since p - 1 is even: a test on a
-value alone passes an exponent that is wrong by a part of p - 1 the value's
-order divides. p and q are not tested for being prime. Both primes are held at one limb count, the larger one, so
+modulo p, e dP = 1 modulo p - 1, e dQ = 1 modulo q - 1, d = dP modulo p - 1
+and dQ modulo q - 1, and a private operation on 2 is undone by e. The four
+congruences on the exponents are computed exactly, by a remainder that takes
+one bit at a time, since p - 1 is even: a test on a value alone passes an
+exponent that is wrong by a part of p - 1 the value's order divides. d is
+checked because the substitute message of a bad PKCS#1 v1.5 padding is made
+from it, and a d that can be guessed makes that message guessable. p and q are not tested for being prime. Both primes are held at one limb count, the larger one, so
 that n is below p R and q R and one Montgomery reduction takes a value modulo
 n to a value modulo either prime, without a division.
 

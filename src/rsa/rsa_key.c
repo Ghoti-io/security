@@ -27,9 +27,10 @@
  * not changed after it is made, so any number of threads may use one.
  *
  * A private key is checked when it is made: n is p * q, qInv is the inverse
- * of q modulo p, e dP is 1 modulo p - 1 and e dQ is 1 modulo q - 1, and a
- * private operation on a fixed value is undone by the public exponent. None of
- * that shows that p and q are prime.
+ * of q modulo p, e dP is 1 modulo p - 1 and e dQ is 1 modulo q - 1, d is dP
+ * modulo p - 1 and dQ modulo q - 1, and a private operation on a fixed value
+ * is undone by the public exponent. None of that shows that p and q are
+ * prime.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -224,10 +225,33 @@ static uint32_t undoes_e(const rsa_public * pub, const bn_mont * prime,
   return good;
 }
 
-/* Whether dP and dQ go with e. */
+/* 1 when d is exponent modulo prime - 1. */
+static uint32_t reduces_to(const bn * d, const bn_mont * prime,
+    const bn * exponent) {
+  bn order;
+  bn rest;
+  uint32_t good;
+
+  order_of(&order, prime);
+  bn_rem_ct(&rest, d->v, d->n, &order);
+  good = bn_same(&rest, exponent);
+  gsec_wipe(&order, sizeof order);
+  gsec_wipe(&rest, sizeof rest);
+  return good;
+}
+
+/*
+ * Whether dP and dQ go with e, and d with them. d is used for one thing when
+ * the primes are known, the message that stands for a bad PKCS#1 v1.5
+ * padding, and whoever can guess d can tell that message from a real one. A d
+ * that is dP modulo p - 1 and dQ modulo q - 1 is a private exponent, whether
+ * it was reduced modulo lambda(n) or modulo phi(n).
+ */
 static int exponents_agree(const GSEC_RsaPrivateKey * key) {
   return rsa_publish(undoes_e(&key->pub, &key->crt.p, &key->crt.dp) &
-      undoes_e(&key->pub, &key->crt.q, &key->crt.dq));
+      undoes_e(&key->pub, &key->crt.q, &key->crt.dq) &
+      reduces_to(&key->d, &key->crt.p, &key->crt.dp) &
+      reduces_to(&key->d, &key->crt.q, &key->crt.dq));
 }
 
 /* Whether a private operation on 2 is undone by the public exponent: a run of

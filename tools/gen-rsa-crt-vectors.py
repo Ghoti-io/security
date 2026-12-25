@@ -116,8 +116,11 @@ def pss_em(name, msg, salt, mod_bits):
 def key(p, q, e):
     n = p * q
     d = pow(e, -1, (p - 1) * (q - 1) // math.gcd(p - 1, q - 1))
-    return dict(n=n, e=e, d=d, p=p, q=q, dp=d % (p - 1), dq=d % (q - 1),
-                qinv=pow(q, -1, p))
+    # d as RFC 8017 has it, reduced modulo lambda(n), and the other one in
+    # use, reduced modulo phi(n). Both are the private exponent.
+    dphi = pow(e, -1, (p - 1) * (q - 1))
+    return dict(n=n, e=e, d=d, dphi=dphi, p=p, q=q, dp=d % (p - 1),
+                dq=d % (q - 1), qinv=pow(q, -1, p))
 
 
 def cases():
@@ -161,7 +164,7 @@ def main():
         salt = bytes(range(32))
         lines.append("case " + name)
         lines.append("hash " + hash_name)
-        for field in ("n", "e", "d", "p", "q", "dp", "dq", "qinv"):
+        for field in ("n", "e", "d", "dphi", "p", "q", "dp", "dq", "qinv"):
             lines.append("%s %s" % (field, octets(k[field]).hex()))
         lines.append("msg " + msg.hex())
         lines.append("salt " + salt.hex())

@@ -35,7 +35,7 @@ using gsectest::VecCase;
 struct Key {
   std::string name;
   uint32_t hash;
-  Bytes n, e, d, p, q, dp, dq, qinv, msg, salt, pkcs1, pss;
+  Bytes n, e, d, dphi, p, q, dp, dq, qinv, msg, salt, pkcs1, pss;
 
   GSEC_RsaPrivateParts parts() const {
     GSEC_RsaPrivateParts out = {n.data(), n.size(), e.data(), e.size(),
@@ -51,7 +51,7 @@ const std::vector<Key> & keys() {
     std::vector<VecCase> cases;
     std::string error;
     if (!gsectest::read_vec("rsa_crt.vec", "rsa_crt",
-            {"hash", "n", "e", "d", "p", "q", "dp", "dq", "qinv", "msg",
+            {"hash", "n", "e", "d", "dphi", "p", "q", "dp", "dq", "qinv", "msg",
                 "salt", "pkcs1", "pss"},
             {}, &cases, &error)) {
       ADD_FAILURE() << error;
@@ -64,6 +64,7 @@ const std::vector<Key> & keys() {
       k.n = gsectest::vec_bytes(c, "n");
       k.e = gsectest::vec_bytes(c, "e");
       k.d = gsectest::vec_bytes(c, "d");
+      k.dphi = gsectest::vec_bytes(c, "dphi");
       k.p = gsectest::vec_bytes(c, "p");
       k.q = gsectest::vec_bytes(c, "q");
       k.dp = gsectest::vec_bytes(c, "dp");
@@ -350,8 +351,7 @@ TEST(RsaKey, NumbersThatAreNotOneKeyAreRefused) {
       EXPECT_EQ(priv.key, nullptr) << how;
     }
   }
-  /* d is used only for the substitute message, and is not compared. It still
-   * has to be a number below n. */
+  /* d has to be a number below n. */
   for (const Bytes & d : {Bytes{0}, good.n}) {
     Key k = good;
     k.d = d;
@@ -367,6 +367,53 @@ TEST(RsaKey, NumbersThatAreNotOneKeyAreRefused) {
   Key big = good;
   big.qinv = good.p;
   EXPECT_EQ(Private(big).made, GSEC_ERR_INVALID);
+}
+
+/* The message a bad PKCS#1 v1.5 padding stands for is made from d. With a d
+ * that can be guessed, so can the message, and the two cases are told apart. */
+TEST(RsaKey, ADThatDoesNotGoWithDpAndDqIsRefused) {
+  for (const Key & k : keys()) {
+    SCOPED_TRACE(k.name);
+    const Bytes p1 = sub(k.p, Bytes{1});
+    const Bytes q1 = sub(k.q, Bytes{1});
+    Bytes flipped = k.d;
+    flipped.back() ^= 2u;
+    std::vector<Bytes> wrong = {Bytes{1}, Bytes{2}, flipped};
+    /* Right modulo one of p - 1 and q - 1, and wrong modulo the other. */
+    for (const Bytes * order : {&p1, &q1}) {
+      Bytes moved = add(k.d, *order);
+      if (!less(moved, k.n)) {
+        moved = sub(k.d, *order);
+      }
+      wrong.push_back(trim(moved));
+    }
+    for (size_t i = 0; i < wrong.size(); i++) {
+      SCOPED_TRACE(i);
+      Key bad = k;
+      bad.d = wrong[i];
+      Private priv(bad);
+      EXPECT_EQ(priv.made, GSEC_ERR_INVALID);
+      EXPECT_EQ(priv.key, nullptr);
+    }
+  }
+}
+
+TEST(RsaKey, DReducedEitherWayIsAccepted) {
+  int differ = 0;
+  for (const Key & k : keys()) {
+    SCOPED_TRACE(k.name);
+    differ += k.d != k.dphi;
+    Key other = k;
+    other.d = k.dphi;
+    Private priv(other);
+    ASSERT_EQ(priv.made, GSEC_OK);
+    Bytes sig(k.n.size(), 0);
+    ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(priv.key, k.hash,
+                  k.msg.data(), k.msg.size(), sig.data(), sig.size()),
+        GSEC_OK);
+    EXPECT_EQ(sig, k.pkcs1);
+  }
+  EXPECT_GT(differ, 0);
 }
 
 TEST(RsaKey, LeadingZerosAreIgnored) {
