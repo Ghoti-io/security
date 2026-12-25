@@ -676,6 +676,44 @@ TEST_P(Mlkem, OverlapsAreRefusedAndInputsKept) {
         buf.data() + pke + ps.ek + 32), GSEC_ERR_INVALID);
     EXPECT_EQ(buf, f.dk);
   }
+  /* A length longer than the set's: the input is taken to span all of it, so
+   * an output past the set's length and inside the given one overlaps it, and
+   * is left as it was. */
+  {
+    const size_t extra = 2 * kSs;
+    Bytes ek(ps.ek + extra, 0x5a);
+    std::copy(f.ek.begin(), f.ek.end(), ek.begin());
+    Bytes dk(ps.dk + extra, 0x5a);
+    std::copy(f.dk.begin(), f.dk.end(), dk.begin());
+    Bytes ct(ps.ct + extra, 0x5a);
+    std::copy(f.ct.begin(), f.ct.end(), ct.begin());
+    for (size_t past : {size_t(0), extra - kSs, extra - 1}) {
+      SCOPED_TRACE("output " + std::to_string(past) + " past the set's length");
+      /* Room for a whole output to start at the last byte of the input. */
+      Bytes buf(ek);
+      buf.resize(ek.size() + ps.ct, 0x5a);
+      const Bytes ek_before = buf;
+      Bytes other(ps.ct, 0xee);
+      EXPECT_EQ(ps.encaps(buf.data(), ek.size(), buf.data() + ps.ek + past,
+          other.data()), GSEC_ERR_INVALID);
+      EXPECT_EQ(buf, ek_before) << "ct inside the given ek_len was written";
+      EXPECT_EQ(ps.encaps(buf.data(), ek.size(), other.data(),
+          buf.data() + ps.ek + past), GSEC_ERR_INVALID);
+      EXPECT_EQ(buf, ek_before) << "ss inside the given ek_len was written";
+      buf = dk;
+      buf.resize(dk.size() + kSs, 0x5a);
+      const Bytes dk_before = buf;
+      EXPECT_EQ(ps.decaps(buf.data(), dk.size(), f.ct.data(), ps.ct,
+          buf.data() + ps.dk + past), GSEC_ERR_INVALID);
+      EXPECT_EQ(buf, dk_before) << "ss inside the given dk_len was written";
+      buf = ct;
+      buf.resize(ct.size() + kSs, 0x5a);
+      const Bytes ct_before = buf;
+      EXPECT_EQ(ps.decaps(f.dk.data(), ps.dk, buf.data(), ct.size(),
+          buf.data() + ps.ct + past), GSEC_ERR_INVALID);
+      EXPECT_EQ(buf, ct_before) << "ss inside the given ct_len was written";
+    }
+  }
   /* The key pair was never changed: it still decapsulates, and a rejected
    * ciphertext still gives J(z || c) with the real z. */
   Bytes ss(kSs);
