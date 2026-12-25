@@ -41,6 +41,8 @@ struct Key {
   std::string name;
   uint32_t hash;
   Bytes n, e, d, dphi, p, q, dp, dq, qinv, msg, salt, pkcs1, pss;
+  /* A wrong dP or dQ with a d to match, for the keys that have one. */
+  Bytes hidden_dp, hidden_dp_d, hidden_dq, hidden_dq_d;
 
   GSEC_RsaPrivateParts parts() const {
     GSEC_RsaPrivateParts out = {n.data(), n.size(), e.data(), e.size(),
@@ -57,7 +59,8 @@ const std::vector<Key> & keys() {
     std::string error;
     if (!gsectest::read_vec("rsa_crt.vec", "rsa_crt",
             {"hash", "n", "e", "d", "dphi", "p", "q", "dp", "dq", "qinv", "msg",
-                "salt", "pkcs1", "pss"},
+                "salt", "pkcs1", "pss", "hidden_dp", "hidden_dp_d",
+                "hidden_dq", "hidden_dq_d"},
             {}, &cases, &error)) {
       ADD_FAILURE() << error;
       return out;
@@ -79,6 +82,14 @@ const std::vector<Key> & keys() {
       k.salt = gsectest::vec_bytes(c, "salt");
       k.pkcs1 = gsectest::vec_bytes(c, "pkcs1");
       k.pss = gsectest::vec_bytes(c, "pss");
+      if (c.fields.count("hidden_dp") != 0) {
+        k.hidden_dp = gsectest::vec_bytes(c, "hidden_dp");
+        k.hidden_dp_d = gsectest::vec_bytes(c, "hidden_dp_d");
+      }
+      if (c.fields.count("hidden_dq") != 0) {
+        k.hidden_dq = gsectest::vec_bytes(c, "hidden_dq");
+        k.hidden_dq_d = gsectest::vec_bytes(c, "hidden_dq_d");
+      }
       out.push_back(k);
     }
     return out;
@@ -282,50 +293,35 @@ Bytes sub(const Bytes & a, const Bytes & b) {
   return out;
 }
 
-Bytes half(const Bytes & a) {
-  Bytes out(a.size(), 0);
-  unsigned rest = 0;
-  for (size_t i = 0; i < a.size(); i++) {
-    const unsigned v = (rest << 8) | a[i];
-    out[i] = static_cast<uint8_t>(v >> 1);
-    rest = v & 1u;
-  }
-  return out;
-}
-
-/* dP + (p - 1) / 2, reduced. e is odd, so e times it is 1 + (p - 1) / 2
- * modulo p - 1, not 1. When p is 1 or 7 modulo 8, 2 is a square modulo p and
- * this exponent still takes 2 where the right one does. */
-Bytes shifted_exponent(const Bytes & exponent, const Bytes & prime) {
-  const Bytes order = sub(prime, Bytes{1});
-  Bytes out = add(exponent, half(order));
-  if (!less(out, order)) {
-    out = sub(out, order);
-  }
-  return trim(out);
-}
-
+/* d agrees with the wrong exponent, so only e shows that it is wrong. A test
+ * run of the key on 2 does not: 2 is a square modulo that prime, and the
+ * exponent is off by half of the prime less one. */
 TEST(RsaKey, ACrtExponentThatIsNotTheInverseOfEIsRefused) {
-  int hidden_p = 0;
-  int hidden_q = 0;
+  int of_p = 0;
+  int of_q = 0;
   for (const Key & k : keys()) {
     SCOPED_TRACE(k.name);
-    for (int which = 0; which < 2; which++) {
-      SCOPED_TRACE(which);
-      const Bytes & prime = which == 0 ? k.p : k.q;
-      const unsigned low = prime.back() & 7u;
-      (which == 0 ? hidden_p : hidden_q) += low == 1 || low == 7;
+    if (!k.hidden_dp.empty()) {
+      of_p++;
       Key bad = k;
-      Bytes & exponent = which == 0 ? bad.dp : bad.dq;
-      exponent = shifted_exponent(exponent, prime);
+      bad.dp = k.hidden_dp;
+      bad.d = k.hidden_dp_d;
+      Private priv(bad);
+      EXPECT_EQ(priv.made, GSEC_ERR_INVALID);
+      EXPECT_EQ(priv.key, nullptr);
+    }
+    if (!k.hidden_dq.empty()) {
+      of_q++;
+      Key bad = k;
+      bad.dq = k.hidden_dq;
+      bad.d = k.hidden_dq_d;
       Private priv(bad);
       EXPECT_EQ(priv.made, GSEC_ERR_INVALID);
       EXPECT_EQ(priv.key, nullptr);
     }
   }
-  /* The primes for which a test run of the key on 2 does not see it. */
-  EXPECT_GT(hidden_p, 0);
-  EXPECT_GT(hidden_q, 0);
+  EXPECT_GT(of_p, 0);
+  EXPECT_GT(of_q, 0);
 }
 
 /* Each number wrong by itself, and the pairs that could cover for each other. */

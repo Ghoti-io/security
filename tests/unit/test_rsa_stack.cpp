@@ -86,7 +86,8 @@ bool load(const std::string & name, Key * key) {
   std::string error;
   if (!gsectest::read_vec("rsa_crt.vec", "rsa_crt",
           {"hash", "n", "e", "d", "dphi", "p", "q", "dp", "dq", "qinv", "msg",
-              "salt", "pkcs1", "pss"},
+              "salt", "pkcs1", "pss", "hidden_dp", "hidden_dp_d",
+              "hidden_dq", "hidden_dq_d"},
           {}, &cases, &error)) {
     ADD_FAILURE() << error;
     return false;

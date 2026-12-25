@@ -123,6 +123,26 @@ def key(p, q, e):
                 dq=d % (q - 1), qinv=pow(q, -1, p))
 
 
+def hidden(k, prime, other, exponent, other_exponent):
+    """A wrong CRT exponent that no run of the key on 2 can tell from the
+    right one, and a d that agrees with it and with the other exponent. None
+    where the primes allow none: 2 has to be a square modulo the prime, and
+    the two congruences on d have to have a common answer."""
+    order, rest = k[prime] - 1, k[other] - 1
+    if k[prime] % 8 != 1:
+        return None
+    wrong = (k[exponent] + order // 2) % order
+    g = math.gcd(order, rest)
+    if (k[other_exponent] - wrong) % g:
+        return None
+    step = (k[other_exponent] - wrong) // g * pow(order // g, -1, rest // g)
+    d = wrong + order * (step % (rest // g))
+    assert d % order == wrong and d % rest == k[other_exponent]
+    assert pow(2, k["e"] * wrong, k[prime]) == 2
+    assert k["e"] * wrong % order != 1
+    return wrong, d
+
+
 def cases():
     f4 = 65537
     wide_e = 0xf000000000000001
@@ -169,6 +189,12 @@ def main():
         lines.append("hash " + hash_name)
         for field in ("n", "e", "d", "dphi", "p", "q", "dp", "dq", "qinv"):
             lines.append("%s %s" % (field, octets(k[field]).hex()))
+        for field, found in (
+                ("hidden_dp", hidden(k, "p", "q", "dp", "dq")),
+                ("hidden_dq", hidden(k, "q", "p", "dq", "dp"))):
+            if found:
+                lines.append("%s %s" % (field, octets(found[0]).hex()))
+                lines.append("%s_d %s" % (field, octets(found[1]).hex()))
         lines.append("msg " + msg.hex())
         lines.append("salt " + salt.hex())
         for field, em in (
