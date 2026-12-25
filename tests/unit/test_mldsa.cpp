@@ -43,11 +43,11 @@ extern "C" {
 using gsectest::Bytes;
 using gsectest::VecCase;
 
+#if defined(__linux__)
 namespace {
 bool g_fail_random = false;
 }
 
-#if defined(__linux__)
 /* The kernel generator, made to fail on request. The tests link the static
  * archive, so this definition is the getrandom the library calls. */
 extern "C" ssize_t getrandom(void * buf, size_t n, unsigned flags) {
@@ -929,6 +929,10 @@ TEST(Mldsa, AGeneratorFailureWipesEveryOutput) {
     EXPECT_TRUE(all_zero(sk.data(), sk.size()));
     EXPECT_TRUE(all_zero(sig.data(), sig.size()));
   }
+}
+#else
+TEST(Mldsa, AGeneratorFailureWipesEveryOutput) {
+  GTEST_SKIP() << "the generator is replaced through the Linux getrandom";
 }
 #endif
 
