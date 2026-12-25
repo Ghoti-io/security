@@ -1034,7 +1034,8 @@ void one_call(void * arg) {
  * randomness r and its seven PRF outputs; y in the NTT domain, e1 and e2;
  * the key K; and the rejection key K-bar. The public calls draw the
  * fixture's d || z and m through the replaced generator, so every needle is
- * something the call really held.
+ * something the call really held. After the rejected ciphertext, c' is looked
+ * for too.
  *
  * Some needles of e1, e2 and mu are nearly all zeros, so a match means
  * something only inside the stack the call used; stack_scan.h says where
@@ -1119,6 +1120,16 @@ void scan_set(const Set & ps) {
   Bytes kbar = j_hash(Bytes(f.dk.end() - 32, f.dk.end()), bad);
   add("K-bar", kbar.data(), 32, 16);
   ASSERT_GT(needles.size(), 400u) << needles.size();
+  /* A rejected ciphertext is re-encrypted to c', which is secret (FIPS 203
+   * section 3.3). The one flipped bit moves u too little to change m', so c'
+   * is the honest ciphertext. It is looked for after that call only: after an
+   * accepted one it is the caller's public input. */
+  const size_t secret_in_every_call = needles.size();
+  add("c'", f.ct.data(), ps.ct, 16);
+  const std::vector<std::pair<std::string, Bytes>> reencrypted(
+      needles.begin() + secret_in_every_call, needles.end());
+  needles.erase(needles.begin() + secret_in_every_call, needles.end());
+  ASSERT_FALSE(reencrypted.empty());
 
   const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
       "decaps of a rejected ciphertext", "keygen", "encaps"};
@@ -1161,6 +1172,13 @@ void scan_set(const Set & ps) {
     for (const auto & needle : needles) {
       if (stack.holds(needle.second)) {
         found += " [" + needle.first + "]";
+      }
+    }
+    if (call == 3) {
+      for (const auto & needle : reencrypted) {
+        if (stack.holds(needle.second)) {
+          found += " [" + needle.first + "]";
+        }
       }
     }
     EXPECT_EQ(found, "") << "secret left on the stack, of " << needles.size()
