@@ -43,6 +43,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #define MAX_MESSAGE (1u << 20)
 
 static int print_digest(const unsigned char * digest, size_t n) {
@@ -256,6 +261,12 @@ static int hash_chunks(const char * alg, size_t chunk) {
 }
 
 int main(int argc, char ** argv) {
+#if defined(_WIN32)
+  /* Read stdin as it is: text mode rewrites CR LF and ends at 0x1A. */
+  if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
+    return 1;
+  }
+#endif
   if (argc == 2) {
     return hash_oneshot(argv[1]);
   }

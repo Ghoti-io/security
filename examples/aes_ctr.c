@@ -36,6 +36,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #define MAX_MESSAGE (1u << 20)
 
 static int hex_nibble(char c) {
@@ -69,6 +74,12 @@ static int parse_exact(const char * text, unsigned char * out, size_t n) {
 }
 
 int main(int argc, char ** argv) {
+#if defined(_WIN32)
+  /* Read stdin as it is: text mode rewrites CR LF and ends at 0x1A. */
+  if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
+    return 1;
+  }
+#endif
   unsigned char key[GSEC_AES256_KEY_LEN];
   unsigned char counter[GSEC_AES_BLOCK_LEN];
   unsigned char * buf;

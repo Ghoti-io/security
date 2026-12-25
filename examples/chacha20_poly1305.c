@@ -41,6 +41,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #define MAX_MESSAGE (1u << 20)
 #define MAX_AUX 4096u
 
@@ -98,6 +103,12 @@ static int write_hex(const unsigned char * p, size_t n) {
 }
 
 int main(int argc, char ** argv) {
+#if defined(_WIN32)
+  /* Read stdin as it is: text mode rewrites CR LF and ends at 0x1A. */
+  if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
+    return 1;
+  }
+#endif
   unsigned char key[GSEC_CHACHA20_KEY_LEN];
   unsigned char nonce[MAX_AUX];
   unsigned char aad[MAX_AUX];
