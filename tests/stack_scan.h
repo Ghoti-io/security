@@ -83,6 +83,8 @@ class ScanStack {
     ASSERT_GT(entry.frame, base) << "the thread did not use this stack";
     ASSERT_LT(entry.frame, base + mem_.size());
     top_ = entry.frame - base;
+    ASSERT_LE(top_, mem_.size() - kExitRoom)
+        << "the compiler dropped the room for the thread's exit path";
 #if defined(__GLIBC__)
     /* The descriptor is in the buffer, and above what is scanned. */
     ASSERT_GE(entry.self, base + top_);
@@ -132,6 +134,9 @@ class ScanStack {
     Entry * entry = static_cast<Entry *>(p);
     volatile unsigned char exit_room[kExitRoom];
     exit_room[0] = 0;
+    /* The array's address escapes, so all of it is in the frame. Clang on
+     * arm64 otherwise kept only the byte that is used. */
+    __asm__ __volatile__("" : : "r"(exit_room) : "memory");
     entry->self = (uintptr_t)pthread_self();
     call(entry);
     /* Read after the call, so the room is still there while it runs. */
