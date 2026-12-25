@@ -21,8 +21,11 @@
 /**
  * @file
  *
- * ML-KEM-768, FIPS 203. Each function is the algorithm of the same name in
- * the standard, written from its pseudocode.
+ * ML-KEM, FIPS 203. Each function is the algorithm of the same name in the
+ * standard, written from its pseudocode, with the parameters of table 2 taken
+ * from a MlkemParams. The parameters are public, so a loop they bound and an
+ * array index they give depend on no secret. Arrays are sized for the largest
+ * set here. eta1 and eta2 are 2 in every set this library has.
  *
  * Every coefficient is held in [0, q) between operations, as a uint16_t.
  * Products are reduced by one multiplication by floor(2^32 / q) and one
@@ -34,7 +37,7 @@
  *
  * The matrix is not stored. Each entry is sampled where it is used, once per
  * operation, which is the same number of samplings as storing it and leaves
- * 4.5 KiB off the stack.
+ * k^2 polynomials of 512 bytes off the stack.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -51,13 +54,11 @@
 #include <string.h>
 
 #define Q MLKEM_Q
-#define K 3u
-#define DU 10u
-#define DV 4u
 #define POLY_BYTES 384u
-#define EK_PKE (K * POLY_BYTES)
-#define C1_BYTES (32u * DU * K)
-#define C2_BYTES (32u * DV)
+/* The length of dk_PKE, and of ek before rho. */
+#define PKE_BYTES(p) ((p)->k * POLY_BYTES)
+/* The length of c1, the compressed u. */
+#define C1_BYTES(p) (32u * (p)->du * (p)->k)
 
 /* floor(2^32 / q). */
 #define BARRETT 1290167u
@@ -77,6 +78,11 @@
 typedef struct {
   uint16_t c[256];
 } Poly;
+
+const MlkemParams mlkem768_params = {
+  3, 10, 4,
+  GSEC_MLKEM768_EK_LEN, GSEC_MLKEM768_DK_LEN, GSEC_MLKEM768_CT_LEN,
+};
 
 const uint16_t mlkem_zetas[128] = {
   1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919,
@@ -348,51 +354,51 @@ static void sample_cbd(Poly * f, const unsigned char s[32], unsigned char b) {
   sha3_wipe(&prf);
 }
 
-/* Algorithm 14. ek's first 1152 bytes are decoded modulo q, as ByteDecode12
+/* Algorithm 14. ek's first 384k bytes are decoded modulo q, as ByteDecode12
  * does, so a key that skipped the modulus check (the copy inside a
  * decapsulation key) is read the way the standard reads it. */
-static void kpke_encrypt(unsigned char c[GSEC_MLKEM768_CT_LEN],
-    const unsigned char ek[GSEC_MLKEM768_EK_LEN], const unsigned char m[32],
+static void kpke_encrypt(const MlkemParams * p, unsigned char * c,
+    const unsigned char * ek, const unsigned char m[32],
     const unsigned char r[32]) {
-  const unsigned char * rho = ek + EK_PKE;
-  Poly y[K];
+  const unsigned char * rho = ek + PKE_BYTES(p);
+  Poly y[MLKEM_MAX_K];
   Poly u;
   Poly e;
   Poly a;
   unsigned i;
   unsigned j;
 
-  for (i = 0; i < K; i++) {
+  for (i = 0; i < p->k; i++) {
     sample_cbd(&y[i], r, (unsigned char)i);
     mlkem_ntt(y[i].c);
   }
-  for (i = 0; i < K; i++) {
+  for (i = 0; i < p->k; i++) {
     memset(&u, 0, sizeof u);
-    for (j = 0; j < K; j++) {
+    for (j = 0; j < p->k; j++) {
       /* The transpose: A[j, i] is SampleNTT(rho || i || j). */
       sample_ntt(&a, rho, (unsigned char)i, (unsigned char)j);
       basemul_acc(&u, &a, &y[j]);
     }
     mlkem_invntt(u.c);
-    sample_cbd(&e, r, (unsigned char)(K + i));
+    sample_cbd(&e, r, (unsigned char)(p->k + i));
     poly_add(&u, &e);
-    compress_encode(c + i * 32u * DU, &u, DU);
+    compress_encode(c + i * 32u * p->du, &u, p->du);
   }
   /* v = NTT^-1(t^T o y) + e2 + mu, with u's storage reused for v. */
   memset(&u, 0, sizeof u);
-  for (j = 0; j < K; j++) {
+  for (j = 0; j < p->k; j++) {
     byte_decode(&a, ek + j * POLY_BYTES, 12);
     basemul_acc(&u, &a, &y[j]);
   }
   mlkem_invntt(u.c);
-  sample_cbd(&e, r, (unsigned char)(2u * K));
+  sample_cbd(&e, r, (unsigned char)(2u * p->k));
   poly_add(&u, &e);
   byte_decode(&a, m, 1);
   for (i = 0; i < 256; i++) {
     a.c[i] = (uint16_t)mlkem_decompress(a.c[i], 1);
   }
   poly_add(&u, &a);
-  compress_encode(c + C1_BYTES, &u, DV);
+  compress_encode(c + C1_BYTES(p), &u, p->dv);
   gsec_wipe(y, sizeof y);
   gsec_wipe(&u, sizeof u);
   gsec_wipe(&e, sizeof e);
@@ -400,24 +406,23 @@ static void kpke_encrypt(unsigned char c[GSEC_MLKEM768_CT_LEN],
 }
 
 /* Algorithm 15. */
-static void kpke_decrypt(unsigned char m[32],
-    const unsigned char dk_pke[EK_PKE],
-    const unsigned char c[GSEC_MLKEM768_CT_LEN]) {
+static void kpke_decrypt(const MlkemParams * p, unsigned char m[32],
+    const unsigned char * dk_pke, const unsigned char * c) {
   Poly u;
   Poly s;
   Poly w;
   unsigned i;
 
   memset(&w, 0, sizeof w);
-  for (i = 0; i < K; i++) {
-    decode_decompress(&u, c + i * 32u * DU, DU);
+  for (i = 0; i < p->k; i++) {
+    decode_decompress(&u, c + i * 32u * p->du, p->du);
     mlkem_ntt(u.c);
     byte_decode(&s, dk_pke + i * POLY_BYTES, 12);
     basemul_acc(&w, &s, &u);
   }
   mlkem_invntt(w.c);
   /* w = v' - NTT^-1(s^T o NTT(u')), with u's storage holding v'. */
-  decode_decompress(&u, c + C1_BYTES, DV);
+  decode_decompress(&u, c + C1_BYTES(p), p->dv);
   for (i = 0; i < 256; i++) {
     u.c[i] = (uint16_t)csubq((uint32_t)u.c[i] + Q - w.c[i]);
   }
@@ -440,14 +445,13 @@ static void hash_g(unsigned char out[64], const unsigned char * a, size_t an,
   sha3_wipe(&g);
 }
 
-void mlkem768_keygen_internal(const unsigned char d[32],
-    const unsigned char z[32], unsigned char ek[GSEC_MLKEM768_EK_LEN],
-    unsigned char dk[GSEC_MLKEM768_DK_LEN]) {
-  static const unsigned char k_byte = (unsigned char)K;
+void mlkem_keygen_internal(const MlkemParams * p, const unsigned char d[32],
+    const unsigned char z[32], unsigned char * ek, unsigned char * dk) {
+  const unsigned char k_byte = (unsigned char)p->k;
   unsigned char seeds[64];
   unsigned char hash[32];
-  Poly s[K];
-  Poly e[K];
+  Poly s[MLKEM_MAX_K];
+  Poly e[MLKEM_MAX_K];
   Poly t;
   Poly a;
   unsigned i;
@@ -458,34 +462,34 @@ void mlkem768_keygen_internal(const unsigned char d[32],
   /* rho goes into the encapsulation key: it is public, and the matrix
    * sampled from it branches on it. Under the constant-time gate, say so. */
   gsec_unpoison(seeds, 32);
-  for (i = 0; i < K; i++) {
+  for (i = 0; i < p->k; i++) {
     sample_cbd(&s[i], seeds + 32, (unsigned char)i);
   }
-  for (i = 0; i < K; i++) {
-    sample_cbd(&e[i], seeds + 32, (unsigned char)(K + i));
+  for (i = 0; i < p->k; i++) {
+    sample_cbd(&e[i], seeds + 32, (unsigned char)(p->k + i));
   }
-  for (i = 0; i < K; i++) {
+  for (i = 0; i < p->k; i++) {
     mlkem_ntt(s[i].c);
     mlkem_ntt(e[i].c);
   }
-  for (i = 0; i < K; i++) {
+  for (i = 0; i < p->k; i++) {
     t = e[i];
-    for (j = 0; j < K; j++) {
+    for (j = 0; j < p->k; j++) {
       sample_ntt(&a, seeds, (unsigned char)j, (unsigned char)i);
       basemul_acc(&t, &a, &s[j]);
     }
     byte_encode(ek + i * POLY_BYTES, &t, 12);
   }
-  memcpy(ek + EK_PKE, seeds, 32);
+  memcpy(ek + PKE_BYTES(p), seeds, 32);
   /* Algorithm 16. dk = dk_PKE || ek || H(ek) || z. The hash is taken before
    * anything is written to dk, so dk may not overlap ek (the caller checks). */
-  sha3_256(ek, GSEC_MLKEM768_EK_LEN, hash);
-  for (i = 0; i < K; i++) {
+  sha3_256(ek, p->ek_len, hash);
+  for (i = 0; i < p->k; i++) {
     byte_encode(dk + i * POLY_BYTES, &s[i], 12);
   }
-  memcpy(dk + EK_PKE, ek, GSEC_MLKEM768_EK_LEN);
-  memcpy(dk + EK_PKE + GSEC_MLKEM768_EK_LEN, hash, 32);
-  copy_secret(dk + EK_PKE + GSEC_MLKEM768_EK_LEN + 32, z, 32);
+  memcpy(dk + PKE_BYTES(p), ek, p->ek_len);
+  memcpy(dk + PKE_BYTES(p) + p->ek_len, hash, 32);
+  copy_secret(dk + PKE_BYTES(p) + p->ek_len + 32, z, 32);
   gsec_wipe(seeds, sizeof seeds);
   gsec_wipe(s, sizeof s);
   gsec_wipe(e, sizeof e);
@@ -494,50 +498,49 @@ void mlkem768_keygen_internal(const unsigned char d[32],
   scrub_stack();
 }
 
-void mlkem768_encaps_internal(const unsigned char ek[GSEC_MLKEM768_EK_LEN],
-    const unsigned char m[32], unsigned char key[32],
-    unsigned char c[GSEC_MLKEM768_CT_LEN]) {
+void mlkem_encaps_internal(const MlkemParams * p, const unsigned char * ek,
+    const unsigned char m[32], unsigned char key[32], unsigned char * c) {
   unsigned char hash[32];
   unsigned char kr[64];
-  unsigned char ct[GSEC_MLKEM768_CT_LEN];
+  unsigned char ct[MLKEM_MAX_CT_LEN];
 
   /* (K, r) = G(m || H(ek)). */
-  sha3_256(ek, GSEC_MLKEM768_EK_LEN, hash);
+  sha3_256(ek, p->ek_len, hash);
   hash_g(kr, m, 32, hash, 32);
-  kpke_encrypt(ct, ek, m, kr + 32);
-  memcpy(c, ct, sizeof ct);
+  kpke_encrypt(p, ct, ek, m, kr + 32);
+  memcpy(c, ct, p->ct_len);
   memcpy(key, kr, 32);
   gsec_wipe(kr, sizeof kr);
   gsec_wipe(ct, sizeof ct);
   scrub_stack();
 }
 
-void mlkem768_decaps_internal(const unsigned char dk[GSEC_MLKEM768_DK_LEN],
-    const unsigned char c[GSEC_MLKEM768_CT_LEN], unsigned char key[32]) {
-  const unsigned char * ek = dk + EK_PKE;
-  const unsigned char * h = ek + GSEC_MLKEM768_EK_LEN;
+void mlkem_decaps_internal(const MlkemParams * p, const unsigned char * dk,
+    const unsigned char * c, unsigned char key[32]) {
+  const unsigned char * ek = dk + PKE_BYTES(p);
+  const unsigned char * h = ek + p->ek_len;
   const unsigned char * z = h + 32;
   unsigned char m[32];
   unsigned char kr[64];
   unsigned char reject[32];
-  unsigned char again[GSEC_MLKEM768_CT_LEN];
+  unsigned char again[MLKEM_MAX_CT_LEN];
   Sha3 j;
   uint32_t diff = 0;
   uint32_t same;
   unsigned i;
 
-  kpke_decrypt(m, dk, c);
+  kpke_decrypt(p, m, dk, c);
   hash_g(kr, m, 32, h, 32);
   /* K-bar = J(z || c) = SHAKE256(z || c, 256). */
   sha3_init(&j, SHAKE256_RATE, SHAKE_DOMAIN);
   sha3_absorb(&j, z, 32);
-  sha3_absorb(&j, c, GSEC_MLKEM768_CT_LEN);
+  sha3_absorb(&j, c, p->ct_len);
   sha3_finish(&j);
   sha3_squeeze(&j, reject, sizeof reject);
-  kpke_encrypt(again, ek, m, kr + 32);
+  kpke_encrypt(p, again, ek, m, kr + 32);
   /* c == c', read in full every time and folded into one mask: all ones
    * when they match. */
-  for (i = 0; i < GSEC_MLKEM768_CT_LEN; i++) {
+  for (i = 0; i < p->ct_len; i++) {
     diff |= (uint32_t)(c[i] ^ again[i]);
   }
   same = gsec_mask32((diff - 1u) >> 31);
@@ -554,7 +557,7 @@ void mlkem768_decaps_internal(const unsigned char dk[GSEC_MLKEM768_DK_LEN],
   scrub_stack();
 }
 
-int mlkem768_check_ek(const unsigned char ek[GSEC_MLKEM768_EK_LEN]) {
+int mlkem_check_ek(const MlkemParams * p, const unsigned char * ek) {
   /* test = ByteEncode12(ByteDecode12(ek[0:384k])), compared with ek. */
   Poly f;
   unsigned char test[POLY_BYTES];
@@ -562,7 +565,7 @@ int mlkem768_check_ek(const unsigned char ek[GSEC_MLKEM768_EK_LEN]) {
   unsigned i;
   unsigned b;
 
-  for (i = 0; i < K; i++) {
+  for (i = 0; i < p->k; i++) {
     byte_decode(&f, ek + i * POLY_BYTES, 12);
     byte_encode(test, &f, 12);
     for (b = 0; b < POLY_BYTES; b++) {
@@ -572,12 +575,12 @@ int mlkem768_check_ek(const unsigned char ek[GSEC_MLKEM768_EK_LEN]) {
   return diff == 0;
 }
 
-int mlkem768_check_dk(const unsigned char dk[GSEC_MLKEM768_DK_LEN]) {
+int mlkem_check_dk(const MlkemParams * p, const unsigned char * dk) {
   unsigned char test[32];
   GSEC_Result same;
 
-  sha3_256(dk + EK_PKE, GSEC_MLKEM768_EK_LEN, test);
-  same = gsec_equal(test, dk + EK_PKE + GSEC_MLKEM768_EK_LEN, sizeof test);
+  sha3_256(dk + PKE_BYTES(p), p->ek_len, test);
+  same = gsec_equal(test, dk + PKE_BYTES(p) + p->ek_len, sizeof test);
   return same == GSEC_OK;
 }
 
@@ -600,25 +603,25 @@ static int touches(const void * out, size_t n, const void * in, size_t in_n) {
   return out != NULL && in != NULL && gsec_ranges_overlap(out, n, in, in_n);
 }
 
-GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
+static GSEC_Result mlkem_keygen(const MlkemParams * p, void * ek, void * dk) {
   unsigned char dz[64];
   GSEC_Result result;
 
   if (ek == NULL || dk == NULL ||
-      gsec_ranges_overlap(ek, GSEC_MLKEM768_EK_LEN, dk, GSEC_MLKEM768_DK_LEN)) {
-    wipe_out(ek, GSEC_MLKEM768_EK_LEN);
-    wipe_out(dk, GSEC_MLKEM768_DK_LEN);
+      gsec_ranges_overlap(ek, p->ek_len, dk, p->dk_len)) {
+    wipe_out(ek, p->ek_len);
+    wipe_out(dk, p->dk_len);
     return GSEC_ERR_INVALID;
   }
   /* d and z, 32 bytes each, in one draw. */
   result = gsec_random_bytes(dz, sizeof dz, NULL);
   if (result != GSEC_OK) {
     gsec_wipe(dz, sizeof dz);
-    gsec_wipe(ek, GSEC_MLKEM768_EK_LEN);
-    gsec_wipe(dk, GSEC_MLKEM768_DK_LEN);
+    gsec_wipe(ek, p->ek_len);
+    gsec_wipe(dk, p->dk_len);
     return result;
   }
-  mlkem768_keygen_internal(dz, dz + 32, (unsigned char *)ek,
+  mlkem_keygen_internal(p, dz, dz + 32, (unsigned char *)ek,
       (unsigned char *)dk);
   gsec_wipe(dz, sizeof dz);
   return GSEC_OK;
@@ -628,45 +631,45 @@ GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
  * and the refusal wipes only the outputs that overlap no input: a wipe
  * through an alias would destroy the caller's key. Once past the first
  * check no output overlaps an input, so every later failure wipes both. */
-GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
-    void * ss) {
+static GSEC_Result mlkem_encaps(const MlkemParams * p, const void * ek,
+    size_t ek_len, void * ct, void * ss) {
   /* The key checked is the key used (section 7.2): the caller's memory is
    * read once, into this copy, and both the check and the encryption read
    * the copy. */
-  unsigned char key[GSEC_MLKEM768_EK_LEN];
+  unsigned char key[MLKEM_MAX_EK_LEN];
   unsigned char m[32];
-  size_t ek_span = input_span(ek_len, GSEC_MLKEM768_EK_LEN);
-  int ct_in = touches(ct, GSEC_MLKEM768_CT_LEN, ek, ek_span);
-  int ss_in = touches(ss, GSEC_MLKEM768_SS_LEN, ek, ek_span);
+  size_t ek_span = input_span(ek_len, p->ek_len);
+  int ct_in = touches(ct, p->ct_len, ek, ek_span);
+  int ss_in = touches(ss, MLKEM_SS_LEN, ek, ek_span);
   GSEC_Result result;
 
   if (ek == NULL || ct == NULL || ss == NULL || ct_in || ss_in ||
-      gsec_ranges_overlap(ct, GSEC_MLKEM768_CT_LEN, ss, GSEC_MLKEM768_SS_LEN) ||
-      ek_len != GSEC_MLKEM768_EK_LEN) {
+      gsec_ranges_overlap(ct, p->ct_len, ss, MLKEM_SS_LEN) ||
+      ek_len != p->ek_len) {
     if (!ct_in) {
-      wipe_out(ct, GSEC_MLKEM768_CT_LEN);
+      wipe_out(ct, p->ct_len);
     }
     if (!ss_in) {
-      wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+      wipe_out(ss, MLKEM_SS_LEN);
     }
     return GSEC_ERR_INVALID;
   }
-  memcpy(key, ek, sizeof key);
-  if (!mlkem768_check_ek(key)) {
+  memcpy(key, ek, p->ek_len);
+  if (!mlkem_check_ek(p, key)) {
     gsec_wipe(key, sizeof key);
-    gsec_wipe(ct, GSEC_MLKEM768_CT_LEN);
-    gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
+    gsec_wipe(ct, p->ct_len);
+    gsec_wipe(ss, MLKEM_SS_LEN);
     return GSEC_ERR_CORRUPT;
   }
   result = gsec_random_bytes(m, sizeof m, NULL);
   if (result != GSEC_OK) {
     gsec_wipe(key, sizeof key);
     gsec_wipe(m, sizeof m);
-    gsec_wipe(ct, GSEC_MLKEM768_CT_LEN);
-    gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
+    gsec_wipe(ct, p->ct_len);
+    gsec_wipe(ss, MLKEM_SS_LEN);
     return result;
   }
-  mlkem768_encaps_internal(key, m, (unsigned char *)ss, (unsigned char *)ct);
+  mlkem_encaps_internal(p, key, m, (unsigned char *)ss, (unsigned char *)ct);
   gsec_wipe(key, sizeof key);
   gsec_wipe(m, sizeof m);
   return GSEC_OK;
@@ -674,25 +677,39 @@ GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
 
 /* The same rule: ss overlapping the key or the ciphertext is refused, and
  * then ss is left as it is, because it is the caller's key or ciphertext. */
-GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
-    const void * ct, size_t ct_len, void * ss) {
-  int ss_in = touches(ss, GSEC_MLKEM768_SS_LEN, dk,
-      input_span(dk_len, GSEC_MLKEM768_DK_LEN)) ||
-      touches(ss, GSEC_MLKEM768_SS_LEN, ct,
-      input_span(ct_len, GSEC_MLKEM768_CT_LEN));
+static GSEC_Result mlkem_decaps(const MlkemParams * p, const void * dk,
+    size_t dk_len, const void * ct, size_t ct_len, void * ss) {
+  int ss_in = touches(ss, MLKEM_SS_LEN, dk,
+      input_span(dk_len, p->dk_len)) ||
+      touches(ss, MLKEM_SS_LEN, ct,
+      input_span(ct_len, p->ct_len));
 
   if (dk == NULL || ct == NULL || ss == NULL || ss_in ||
-      ct_len != GSEC_MLKEM768_CT_LEN || dk_len != GSEC_MLKEM768_DK_LEN) {
+      ct_len != p->ct_len || dk_len != p->dk_len) {
     if (!ss_in) {
-      wipe_out(ss, GSEC_MLKEM768_SS_LEN);
+      wipe_out(ss, MLKEM_SS_LEN);
     }
     return GSEC_ERR_INVALID;
   }
-  if (!mlkem768_check_dk((const unsigned char *)dk)) {
-    gsec_wipe(ss, GSEC_MLKEM768_SS_LEN);
+  if (!mlkem_check_dk(p, (const unsigned char *)dk)) {
+    gsec_wipe(ss, MLKEM_SS_LEN);
     return GSEC_ERR_CORRUPT;
   }
-  mlkem768_decaps_internal((const unsigned char *)dk,
+  mlkem_decaps_internal(p, (const unsigned char *)dk,
       (const unsigned char *)ct, (unsigned char *)ss);
   return GSEC_OK;
+}
+
+GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
+  return mlkem_keygen(&mlkem768_params, ek, dk);
+}
+
+GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
+    void * ss) {
+  return mlkem_encaps(&mlkem768_params, ek, ek_len, ct, ss);
+}
+
+GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
+    const void * ct, size_t ct_len, void * ss) {
+  return mlkem_decaps(&mlkem768_params, dk, dk_len, ct, ct_len, ss);
 }

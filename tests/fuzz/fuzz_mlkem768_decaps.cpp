@@ -74,8 +74,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
 
   std::memset(seeds, 0, sizeof seeds);
   std::memcpy(seeds, data, size < 96 ? size : 96);
-  mlkem768_keygen_internal(seeds, seeds + 32, ek, dk);
-  mlkem768_encaps_internal(ek, seeds + 64, key, honest);
+  mlkem_keygen_internal(&mlkem768_params, seeds, seeds + 32, ek, dk);
+  mlkem_encaps_internal(&mlkem768_params, ek, seeds + 64, key, honest);
   if (gsec_mlkem768_decaps(dk, sizeof dk, honest, sizeof honest, got) !=
       GSEC_OK || !mlkem_decaps_same(got, key, sizeof key)) {
     __builtin_trap();

@@ -110,7 +110,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     return 0;
   }
   bool ok = mlkem_ek_in_range(ek);
-  if (mlkem768_check_ek(ek) != (ok ? 1 : 0)) {
+  if (mlkem_check_ek(&mlkem768_params, ek) != (ok ? 1 : 0)) {
     __builtin_trap();
   }
   if (!ok) {
@@ -128,7 +128,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   if (!drew) {
     __builtin_trap();
   }
-  mlkem768_encaps_internal(ek, m, want_ss, want_ct);
+  mlkem_encaps_internal(&mlkem768_params, ek, m, want_ss, want_ct);
   if (gsec_equal(ct, want_ct, sizeof ct) != GSEC_OK ||
       gsec_equal(ss, want_ss, sizeof ss) != GSEC_OK) {
     __builtin_trap();

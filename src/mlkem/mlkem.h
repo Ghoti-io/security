@@ -21,14 +21,14 @@
 /**
  * @file
  *
- * The parts of ML-KEM-768 a test reaches and a caller does not.
+ * The parts of ML-KEM a test reaches and a caller does not.
  *
  * FIPS 203 section 3.3: the deterministic functions of section 6 are for
  * testing, and the module draws the randomness. These are hidden in the
  * shared library and are not declared in any public header; the unit tests,
  * the constant-time gate and the oracle's helper reach them through the static
  * archive, which is how the ACVP key-generation and encapsulation vectors run.
- * None of them checks its input: the public functions in mlkem768.c do.
+ * None of them checks its input: the public functions in mlkem.c do.
  */
 
 #ifndef GHOTI_IO_GSEC_MLKEM_H
@@ -38,9 +38,29 @@
 
 #include "../core/internal_names.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define MLKEM_Q 3329u
+/** The shared secret's length, the same in every set. */
+#define MLKEM_SS_LEN 32u
+/** The largest set's k and lengths, which size the arrays. */
+#define MLKEM_MAX_K 3u
+#define MLKEM_MAX_EK_LEN 1184u
+#define MLKEM_MAX_DK_LEN 2400u
+#define MLKEM_MAX_CT_LEN 1088u
+
+/** One row of FIPS 203 table 2, with the lengths of table 3. */
+typedef struct MlkemParams {
+  unsigned k;
+  unsigned du;
+  unsigned dv;
+  size_t ek_len;   /**< 384k + 32. */
+  size_t dk_len;   /**< 768k + 96. */
+  size_t ct_len;   /**< 32(du k + dv). */
+} MlkemParams;
+
+extern const MlkemParams mlkem768_params;
 
 /** zeta^BitRev7(i) mod q, and zeta^(2 BitRev7(i) + 1) mod q, for i from 0 to
  *  127 (FIPS 203 appendix A). Exposed so a test can derive them again. */
@@ -57,17 +77,18 @@ void mlkem_ntt(uint16_t f[256]);
 void mlkem_invntt(uint16_t f[256]);
 
 /** Algorithm 16. */
-void mlkem768_keygen_internal(const unsigned char d[32],
-    const unsigned char z[32], unsigned char ek[1184], unsigned char dk[2400]);
+void mlkem_keygen_internal(const MlkemParams * p, const unsigned char d[32],
+    const unsigned char z[32], unsigned char * ek, unsigned char * dk);
 /** Algorithm 17. The outputs may overlap ek, not each other. */
-void mlkem768_encaps_internal(const unsigned char ek[1184],
-    const unsigned char m[32], unsigned char key[32], unsigned char c[1088]);
+void mlkem_encaps_internal(const MlkemParams * p, const unsigned char * ek,
+    const unsigned char m[32], unsigned char key[32], unsigned char * c);
 /** Algorithm 18. The output may overlap either input. */
-void mlkem768_decaps_internal(const unsigned char dk[2400],
-    const unsigned char c[1088], unsigned char key[32]);
-/** Section 7.2's modulus check: 1 when ek[0:1152] passes. */
-int mlkem768_check_ek(const unsigned char ek[1184]);
-/** Section 7.3's hash check: 1 when H(dk[1152:2336]) is dk[2336:2368]. */
-int mlkem768_check_dk(const unsigned char dk[2400]);
+void mlkem_decaps_internal(const MlkemParams * p, const unsigned char * dk,
+    const unsigned char * c, unsigned char key[32]);
+/** Section 7.2's modulus check: 1 when ek[0:384k] passes. */
+int mlkem_check_ek(const MlkemParams * p, const unsigned char * ek);
+/** Section 7.3's hash check: 1 when H(dk[384k:768k+32]) is
+ *  dk[768k+32:768k+64]. */
+int mlkem_check_dk(const MlkemParams * p, const unsigned char * dk);
 
 #endif /* GHOTI_IO_GSEC_MLKEM_H */

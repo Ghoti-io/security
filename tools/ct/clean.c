@@ -337,10 +337,10 @@ int main(void) {
 
     memset(seed, 0x6b, sizeof seed);
     gsec_poison(seed, sizeof seed);
-    mlkem768_keygen_internal(seed, seed + 32, ek, dk);
+    mlkem_keygen_internal(&mlkem768_params, seed, seed + 32, ek, dk);
     gsec_unpoison(ek, sizeof ek);
     gsec_poison(seed, 32);
-    mlkem768_encaps_internal(ek, seed, key, ct);
+    mlkem_encaps_internal(&mlkem768_params, ek, seed, key, ct);
     gsec_unpoison(ct, sizeof ct);
     gsec_wipe(key, sizeof key);
     for (pass = 0; pass < 2; pass++) {

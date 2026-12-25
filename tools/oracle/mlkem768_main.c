@@ -80,7 +80,7 @@ int main(int argc, char ** argv) {
     if (!exact_hex(argv[2], seed, sizeof seed)) {
       return 1;
     }
-    mlkem768_keygen_internal(seed, seed + 32, ek, dk);
+    mlkem_keygen_internal(&mlkem768_params, seed, seed + 32, ek, dk);
     put_hex(ek, sizeof ek);
     put_hex(dk, sizeof dk);
     gsec_wipe(seed, sizeof seed);
@@ -96,10 +96,10 @@ int main(int argc, char ** argv) {
       return strspn(argv[2], "0123456789abcdefABCDEF") == strlen(argv[2]) &&
           strlen(argv[2]) % 2u == 0 ? 1 : 2;
     }
-    if (!mlkem768_check_ek(ek)) {
+    if (!mlkem_check_ek(&mlkem768_params, ek)) {
       return 4;
     }
-    mlkem768_encaps_internal(ek, m, key, ct);
+    mlkem_encaps_internal(&mlkem768_params, ek, m, key, ct);
     put_hex(ct, sizeof ct);
     put_hex(key, sizeof key);
     gsec_wipe(key, sizeof key);

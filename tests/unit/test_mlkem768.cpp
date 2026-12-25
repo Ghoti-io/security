@@ -97,7 +97,8 @@ Counts run(const std::string & file, const std::string & primitive) {
       Bytes z = gsectest::vec_bytes(c, "z");
       Bytes ek(kEk);
       Bytes dk(kDk);
-      mlkem768_keygen_internal(d.data(), z.data(), ek.data(), dk.data());
+      mlkem_keygen_internal(&mlkem768_params,
+          d.data(), z.data(), ek.data(), dk.data());
       EXPECT_EQ(ek, gsectest::vec_bytes(c, "ek"));
       EXPECT_EQ(dk, gsectest::vec_bytes(c, "dk"));
       n.keygen++;
@@ -106,8 +107,9 @@ Counts run(const std::string & file, const std::string & primitive) {
       Bytes m = gsectest::vec_bytes(c, "m");
       Bytes key(kSs);
       Bytes ct(kCt);
-      EXPECT_EQ(mlkem768_check_ek(ek.data()), 1);
-      mlkem768_encaps_internal(ek.data(), m.data(), key.data(), ct.data());
+      EXPECT_EQ(mlkem_check_ek(&mlkem768_params, ek.data()), 1);
+      mlkem_encaps_internal(&mlkem768_params,
+          ek.data(), m.data(), key.data(), ct.data());
       EXPECT_EQ(ct, gsectest::vec_bytes(c, "c"));
       EXPECT_EQ(key, gsectest::vec_bytes(c, "k"));
       n.encaps++;
@@ -122,13 +124,14 @@ Counts run(const std::string & file, const std::string & primitive) {
         Bytes z = gsectest::vec_bytes(c, "z");
         Bytes ek(kEk);
         Bytes made(kDk);
-        mlkem768_keygen_internal(d.data(), z.data(), ek.data(), made.data());
+        mlkem_keygen_internal(&mlkem768_params,
+            d.data(), z.data(), ek.data(), made.data());
         EXPECT_EQ(ek, gsectest::vec_bytes(c, "ek"));
         EXPECT_EQ(made, dk);
         n.seeded++;
       }
       Bytes key(kSs);
-      mlkem768_decaps_internal(dk.data(), ct.data(), key.data());
+      mlkem_decaps_internal(&mlkem768_params, dk.data(), ct.data(), key.data());
       EXPECT_EQ(key, want);
       Bytes pub(kSs, 0xee);
       EXPECT_EQ(gsec_mlkem768_decaps(dk.data(), dk.size(), ct.data(),
@@ -142,7 +145,7 @@ Counts run(const std::string & file, const std::string & primitive) {
     } else if (kind == "ek-check") {
       Bytes ek = gsectest::vec_bytes(c, "ek");
       bool ok = c.one("expect") == "ok";
-      EXPECT_EQ(mlkem768_check_ek(ek.data()), ok ? 1 : 0);
+      EXPECT_EQ(mlkem_check_ek(&mlkem768_params, ek.data()), ok ? 1 : 0);
       Bytes ct(kCt, 0xee);
       Bytes ss(kSs, 0xee);
       EXPECT_EQ(gsec_mlkem768_encaps(ek.data(), ek.size(), ct.data(),
@@ -155,7 +158,7 @@ Counts run(const std::string & file, const std::string & primitive) {
     } else if (kind == "dk-check") {
       Bytes dk = gsectest::vec_bytes(c, "dk");
       bool ok = c.one("expect") == "ok";
-      EXPECT_EQ(mlkem768_check_dk(dk.data()), ok ? 1 : 0);
+      EXPECT_EQ(mlkem_check_dk(&mlkem768_params, dk.data()), ok ? 1 : 0);
       Bytes ct(kCt, 0x42);
       Bytes ss(kSs, 0xee);
       EXPECT_EQ(gsec_mlkem768_decaps(dk.data(), dk.size(), ct.data(),
@@ -188,8 +191,10 @@ struct Fixture {
         x = static_cast<unsigned char>(gen());
       }
     }
-    mlkem768_keygen_internal(d.data(), z.data(), ek.data(), dk.data());
-    mlkem768_encaps_internal(ek.data(), m.data(), key.data(), ct.data());
+    mlkem_keygen_internal(&mlkem768_params,
+        d.data(), z.data(), ek.data(), dk.data());
+    mlkem_encaps_internal(&mlkem768_params,
+        ek.data(), m.data(), key.data(), ct.data());
   }
 };
 
@@ -399,7 +404,7 @@ TEST(Mlkem768, ModulusCheckRefusesEachCoefficient) {
       GSEC_Result want = v < kQ ? GSEC_OK : GSEC_ERR_CORRUPT;
       ASSERT_EQ(gsec_mlkem768_encaps(ek.data(), kEk, ct.data(), ss.data()),
           want) << "coefficient " << i << " = " << v;
-      ASSERT_EQ(mlkem768_check_ek(ek.data()), v < kQ ? 1 : 0)
+      ASSERT_EQ(mlkem_check_ek(&mlkem768_params, ek.data()), v < kQ ? 1 : 0)
           << "coefficient " << i << " = " << v;
       if (want != GSEC_OK) {
         ASSERT_TRUE(all_zero(ct.data(), kCt));
@@ -433,7 +438,7 @@ TEST(Mlkem768, HashCheckCoversTheEncapsulationKey) {
     Bytes ss(kSs, 0xee);
     ASSERT_EQ(gsec_mlkem768_decaps(dk.data(), kDk, f.ct.data(), kCt,
         ss.data()), GSEC_ERR_CORRUPT) << "byte " << at;
-    ASSERT_EQ(mlkem768_check_dk(dk.data()), 0) << "byte " << at;
+    ASSERT_EQ(mlkem_check_dk(&mlkem768_params, dk.data()), 0) << "byte " << at;
     ASSERT_TRUE(all_zero(ss.data(), kSs));
     refused++;
   }
@@ -442,7 +447,7 @@ TEST(Mlkem768, HashCheckCoversTheEncapsulationKey) {
   for (unsigned bit = 0; bit < 8; bit++) {
     Bytes dk = f.dk;
     dk[2367] ^= static_cast<unsigned char>(1u << bit);
-    EXPECT_EQ(mlkem768_check_dk(dk.data()), 0) << "bit " << bit;
+    EXPECT_EQ(mlkem_check_dk(&mlkem768_params, dk.data()), 0) << "bit " << bit;
   }
   /* A stale hash: another key pair's ek and hash, with this ek put back. */
   {
@@ -457,7 +462,7 @@ TEST(Mlkem768, HashCheckCoversTheEncapsulationKey) {
     /* And the reverse: the other ek with this hash. */
     dk = f.dk;
     std::copy(other.ek.begin(), other.ek.end(), dk.begin() + 1152);
-    EXPECT_EQ(mlkem768_check_dk(dk.data()), 0);
+    EXPECT_EQ(mlkem_check_dk(&mlkem768_params, dk.data()), 0);
   }
   for (size_t at : {size_t(0), size_t(1151), size_t(2368), size_t(2399)}) {
     Bytes dk = f.dk;
@@ -728,7 +733,7 @@ TEST(Mlkem768, TheKeyCheckedIsTheKeyUsed) {
   ASSERT_NE(ek, f.ek) << "the hook did not change the key";
   EXPECT_EQ(ct, f.ct);
   EXPECT_EQ(ss, f.key);
-  EXPECT_EQ(mlkem768_check_ek(ek.data()), 0);
+  EXPECT_EQ(mlkem_check_ek(&mlkem768_params, ek.data()), 0);
 }
 
 TEST(Mlkem768, GeneratorFailureWipesEveryOutput) {
@@ -880,11 +885,13 @@ void one_call(void * arg) {
   static unsigned char key[kSs];
   switch (r->call) {
   case 0:
-    mlkem768_keygen_internal(r->f->d.data(), r->f->z.data(), ek, dk);
+    mlkem_keygen_internal(&mlkem768_params,
+        r->f->d.data(), r->f->z.data(), ek, dk);
     r->ok = true;
     break;
   case 1:
-    mlkem768_encaps_internal(r->f->ek.data(), r->f->m.data(), key, ct);
+    mlkem_encaps_internal(&mlkem768_params,
+        r->f->ek.data(), r->f->m.data(), key, ct);
     r->ok = true;
     break;
   case 2:

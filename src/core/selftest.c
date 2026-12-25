@@ -1626,7 +1626,7 @@ GSEC_Result gsec_selftest(void) {
     unsigned char rejected[GSEC_MLKEM768_SS_LEN];
     Sha3 j;
 
-    mlkem768_keygen_internal(d, z, ek, dk);
+    mlkem_keygen_internal(&mlkem768_params, d, z, ek, dk);
     sha3_256(ek, sizeof ek, digest);
     result = gsec_equal(digest, ek_digest, sizeof digest);
     if (result == GSEC_OK) {
@@ -1635,7 +1635,7 @@ GSEC_Result gsec_selftest(void) {
     }
     if (result == GSEC_OK) {
       /* m is z: any 32 bytes will do. */
-      mlkem768_encaps_internal(ek, z, key, ct);
+      mlkem_encaps_internal(&mlkem768_params, ek, z, key, ct);
       result = gsec_mlkem768_decaps(dk, sizeof dk, ct, sizeof ct, back);
     }
     if (result == GSEC_OK) {
