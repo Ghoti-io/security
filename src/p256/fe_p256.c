@@ -43,17 +43,9 @@ static const gsec_mont P = {
    UINT64_C(0xffffffffffffffff), UINT64_C(0x00000000fffffffe)}
 };
 
-const fe_p256 FE_P256_A = {{
-    UINT64_C(0xfffffffffffffffc), UINT64_C(0x00000003ffffffff),
-    UINT64_C(0x0000000000000000), UINT64_C(0xfffffffc00000004)}};
-
 const fe_p256 FE_P256_B = {{
     UINT64_C(0xd89cdf6229c4bddf), UINT64_C(0xacf005cd78843090),
     UINT64_C(0xe5a220abf7212ed6), UINT64_C(0xdc30061d04874834)}};
-
-const fe_p256 FE_P256_B3 = {{
-    UINT64_C(0x89d69e267d4e399f), UINT64_C(0x06d01166698c91b2),
-    UINT64_C(0xb0e66203e5638c84), UINT64_C(0x949012590d95d89c)}};
 
 void fe_p256_add(fe_p256 * o, const fe_p256 * a, const fe_p256 * b) {
   gsec_mont_add(o->v, a->v, b->v, &P, N);

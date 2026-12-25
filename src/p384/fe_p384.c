@@ -46,20 +46,10 @@ static const gsec_mont P = {
    UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000)}
 };
 
-const fe_p384 FE_P384_A = {{
-    UINT64_C(0x00000003fffffffc), UINT64_C(0xfffffffc00000000),
-    UINT64_C(0xfffffffffffffffb), UINT64_C(0xffffffffffffffff),
-    UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff)}};
-
 const fe_p384 FE_P384_B = {{
     UINT64_C(0x081188719d412dcc), UINT64_C(0xf729add87a4c32ec),
     UINT64_C(0x77f2209b1920022e), UINT64_C(0xe3374bee94938ae2),
     UINT64_C(0xb62b21f41f022094), UINT64_C(0xcd08114b604fbff9)}};
-
-const fe_p384 FE_P384_B3 = {{
-    UINT64_C(0x18349952d7c38966), UINT64_C(0xe57d098b6ee498c4),
-    UINT64_C(0x67d661d14b60068e), UINT64_C(0xa9a5e3cbbdbaa0a7),
-    UINT64_C(0x228165dc5d0661be), UINT64_C(0x671833e220ef3fed)}};
 
 void fe_p384_add(fe_p384 * o, const fe_p384 * a, const fe_p384 * b) {
   gsec_mont_add(o->v, a->v, b->v, &P, N);

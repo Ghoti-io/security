@@ -51,8 +51,6 @@ int fe_p384_from_bytes(fe_p384 * o, const unsigned char s[48]);
 void fe_p384_to_bytes(unsigned char out[48], const fe_p384 * n);
 void fe_p384_set_u32(fe_p384 * o, uint32_t x);
 
-extern const fe_p384 FE_P384_A;
 extern const fe_p384 FE_P384_B;
-extern const fe_p384 FE_P384_B3;
 
 #endif /* GHOTI_IO_GSEC_FE_P384_H */

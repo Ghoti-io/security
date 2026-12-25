@@ -34,6 +34,7 @@
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../ec/burn.h"
 #include "../p256/p256_point.h"
 #include "../p256/sc_p256.h"
 
@@ -102,5 +103,6 @@ GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer, void * out) {
   gsec_wipe(&point, sizeof point);
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
+  ec_burn();
   return result;
 }

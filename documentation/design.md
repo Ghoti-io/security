@@ -551,8 +551,9 @@ Every implementation in this library is its own. Three of them use a published
 representation, and the files say so: the sixteen-limb form of the field modulo
 2^255 - 19 is the one in TweetNaCl (Bernstein, van Gastel, Janssen, Lange,
 Schwabe, Smetsers; public domain), Poly1305's five 26-bit limbs are those of
-poly1305-donna (Moon; public domain), and P-256 and P-384 add points by the
-complete formulas of Renes, Costello and Batina (EUROCRYPT 2016, algorithm 1).
+poly1305-donna (Moon; public domain), and P-256 and P-384 add and double points
+by the complete formulas of Renes, Costello and Batina (EUROCRYPT 2016,
+algorithms 4 to 6, for a = -3).
 The fields and scalar fields of P-256 and P-384 are 64-bit limbs in the
 Montgomery form, multiplied and squared as Koç, Acar and Kaliski describe
 ("Analyzing and comparing Montgomery multiplication algorithms", IEEE Micro,

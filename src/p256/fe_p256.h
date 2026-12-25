@@ -51,8 +51,6 @@ int fe_p256_from_bytes(fe_p256 * o, const unsigned char s[32]);
 void fe_p256_to_bytes(unsigned char out[32], const fe_p256 * n);
 void fe_p256_set_u32(fe_p256 * o, uint32_t x);
 
-extern const fe_p256 FE_P256_A;
 extern const fe_p256 FE_P256_B;
-extern const fe_p256 FE_P256_B3;
 
 #endif /* GHOTI_IO_GSEC_FE_P256_H */

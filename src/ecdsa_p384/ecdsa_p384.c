@@ -36,6 +36,7 @@
 #include <ghoti.io/security/sha384.h>
 
 #include "../ecdsa/rfc6979.h"
+#include "../ec/burn.h"
 #include "../p384/p384_point.h"
 #include "../p384/sc_p384.h"
 
@@ -163,7 +164,6 @@ GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
     sc_p384 sum;
     sc_p384 kinv;
     sc_p384 neg;
-    p384_point base;
     p384_point R;
     fe_p384 x;
     fe_p384 y;
@@ -174,8 +174,7 @@ GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
       break;
     }
     if (scalar_ok(kb, &k)) {
-      p384_point_base(&base);
-      p384_scalarmult_proj(&R, kb, &base);
+      p384_scalarmult_base_proj(&R, kb);
       if (p384_point_affine(&x, &y, &R)) {
         fe_p384_to_bytes(rb, &x);
         sc_p384_reduce_bytes(&r, rb);
@@ -203,7 +202,6 @@ GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
       gsec_wipe(&sum, sizeof sum);
       gsec_wipe(&kinv, sizeof kinv);
       gsec_wipe(&neg, sizeof neg);
-      gsec_wipe(&base, sizeof base);
       gsec_wipe(&R, sizeof R);
       gsec_wipe(&x, sizeof x);
       gsec_wipe(&y, sizeof y);
@@ -225,6 +223,8 @@ GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
   gsec_wipe(&nonce, sizeof nonce);
   gsec_wipe(&d, sizeof d);
   gsec_wipe(&e, sizeof e);
+  /* The scalar arithmetic left the nonce's inverse in its frames. */
+  ec_burn();
   return result;
 }
 
@@ -262,7 +262,6 @@ GSEC_Result gsec_ecdsa_p384_verify_digest(const void * pub,
   sc_p384 u1;
   sc_p384 u2;
   sc_p384 rx;
-  p384_point base;
   p384_point Q;
   p384_point p1;
   p384_point p2;
@@ -285,8 +284,7 @@ GSEC_Result gsec_ecdsa_p384_verify_digest(const void * pub,
   sc_p384_mul(&u2, &r, &w);
   sc_p384_to_bytes(u1b, &u1);
   sc_p384_to_bytes(u2b, &u2);
-  p384_point_base(&base);
-  p384_scalarmult_proj(&p1, u1b, &base);
+  p384_scalarmult_base_proj(&p1, u1b);
   p384_scalarmult_proj(&p2, u2b, &Q);
   p384_point_add(&sum, &p1, &p2);
   if (!p384_point_affine(&x, &y, &sum)) {

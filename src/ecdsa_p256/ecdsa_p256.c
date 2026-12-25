@@ -36,6 +36,7 @@
 #include <ghoti.io/security/sha256.h>
 
 #include "../ecdsa/rfc6979.h"
+#include "../ec/burn.h"
 #include "../p256/p256_point.h"
 #include "../p256/sc_p256.h"
 
@@ -163,7 +164,6 @@ GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
     sc_p256 sum;
     sc_p256 kinv;
     sc_p256 neg;
-    p256_point base;
     p256_point R;
     fe_p256 x;
     fe_p256 y;
@@ -174,8 +174,7 @@ GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
       break;
     }
     if (scalar_ok(kb, &k)) {
-      p256_point_base(&base);
-      p256_scalarmult_proj(&R, kb, &base);
+      p256_scalarmult_base_proj(&R, kb);
       if (p256_point_affine(&x, &y, &R)) {
         fe_p256_to_bytes(rb, &x);
         sc_p256_reduce_bytes(&r, rb);
@@ -203,7 +202,6 @@ GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
       gsec_wipe(&sum, sizeof sum);
       gsec_wipe(&kinv, sizeof kinv);
       gsec_wipe(&neg, sizeof neg);
-      gsec_wipe(&base, sizeof base);
       gsec_wipe(&R, sizeof R);
       gsec_wipe(&x, sizeof x);
       gsec_wipe(&y, sizeof y);
@@ -225,6 +223,8 @@ GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
   gsec_wipe(&nonce, sizeof nonce);
   gsec_wipe(&d, sizeof d);
   gsec_wipe(&e, sizeof e);
+  /* The scalar arithmetic left the nonce's inverse in its frames. */
+  ec_burn();
   return result;
 }
 
@@ -262,7 +262,6 @@ GSEC_Result gsec_ecdsa_p256_verify_digest(const void * pub,
   sc_p256 u1;
   sc_p256 u2;
   sc_p256 rx;
-  p256_point base;
   p256_point Q;
   p256_point p1;
   p256_point p2;
@@ -285,8 +284,7 @@ GSEC_Result gsec_ecdsa_p256_verify_digest(const void * pub,
   sc_p256_mul(&u2, &r, &w);
   sc_p256_to_bytes(u1b, &u1);
   sc_p256_to_bytes(u2b, &u2);
-  p256_point_base(&base);
-  p256_scalarmult_proj(&p1, u1b, &base);
+  p256_scalarmult_base_proj(&p1, u1b);
   p256_scalarmult_proj(&p2, u2b, &Q);
   p256_point_add(&sum, &p1, &p2);
   if (!p256_point_affine(&x, &y, &sum)) {

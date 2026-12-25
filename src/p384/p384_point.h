@@ -21,9 +21,9 @@
 /**
  * @file
  *
- * P-384 points in projective coordinates. Addition is the complete formula,
- * so the identity and doubling need no special case. A secret scalar
- * selects the sum with a mask.
+ * P-384 points in projective coordinates, (X, Y, Z) for (X / Z, Y / Z), with
+ * (0, 1, 0) the identity. A secret scalar is safe to give to every function
+ * here; src/ec/point.h says why.
  */
 
 #ifndef GHOTI_IO_GSEC_P384_POINT_H
@@ -41,11 +41,23 @@ typedef struct {
   fe_p384 z;
 } p384_point;
 
+/** A point that is not the identity, as (x, y). */
+typedef struct {
+  fe_p384 x;
+  fe_p384 y;
+} p384_affine;
+
+/** (j + 1) 2^(5 i) G. */
+extern const p384_affine P384_COMB[77][16];
+
+/** 0 unless the bytes are x then y of a point on the curve. */
 int p384_point_decode(p384_point * p, const unsigned char xy[96]);
-void p384_point_base(p384_point * p);
 void p384_point_add(p384_point * o, const p384_point * a, const p384_point * b);
 void p384_scalarmult_proj(p384_point * out, const unsigned char scalar[48],
     const p384_point * base);
+void p384_scalarmult_base_proj(p384_point * out,
+    const unsigned char scalar[48]);
+/** 0, and zeros, for the identity. */
 int p384_point_affine(fe_p384 * x_out, fe_p384 * y_out, const p384_point * p);
 int p384_scalarmult(fe_p384 * x_out, fe_p384 * y_out,
     const unsigned char scalar[48], const p384_point * base);
