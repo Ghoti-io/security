@@ -62,6 +62,15 @@ const unsigned keccak_rho_offsets[25] = {
   18, 2, 61, 56, 14,
 };
 
+/* The steps below are loops over the lanes, as the standard writes them. Each
+ * has a fixed count, and unrolling them lets the compiler fold the offsets and
+ * the reductions modulo 5 into the code. */
+#if defined(__GNUC__) || defined(__clang__)
+#define UNROLL _Pragma("GCC unroll 25")
+#else
+#define UNROLL
+#endif
+
 static uint64_t rotl(uint64_t v, unsigned n) {
   /* n is a constant from the table, and 0 must not shift by 64. */
   return (v << n) | (v >> ((64u - n) & 63u));
@@ -77,19 +86,25 @@ void keccak_f1600(uint64_t a[25]) {
 
   for (round = 0; round < 24; round++) {
     /* theta */
+    UNROLL
     for (x = 0; x < 5; x++) {
       c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
     }
+    UNROLL
     for (x = 0; x < 5; x++) {
       d[x] = c[(x + 4u) % 5u] ^ rotl(c[(x + 1u) % 5u], 1);
     }
+    UNROLL
     for (y = 0; y < 25; y += 5) {
+      UNROLL
       for (x = 0; x < 5; x++) {
         a[y + x] ^= d[x];
       }
     }
     /* rho, then pi: A'[x, y] = A[(x + 3y) mod 5, x]. */
+    UNROLL
     for (y = 0; y < 5; y++) {
+      UNROLL
       for (x = 0; x < 5; x++) {
         unsigned from = (x + 3u * y) % 5u + 5u * x;
 
@@ -97,7 +112,9 @@ void keccak_f1600(uint64_t a[25]) {
       }
     }
     /* chi */
+    UNROLL
     for (y = 0; y < 25; y += 5) {
+      UNROLL
       for (x = 0; x < 5; x++) {
         a[y + x] = b[y + x] ^ (~b[y + (x + 1u) % 5u] & b[y + (x + 2u) % 5u]);
       }
