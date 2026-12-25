@@ -271,7 +271,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
-	check-depfiles check-analyzer check-foundation check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
+	check-depfiles check-analyzer check-foundation check-ec-vectors check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
@@ -390,7 +390,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0
-.PHONY: check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
+.PHONY: check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
@@ -578,6 +578,9 @@ check-mirror: ## Fail if a P-384 file is not its P-256 file renamed
 
 check-sbox: ## Fail if the AES circuits are not what their generator writes
 	@python3 tools/gen-aes-sbox.py --check
+
+check-ec-vectors: ## Fail if the elliptic-curve edge vectors are not what their generator writes
+	@python3 tools/gen-ec-vectors.py --check
 
 check-foundation: ## Fail if the registry, the manifest, or the oracle pins disagree
 	@python3 tools/check_foundation.py

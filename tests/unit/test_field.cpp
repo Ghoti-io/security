@@ -117,82 +117,252 @@ struct Edges {
   }
 };
 
-template <typename T, size_t N>
-T load(const Num & a) {
-  T t;
-  for (size_t i = 0; i < N; i++) {
-    t.v[i] = a[i];
+constexpr size_t kBytes = sizeof(uint32_t);
+
+std::vector<unsigned char> big_endian(const Num & a) {
+  std::vector<unsigned char> out(a.size() * kBytes);
+  for (size_t i = 0; i < out.size(); i++) {
+    out[out.size() - 1 - i] =
+        static_cast<unsigned char>(a[i / kBytes] >> (8 * (i % kBytes)));
   }
-  return t;
+  return out;
 }
 
-template <typename T, size_t N>
-Num unload(const T & t) {
-  return Num(t.v, t.v + N);
+Num from_big_endian(const std::vector<unsigned char> & b) {
+  Num r(b.size() / kBytes, 0);
+  for (size_t i = 0; i < b.size(); i++) {
+    r[i / kBytes] |= static_cast<uint32_t>(b[b.size() - 1 - i])
+        << (8 * (i % kBytes));
+  }
+  return r;
 }
 
-template <typename T, size_t N, typename F>
-void multiply(const Num & m, F mul) {
+/* The values a reduction is most likely to get wrong: the ends of the range,
+ * and both sides of every power of two, which crosses every limb boundary
+ * of any width. */
+std::vector<Num> boundaries(const Num & m) {
+  std::vector<Num> out;
+  Num zero(m.size(), 0);
+  Num one = zero;
+  one[0] = 1;
+  out.push_back(zero);
+  out.push_back(one);
+  Num v = m;
+  for (int i = 0; i < 3; i++) {
+    sub_in(v, one);
+    out.push_back(v);
+  }
+  for (size_t bit = 1; bit < m.size() * 32; bit++) {
+    Num p = zero;
+    p[bit / 32] = 1u << (bit % 32);
+    if (!less(p, m)) {
+      continue;
+    }
+    out.push_back(p);
+    Num below = p;
+    sub_in(below, one);
+    out.push_back(below);
+    out.push_back(add_mod(zero, add_mod(p, one, m), m));
+    Num top = m;
+    sub_in(top, p);
+    out.push_back(top);
+  }
+  return out;
+}
+
+/* A field or a scalar field, through bytes, so that nothing here depends on
+ * how an element is held. */
+struct Field {
+  const Num & m;
+  Num (*mul)(const Num &, const Num &);
+  Num (*add)(const Num &, const Num &);
+  Num (*sub)(const Num &, const Num &);
+  Num (*inv)(const Num &);
+};
+
+#define GSEC_FIELD(NAME, TYPE, LOAD) \
+  struct NAME { \
+    static TYPE load(const Num & a) { \
+      TYPE t; \
+      LOAD(&t, big_endian(a).data()); \
+      return t; \
+    } \
+    static Num store(const TYPE & t, size_t limbs) { \
+      std::vector<unsigned char> b(limbs * kBytes); \
+      TYPE##_to_bytes(b.data(), &t); \
+      return from_big_endian(b); \
+    } \
+    static Num mul(const Num & a, const Num & b) { \
+      TYPE x = load(a), y = load(b), z; \
+      TYPE##_mul(&z, &x, &y); \
+      return store(z, a.size()); \
+    } \
+    static Num add(const Num & a, const Num & b) { \
+      TYPE x = load(a), y = load(b); \
+      TYPE##_add(&x, &x, &y); \
+      return store(x, a.size()); \
+    } \
+    static Num sub(const Num & a, const Num & b) { \
+      TYPE x = load(a), y = load(b); \
+      TYPE##_sub(&y, &x, &y); \
+      return store(y, a.size()); \
+    } \
+    static Num inv(const Num & a) { \
+      TYPE x = load(a); \
+      TYPE##_inv(&x, &x); \
+      return store(x, a.size()); \
+    } \
+    /* Squaring, with the output over both inputs. */ \
+    static Num square(const Num & a) { \
+      TYPE x = load(a); \
+      TYPE##_mul(&x, &x, &x); \
+      return store(x, a.size()); \
+    } \
+  };
+
+GSEC_FIELD(Fe256, fe_p256, fe_p256_from_bytes)
+GSEC_FIELD(Fe384, fe_p384, fe_p384_from_bytes)
+GSEC_FIELD(Sc256, sc_p256, sc_p256_set_bytes)
+GSEC_FIELD(Sc384, sc_p384, sc_p384_set_bytes)
+
+template <typename F>
+void check_pair(const Num & m, const Num & a, const Num & b) {
+  ASSERT_EQ(F::mul(a, b), mul_mod(a, b, m));
+  ASSERT_EQ(F::square(a), mul_mod(a, a, m));
+  ASSERT_EQ(F::add(a, b), add_mod(a, b, m));
+  Num back = F::sub(a, b);
+  ASSERT_TRUE(less(back, m));
+  ASSERT_EQ(add_mod(back, b, m), a);
+}
+
+template <typename F>
+void arithmetic(const Num & m) {
+  std::vector<Num> edge = boundaries(m);
+  ASSERT_GT(edge.size(), 1000u);
+  /* Each boundary value with itself, with the largest, and with a random
+   * partner. */
   Edges edges;
   Num top = m;
   top[0] -= 1u;
-  std::vector<Num> fixed = {top, Num(N, 0)};
+  for (size_t i = 0; i < edge.size(); i++) {
+    ASSERT_NO_FATAL_FAILURE(check_pair<F>(m, edge[i], edge[i])) << i;
+    ASSERT_NO_FATAL_FAILURE(check_pair<F>(m, edge[i], top)) << i;
+    ASSERT_NO_FATAL_FAILURE(check_pair<F>(m, edges(m), edge[i])) << i;
+  }
   for (size_t i = 0; i < 4000; i++) {
-    Num a = i < 2 ? fixed[i] : edges(m);
+    Num a = edges(m);
     Num b = i % 16u == 0 ? top : edges(m);
-    T x = load<T, N>(a);
-    T y = load<T, N>(b);
-    T z;
-    mul(&z, &x, &y);
-    ASSERT_EQ((unload<T, N>(z)), mul_mod(a, b, m)) << i;
-    /* Squaring, with the output over both inputs. */
-    mul(&x, &x, &x);
-    ASSERT_EQ((unload<T, N>(x)), mul_mod(a, a, m)) << i;
+    ASSERT_NO_FATAL_FAILURE(check_pair<F>(m, a, b)) << i;
+  }
+}
+
+template <typename F>
+void inversion(const Num & m) {
+  Num zero(m.size(), 0);
+  Num one = zero;
+  one[0] = 1;
+  ASSERT_EQ(F::inv(zero), zero);
+  std::vector<Num> edge = boundaries(m);
+  Edges edges;
+  for (size_t i = 1; i < 300; i++) {
+    Num a = i < 150 ? edge[i * (edge.size() / 150)] : edges(m);
+    if (a == zero) {
+      continue;
+    }
+    ASSERT_EQ(mul_mod(F::inv(a), a, m), one) << i;
+  }
+}
+
+/* A coordinate at or above the prime is refused, and one below is not. */
+template <typename T, typename Load>
+void range(const Num & p, Load load) {
+  Num one(p.size(), 0);
+  one[0] = 1;
+  Num below = p;
+  sub_in(below, one);
+  Num above = p;
+  for (size_t i = 0; i < above.size() && ++above[i] == 0; i++) {
+  }
+  Num ones(p.size(), 0xffffffffu);
+  T t;
+  EXPECT_EQ(load(&t, big_endian(below).data()), 1);
+  EXPECT_EQ(load(&t, big_endian(p).data()), 0);
+  EXPECT_EQ(load(&t, big_endian(above).data()), 0);
+  EXPECT_EQ(load(&t, big_endian(ones).data()), 0);
+}
+
+/* The scalar predicates, and the one reduction of an input past the order. */
+template <typename T, typename Set, typename Out, typename Lt, typename Gt,
+    typename Red>
+void scalars(const Num & n, Set set, Out out, Lt lt, Gt gt, Red reduce) {
+  Num one(n.size(), 0);
+  one[0] = 1;
+  Num half = n;
+  for (size_t i = 0; i < half.size(); i++) {
+    half[i] = (half[i] >> 1) |
+        (i + 1 < half.size() ? half[i + 1] << 31 : 0u);
+  }
+  std::vector<Num> values = {one, half, add_mod(half, one, n), n,
+      Num(n.size(), 0xffffffffu), Num(n.size(), 0)};
+  Num v = half;
+  sub_in(v, one);
+  values.push_back(v);
+  v = n;
+  sub_in(v, one);
+  values.push_back(v);
+  v = n;
+  for (size_t i = 0; i < v.size() && ++v[i] == 0; i++) {
+  }
+  values.push_back(v);
+  Edges edges;
+  Num top(n.size(), 0xffffffffu);
+  for (int i = 0; i < 500; i++) {
+    values.push_back(edges(top));
+  }
+  for (const Num & a : values) {
+    std::vector<unsigned char> bytes = big_endian(a);
+    T t;
+    set(&t, bytes.data());
+    EXPECT_EQ(lt(&t), less(a, n) ? 1u : 0u);
+    if (less(a, n)) {
+      EXPECT_EQ(gt(&t), less(half, a) ? 1u : 0u);
+    }
+    Num want = a;
+    if (!less(want, n)) {
+      sub_in(want, n);
+    }
+    reduce(&t, bytes.data());
+    std::vector<unsigned char> got(bytes.size());
+    out(got.data(), &t);
+    EXPECT_EQ(from_big_endian(got), want);
   }
 }
 
 }  /* namespace */
 
-TEST(Field, P256Multiply) {
-  multiply<fe_p256, 8>(kP256, fe_p256_mul);
+TEST(Field, P256) { arithmetic<Fe256>(kP256); }
+TEST(Field, P384) { arithmetic<Fe384>(kP384); }
+TEST(Field, P256Scalar) { arithmetic<Sc256>(kN256); }
+TEST(Field, P384Scalar) { arithmetic<Sc384>(kN384); }
+
+TEST(Field, P256Inverse) { inversion<Fe256>(kP256); }
+TEST(Field, P384Inverse) { inversion<Fe384>(kP384); }
+TEST(Field, P256ScalarInverse) { inversion<Sc256>(kN256); }
+TEST(Field, P384ScalarInverse) { inversion<Sc384>(kN384); }
+
+TEST(Field, CoordinatesPastThePrimeAreRefused) {
+  range<fe_p256>(kP256, fe_p256_from_bytes);
+  range<fe_p384>(kP384, fe_p384_from_bytes);
 }
 
-TEST(Field, P384Multiply) {
-  multiply<fe_p384, 12>(kP384, fe_p384_mul);
+TEST(Field, P256ScalarRange) {
+  scalars<sc_p256>(kN256, sc_p256_set_bytes, sc_p256_to_bytes, sc_p256_lt_n,
+      sc_p256_gt_half, sc_p256_reduce_bytes);
 }
 
-TEST(Field, P256ScalarMultiply) {
-  multiply<sc_p256, 8>(kN256, sc_p256_mul);
-}
-
-TEST(Field, P384ScalarMultiply) {
-  multiply<sc_p384, 12>(kN384, sc_p384_mul);
-}
-
-TEST(Field, P256ReducesAnInputPastThePrime) {
-  /* The proof in fe_p256.c covers every 512-bit product, so the multiply also
-   * takes operands that are not below the prime, up to all ones. */
-  Num ones(8, 0xffffffffu);
-  Num reduced = ones;
-  sub_in(reduced, kP256);
-  std::mt19937 gen{7};
-  for (int i = 0; i < 2000; i++) {
-    Num b(8);
-    for (uint32_t & limb : b) {
-      limb = gen() % 3u == 0 ? 0xffffffffu : gen() % 2u == 0 ? 0u :
-          static_cast<uint32_t>(gen());
-    }
-    Num canonical = b;
-    if (!less(canonical, kP256)) {
-      sub_in(canonical, kP256);
-    }
-    fe_p256 x = load<fe_p256, 8>(ones);
-    fe_p256 y = load<fe_p256, 8>(b);
-    fe_p256 z;
-    fe_p256_mul(&z, &x, &y);
-    ASSERT_EQ((unload<fe_p256, 8>(z)), mul_mod(reduced, canonical, kP256))
-        << i;
-  }
+TEST(Field, P384ScalarRange) {
+  scalars<sc_p384>(kN384, sc_p384_set_bytes, sc_p384_to_bytes, sc_p384_lt_n,
+      sc_p384_gt_half, sc_p384_reduce_bytes);
 }
 
 TEST(Field, TheReferenceCanSayNo) {
