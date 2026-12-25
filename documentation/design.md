@@ -140,6 +140,17 @@ discovered. The build carries `-fstack-clash-protection` and
 (`check-harden` asserts they survived the probe), so an overflow is a
 crash rather than a silent corruption.
 
+**Link a program that uses the static archive with immediate binding**
+(`-Wl,-z,now`, or run it with `LD_BIND_NOW=1`). With lazy binding, the first
+call of a process through a symbol runs the dynamic loader, which saves
+registers, vector registers among them, on the caller's stack. When that
+happens after secret values have passed through those registers, pieces of a
+key or of an intermediate can stay there, below anything the library clears or
+looks for. The shared library is linked with `-z now` (`check-harden` requires
+it), so the calls it makes are bound when it is loaded. The library does not
+clear this itself: how much the loader saves, and how deep, belongs to the C
+library and the processor.
+
 ## 2. What is implemented
 
 | Function | Contract |
