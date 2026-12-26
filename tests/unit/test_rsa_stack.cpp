@@ -207,6 +207,9 @@ enum What {
   kDecryptFixed,
   kDecryptOaep,
   kDecryptOneShot,
+  kSignPssOneShot,
+  kDecryptFixedOneShot,
+  kDecryptOaepOneShot,
   kCalls
 };
 
@@ -261,6 +264,24 @@ void one_call(void * arg) {
   case kDecryptOaep:
     c->result = gsec_rsa_private_key_oaep_decrypt(c->made, GSEC_RSA_SHA256,
         GSEC_RSA_SHA256, nullptr, 0, c->cipher->data(), c->cipher->size(), out,
+        c->out->size(), &len);
+    break;
+  case kSignPssOneShot: {
+    static const unsigned char salt[32] = {1, 2, 3};
+    c->result = gsec_rsa_private_pss_sign(GSEC_RSA_SHA256, GSEC_RSA_SHA256,
+        k.n.data(), k.n.size(), k.e.data(), k.e.size(), k.d.data(),
+        k.d.size(), message, 6, out, k.n.size(), salt, sizeof salt);
+    break;
+  }
+  case kDecryptFixedOneShot:
+    c->result = gsec_rsa_pkcs1_v15_decrypt_fixed(k.n.data(), k.n.size(),
+        k.e.data(), k.e.size(), k.d.data(), k.d.size(), c->cipher->data(),
+        c->cipher->size(), out, 32);
+    break;
+  case kDecryptOaepOneShot:
+    c->result = gsec_rsa_oaep_mgf_decrypt(GSEC_RSA_SHA256, GSEC_RSA_SHA256,
+        k.n.data(), k.n.size(), k.e.data(), k.e.size(), k.d.data(),
+        k.d.size(), nullptr, 0, c->cipher->data(), c->cipher->size(), out,
         c->out->size(), &len);
     break;
   default:
@@ -369,7 +390,7 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
     SCOPED_TRACE(what);
     Bytes out(k.n.size(), 0);
     Call call{static_cast<What>(what), what == kRefuse ? &refused : &k, made,
-        what == kDecryptOaep ? &oaep
+        what == kDecryptOaep || what == kDecryptOaepOneShot ? &oaep
                              : what == kDecryptBad ? &bad : &pkcs1,
         &out, GSEC_ERR_INTERNAL};
     g_known_random = true;
@@ -392,7 +413,8 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
 
     Needles wanted = secrets;
     if (what == kDecrypt || what == kDecryptFixed || what == kDecryptOaep ||
-        what == kDecryptOneShot) {
+        what == kDecryptOneShot || what == kDecryptFixedOneShot ||
+        what == kDecryptOaepOneShot) {
       ASSERT_TRUE(std::equal(plain.begin(), plain.end(), out.begin()));
       gsectest::add_number(wanted, "message", plain.data(), plain.size());
     }
@@ -401,7 +423,8 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
       /* The number the private operation was given: the encoded message of a
        * signature, taken back from it, or the ciphertext. */
       Bytes m = *call.cipher;
-      if (what == kSignPkcs1 || what == kSignPss || what == kSignOneShot) {
+      if (what == kSignPkcs1 || what == kSignPss || what == kSignOneShot ||
+          what == kSignPssOneShot) {
         bn s, back;
         ASSERT_EQ(bn_from_be(&s, out.data(), out.size()), 1);
         bn_modexp(&back, &s, made->pub.e, made->pub.e_len, &made->pub.n);
