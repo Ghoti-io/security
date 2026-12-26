@@ -288,7 +288,9 @@ there for the key's numbers, what is made of them, and the message of a
 decryption. It also requires every byte the call wrote below its entry point to
 be zero afterwards, which fails wherever the clear is missing or too shallow,
 whether or not that compiler left a secret there. `check-stack-levels` repeats
-it with the library at `-O0`, `-O1` and `-O3`.
+it with the library built by GCC and by Clang at `-O0`, `-O1`, `-O3` and `-Os`.
+It looks for any eight bytes of a secret, since a compiler may leave half of a
+spilled register pair.
 
 A key object is allocated, is not changed after it is made, and is wiped when
 it is freed. There is no RSA key generation here.
@@ -557,8 +559,8 @@ smallest that passed for all three sets was 4,608 bytes with GCC 16 at `-O0` and
 Clang 19 at `-O0` and `-O1`, 5,120 with GCC at `-O1` to `-O3` and Clang at
 `-O2`, and 5,632 with Clang at `-O3`. The clear is a kilobyte over the most
 needed. `make test` runs the scan on the
-release build (`-O2`) and, through `check-stack-levels`, on builds at `-O0`,
-`-O1` and `-O3`: at `-O1` GCC copied z into the decapsulation key through a
+release build (`-O2`) and, through `check-stack-levels`, on builds by both
+compilers at `-O0`, `-O1`, `-O3` and `-Os`: at `-O1` GCC copied z into the decapsulation key through a
 spill slot in key generation's own frame, out of the clear's reach, which no
 other level did, so that copy is now made by an out-of-line helper whose frame
 is cleared.

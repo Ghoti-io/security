@@ -1103,9 +1103,13 @@ TEST(Mldsa, NoSecretIsLeftOnTheStack) {
     in.push_back(static_cast<uint8_t>(s.p->l));
     unsigned char expanded[128];
     shake256(in.data(), in.size(), expanded, sizeof expanded);
-    add("xi", key.seed.data(), 32);
-    add("rho'", expanded + 32, 64);
-    add("K", expanded + 96, 32);
+    auto fragments = [&](const std::string & what, const void * p, size_t n) {
+      const unsigned char * b = static_cast<const unsigned char *>(p);
+      gsectest::add_fragments(needles, what, Bytes(b, b + n));
+    };
+    fragments("xi", key.seed.data(), 32);
+    fragments("rho'", expanded + 32, 64);
+    fragments("K", expanded + 96, 32);
     size_t eta_len = s.p->eta == 2 ? 96 : 128;
     add("s1 and s2", key.sk.data() + 128, (s.p->k + s.p->l) * eta_len);
     /* rho'' = H(K || rnd || mu), mu = H(tr || 0 || 0). */
@@ -1114,12 +1118,14 @@ TEST(Mldsa, NoSecretIsLeftOnTheStack) {
     m.push_back(0);
     unsigned char mu[64];
     shake256(m.data(), m.size(), mu, sizeof mu);
-    Bytes kk(expanded + 96, expanded + 128);
-    kk.insert(kk.end(), 32, 0);
-    kk.insert(kk.end(), mu, mu + 64);
+    /* K, 32 zero bytes of rnd, mu. Built at its full length: GCC 16 reports
+     * an out-of-bounds write that is not there when a vector grows here. */
+    Bytes kk(128, 0);
+    std::copy(expanded + 96, expanded + 128, kk.begin());
+    std::copy(mu, mu + 64, kk.begin() + 64);
     unsigned char rho2[64];
     shake256(kk.data(), kk.size(), rho2, sizeof rho2);
-    add("rho''", rho2, 64);
+    fragments("rho''", rho2, 64);
     MldsaPoly poly;
     mldsa_rej_bounded_poly(&poly, expanded + 32, 0, s.p->eta);
     /* Coefficients of s1 are 0, 1, 2 or their negations, so a short run of
@@ -1133,7 +1139,7 @@ TEST(Mldsa, NoSecretIsLeftOnTheStack) {
               std::count(b.begin(), b.end(), 0) > 26;
         }), needles.end());
     mldsa_expand_mask_poly(&poly, rho2, 0, s.p->gamma1_bits);
-    add("y[0]", poly.c, sizeof poly.c);
+    fragments("y[0]", poly.c, sizeof poly.c);
     ASSERT_GT(needles.size(), 100u);
 
     gsectest::ScanStack stack(512 * 1024);

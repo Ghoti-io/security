@@ -37,6 +37,7 @@
 #include <cstring>
 #include <pthread.h>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -45,20 +46,34 @@ namespace gsectest {
 /** What a scan looks for: a name and the bytes. */
 using Needles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 
-/** A number as the library holds it in bytes and in limbs: each sixteen bytes
- *  of it, in the order given and reversed. */
+/* One limb. A part of a signing nonce's inverse this long, over a few
+ * signatures, is enough to solve for the private key. */
+constexpr size_t kFragment = 8;
+
+/** Every run of eight bytes of a value, at every offset, but for those with so
+ *  few different bytes that any frame may hold them. */
+inline void add_fragments(Needles & out, const std::string & what,
+    const std::vector<uint8_t> & bytes) {
+  for (size_t at = 0; at + kFragment <= bytes.size(); at++) {
+    std::vector<uint8_t> piece(bytes.begin() + at,
+        bytes.begin() + at + kFragment);
+    std::vector<uint8_t> sorted = piece;
+    std::sort(sorted.begin(), sorted.end());
+    if (std::unique(sorted.begin(), sorted.end()) - sorted.begin() >= 5) {
+      out.emplace_back(what + "@" + std::to_string(at), std::move(piece));
+    }
+  }
+}
+
+/** A number as the library holds it in bytes and in limbs: its fragments, in
+ *  the order given and reversed. */
 inline void add_number(Needles & out, const std::string & what,
     const void * data, size_t n) {
   const unsigned char * p = static_cast<const unsigned char *>(data);
   const std::vector<uint8_t> forward(p, p + n);
   const std::vector<uint8_t> backward(forward.rbegin(), forward.rend());
-  for (size_t at = 0; at + 16 <= n; at += 16) {
-    out.emplace_back(what + "@" + std::to_string(at),
-        std::vector<uint8_t>(forward.begin() + at, forward.begin() + at + 16));
-    out.emplace_back(what + " reversed@" + std::to_string(at),
-        std::vector<uint8_t>(backward.begin() + at,
-            backward.begin() + at + 16));
-  }
+  add_fragments(out, what, forward);
+  add_fragments(out, what + " reversed", backward);
 }
 
 class ScanStack {
@@ -69,6 +84,7 @@ class ScanStack {
    *  stack, and wait for it. */
   void run(void (*fn)(void *), void * arg) {
     std::fill(mem_.begin(), mem_.end(), kPaint);
+    fragments_.clear();
     Entry entry{fn, arg, 0, 0};
     pthread_attr_t attr;
     pthread_t thread;
@@ -106,6 +122,15 @@ class ScanStack {
 
   /** Whether the call's stack holds these bytes. */
   bool holds(const std::vector<uint8_t> & bytes) const {
+    if (bytes.size() == kFragment) {
+      /* There are thousands of these to a call: index the stack once. */
+      if (fragments_.empty()) {
+        for (size_t at = 0; at + kFragment <= top_; at++) {
+          fragments_.insert(word(mem_.data() + at));
+        }
+      }
+      return fragments_.count(word(bytes.data())) != 0;
+    }
     const unsigned char * end = mem_.data() + top_;
     return std::search(mem_.data(), end, bytes.begin(), bytes.end()) != end;
   }
@@ -144,7 +169,14 @@ class ScanStack {
     return nullptr;
   }
 
+  static uint64_t word(const unsigned char * p) {
+    uint64_t w;
+    std::memcpy(&w, p, sizeof w);
+    return w;
+  }
+
   std::vector<unsigned char> mem_;
+  mutable std::unordered_set<uint64_t> fragments_;
   size_t top_ = 0;
   size_t deepest_ = 0;
 };

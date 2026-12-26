@@ -1106,14 +1106,17 @@ void scan_set(const Set & ps) {
         : (p[1] >> 4) | (p[2] << 4));
   }
   add("s in the NTT domain", s_hat.data(), s_hat.size() * 2, 16);
-  add("d", f.d.data(), 32, 16);
-  add("z", f.z.data(), 32, 16);
+  auto fragments = [&](const std::string & what, const unsigned char * p) {
+    gsectest::add_fragments(needles, what, Bytes(p, p + 32));
+  };
+  fragments("d", f.d.data());
+  fragments("z", f.z.data());
   unsigned char dk3[33];
   std::copy(f.d.begin(), f.d.end(), dk3);
   dk3[32] = static_cast<unsigned char>(k);
   unsigned char g[64];
   sha3_512(dk3, sizeof dk3, g);
-  add("sigma", g + 32, 32, 16);
+  fragments("sigma", g + 32);
   for (unsigned b = 0; b < 2 * k; b++) {
     const Bytes out = prf(g + 32, static_cast<unsigned char>(b), ps.p->eta1);
     add("PRF(sigma, " + std::to_string(b) + ")", out.data(), out.size(), 16);
@@ -1125,7 +1128,7 @@ void scan_set(const Set & ps) {
           16);
     }
   }
-  add("m", f.m.data(), 32, 16);
+  fragments("m", f.m.data());
   uint16_t mu[256];
   for (size_t i = 0; i < 256; i++) {
     mu[i] = static_cast<uint16_t>(((f.m[i / 8] >> (i % 8)) & 1u) * 1665u);
@@ -1138,8 +1141,8 @@ void scan_set(const Set & ps) {
   std::copy(h, h + 32, mh + 32);
   unsigned char kr[64];
   sha3_512(mh, sizeof mh, kr);
-  add("K", kr, 32, 16);
-  add("r", kr + 32, 32, 16);
+  fragments("K", kr);
+  fragments("r", kr + 32);
   for (unsigned b = 0; b < 2 * k + 1; b++) {
     const unsigned eta = b < k ? ps.p->eta1 : 2;
     const Bytes out = prf(kr + 32, static_cast<unsigned char>(b), eta);

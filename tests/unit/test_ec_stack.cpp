@@ -24,7 +24,7 @@
  * What ECDSA signing and ECDH on P-256, P-384 and P-521 leave on the stack. Each
  * call runs alone on a stack this test owns, painted first, and the private
  * scalar, the signing nonce, its inverse and the projective point computed
- * from either are looked for there, sixteen bytes at a time, big-endian and
+ * from either are looked for there, eight bytes at a time, big-endian and
  * as limbs. The points are computed again here by the same functions, so the
  * limbs are the ones the call held.
  *
@@ -41,6 +41,9 @@
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
 #include <ghoti.io/security/ecdsa_p521.h>
+#include <ghoti.io/security/sha256.h>
+#include <ghoti.io/security/sha384.h>
+#include <ghoti.io/security/sha512.h>
 
 extern "C" {
 #include "../../src/p256/p256_point.h"
@@ -166,6 +169,32 @@ void check_p256(gsectest::ScanStack & stack) {
   unsigned char ib[32];
   sc_p256_to_bytes(ib, &inverse);
   add_number(signing, "nonce inverse", ib, sizeof ib);
+  /* As the scalar field holds them, and what signing makes on the way: the
+   * powers of the nonce in its inversion, r d, and s times the nonce. */
+  add_number(signing, "nonce in limbs", &kk, sizeof kk);
+  add_number(signing, "nonce inverse in limbs", &inverse, sizeof inverse);
+  sc_p256 power = kk;
+  for (int j = 2; j < 16; j++) {
+    sc_p256_mul(&power, &power, &kk);
+    add_number(signing, "nonce to the " + std::to_string(j), &power,
+        sizeof power);
+  }
+  sc_p256 rr;
+  sc_p256 dd;
+  sc_p256 rd;
+  sc_p256 sum;
+  sc_p256_set_bytes(&rr, r);
+  sc_p256_set_bytes(&dd, d.data());
+  sc_p256_mul(&rd, &rr, &dd);
+  add_number(signing, "r d in limbs", &rd, sizeof rd);
+  unsigned char digest[32];
+  ASSERT_EQ(gsec_sha256("sample", 6, digest), GSEC_OK);
+  unsigned char wide[32] = {0};
+  std::memcpy(wide + 32 - sizeof digest, digest, sizeof digest);
+  sc_p256 ee;
+  sc_p256_set_bytes(&ee, wide);
+  sc_p256_add(&sum, &ee, &rd);
+  add_number(signing, "e + r d in limbs", &sum, sizeof sum);
   add_number(signing, "nonce point X", &point.x, sizeof point.x);
   add_number(signing, "nonce point Y", &point.y, sizeof point.y);
   add_number(signing, "nonce point Z", &point.z, sizeof point.z);
@@ -235,6 +264,32 @@ void check_p384(gsectest::ScanStack & stack) {
   unsigned char ib[48];
   sc_p384_to_bytes(ib, &inverse);
   add_number(signing, "nonce inverse", ib, sizeof ib);
+  /* As the scalar field holds them, and what signing makes on the way: the
+   * powers of the nonce in its inversion, r d, and s times the nonce. */
+  add_number(signing, "nonce in limbs", &kk, sizeof kk);
+  add_number(signing, "nonce inverse in limbs", &inverse, sizeof inverse);
+  sc_p384 power = kk;
+  for (int j = 2; j < 16; j++) {
+    sc_p384_mul(&power, &power, &kk);
+    add_number(signing, "nonce to the " + std::to_string(j), &power,
+        sizeof power);
+  }
+  sc_p384 rr;
+  sc_p384 dd;
+  sc_p384 rd;
+  sc_p384 sum;
+  sc_p384_set_bytes(&rr, r);
+  sc_p384_set_bytes(&dd, d.data());
+  sc_p384_mul(&rd, &rr, &dd);
+  add_number(signing, "r d in limbs", &rd, sizeof rd);
+  unsigned char digest[48];
+  ASSERT_EQ(gsec_sha384("sample", 6, digest), GSEC_OK);
+  unsigned char wide[48] = {0};
+  std::memcpy(wide + 48 - sizeof digest, digest, sizeof digest);
+  sc_p384 ee;
+  sc_p384_set_bytes(&ee, wide);
+  sc_p384_add(&sum, &ee, &rd);
+  add_number(signing, "e + r d in limbs", &sum, sizeof sum);
   add_number(signing, "nonce point X", &point.x, sizeof point.x);
   add_number(signing, "nonce point Y", &point.y, sizeof point.y);
   add_number(signing, "nonce point Z", &point.z, sizeof point.z);
@@ -304,6 +359,32 @@ void check_p521(gsectest::ScanStack & stack) {
   unsigned char ib[66];
   sc_p521_to_bytes(ib, &inverse);
   add_number(signing, "nonce inverse", ib, sizeof ib);
+  /* As the scalar field holds them, and what signing makes on the way: the
+   * powers of the nonce in its inversion, r d, and s times the nonce. */
+  add_number(signing, "nonce in limbs", &kk, sizeof kk);
+  add_number(signing, "nonce inverse in limbs", &inverse, sizeof inverse);
+  sc_p521 power = kk;
+  for (int j = 2; j < 16; j++) {
+    sc_p521_mul(&power, &power, &kk);
+    add_number(signing, "nonce to the " + std::to_string(j), &power,
+        sizeof power);
+  }
+  sc_p521 rr;
+  sc_p521 dd;
+  sc_p521 rd;
+  sc_p521 sum;
+  sc_p521_set_bytes(&rr, r);
+  sc_p521_set_bytes(&dd, d.data());
+  sc_p521_mul(&rd, &rr, &dd);
+  add_number(signing, "r d in limbs", &rd, sizeof rd);
+  unsigned char digest[64];
+  ASSERT_EQ(gsec_sha512("sample", 6, digest), GSEC_OK);
+  unsigned char wide[66] = {0};
+  std::memcpy(wide + 66 - sizeof digest, digest, sizeof digest);
+  sc_p521 ee;
+  sc_p521_set_bytes(&ee, wide);
+  sc_p521_add(&sum, &ee, &rd);
+  add_number(signing, "e + r d in limbs", &sum, sizeof sum);
   add_number(signing, "nonce point X", &point.x, sizeof point.x);
   add_number(signing, "nonce point Y", &point.y, sizeof point.y);
   add_number(signing, "nonce point Z", &point.z, sizeof point.z);

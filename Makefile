@@ -1059,27 +1059,34 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # by name reaches, and what the compiler copies depends on the optimization
 # level: a copy of z that GCC made at -O1 was found by no build `make test`
 # then ran; and at -O3 GCC's frames under ML-KEM were deeper than the clear
-# below them. So `make test` also builds the library and the tests that scan at
-# -O0, -O1 and -O3, each in a tree of its own (the release tree is -O2), and
+# below them. So `make test` also builds the library and the tests that scan with
+# each compiler at -O0, -O1, -O3 and -Os, each in a tree of its own, and
 # runs the scans there.
-STACK_LEVELS := O0 O1 O3
+STACK_LEVELS := O0 O1 O3 Os
 STACK_SCAN_FILTER := *LeftOnTheStack*
 STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack
 
-check-stack-levels: ## Run the stack-residue scans with the library at -O0, -O1 and -O3
+check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3 and -Os
 ifeq ($(OS_NAME), Linux)
-	@for level in $(STACK_LEVELS); do \
-		dir=./build/$(BUILD)-stack-$$level; \
+	@for cc in $(CC) clang; do \
+	if ! command -v $$cc >/dev/null 2>&1; then \
+		printf 'check-stack-levels: no %s, it is not asked\n' $$cc >&2; continue; \
+	fi; \
+	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+	for level in $(STACK_LEVELS); do \
+		dir=./build/$(BUILD)-stack-$$(basename $$cc)-$$level; \
 		for test in $(STACK_SCAN_TESTS); do \
-			$(MAKE) --no-print-directory BUILD_DIR=$$dir EXTRA_CFLAGS=-$$level \
-				TEST_GATES= $$dir/apps/$$test$(EXE_EXTENSION) > /dev/null || exit 1; \
+			$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
+				EXTRA_CFLAGS=-$$level TEST_GATES= \
+				$$dir/apps/$$test$(EXE_EXTENSION) > /dev/null || exit 1; \
 			LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/$$test$(EXE_EXTENSION) \
 				--gtest_brief=1 --gtest_filter='$(STACK_SCAN_FILTER)' > $$dir/$$test.log 2>&1 \
 				|| { cat $$dir/$$test.log; exit 1; }; \
 			grep -q '\[  PASSED  \] 1 test' $$dir/$$test.log \
 				|| { cat $$dir/$$test.log; printf 'check-stack-levels: the scan of %s did not run at -%s\n' $$test $$level >&2; exit 1; }; \
-			printf 'check-stack-levels: the %s stack scan passes at -%s\n' $$test $$level; \
+			printf 'check-stack-levels: the %s stack scan passes with %s at -%s\n' $$test $$cc $$level; \
 		done; \
+	done; \
 	done
 else
 	@printf 'check-stack-levels: skipped (Linux only)\n'

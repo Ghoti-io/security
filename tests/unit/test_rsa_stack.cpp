@@ -24,7 +24,7 @@
  * What the RSA private key constructor and private operations leave on the
  * stack. Each call runs alone on a stack this test owns, painted first. The
  * numbers of the key, what the constructor and the operations compute from
- * them, and the message of a decryption are looked for there, sixteen bytes
+ * them, and the message of a decryption are looked for there, eight bytes
  * at a time, big-endian and as limbs.
  *
  * On Linux the generator is replaced while a call runs, so the blinding
