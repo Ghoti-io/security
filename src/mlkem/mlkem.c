@@ -72,12 +72,11 @@
 /* Bytes a call clears below the frame it clears from: the frames of what it
  * called, which hold what no local name reaches (spilled temporaries, and at
  * -O0 every scalar a loop kept, products of secret coefficients among them).
- * Locals are wiped by name. The public calls clear after everything they did
+ * Locals are wiped by name. A public call clears once, after everything it did
  * has returned, so the size has to reach past all of it by itself;
- * check-burn-depth fails when it does not. The deepest seen is about 9 KB, with
- * Clang at -O3 on arm64. The section 6 functions clear the same distance from
- * their own frames, for a caller that reaches them without a public call. */
-#define MLKEM_SCRUB_BYTES 11264u
+ * check-burn-depth fails when it does not. The deepest a call has been seen to
+ * reach, on x86-64 and arm64, is about 9 KB. */
+#define MLKEM_SCRUB_BYTES 10240u
 
 typedef struct {
   uint16_t c[256];
@@ -136,18 +135,6 @@ __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
   GSEC_BURN_STACK(MLKEM_SCRUB_BYTES);
-}
-
-/* A copy of secret bytes made out of line. At -O1 GCC expanded the 32-byte
- * copy of z into the decapsulation key inline, through a spill slot in the
- * caller's own frame, where the scrub below the frame cannot reach it; a
- * callee's frame is below the caller's and is scrubbed. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
-#endif
-static void copy_secret(unsigned char * to, const unsigned char * from,
-    size_t n) {
-  memcpy(to, from, n);
 }
 
 /* r - q when r >= q, for r < 2q. */
@@ -474,7 +461,13 @@ static void hash_g(unsigned char out[64], const unsigned char * a, size_t an,
   sha3_wipe(&g);
 }
 
-void mlkem_keygen_internal(const MlkemParams * p, const unsigned char d[32],
+/* Algorithms 16 to 18 as cores that clear nothing. Each is out of line, so
+ * that whatever clears after it reaches its whole frame: the public calls go
+ * straight to these and clear once, and the section 6 functions below them
+ * are the same cores followed by a clear, for a caller that has no public
+ * call around it. */
+GSEC_OUT_OF_LINE
+static void keygen_core(const MlkemParams * p, const unsigned char d[32],
     const unsigned char z[32], unsigned char * ek, unsigned char * dk) {
   const unsigned char k_byte = (unsigned char)p->k;
   unsigned char seeds[64];
@@ -518,16 +511,16 @@ void mlkem_keygen_internal(const MlkemParams * p, const unsigned char d[32],
   }
   memcpy(dk + PKE_BYTES(p), ek, p->ek_len);
   memcpy(dk + PKE_BYTES(p) + p->ek_len, hash, 32);
-  copy_secret(dk + PKE_BYTES(p) + p->ek_len + 32, z, 32);
+  memcpy(dk + PKE_BYTES(p) + p->ek_len + 32, z, 32);
   gsec_wipe(seeds, sizeof seeds);
   gsec_wipe(s, sizeof s);
   gsec_wipe(e, sizeof e);
   gsec_wipe(&t, sizeof t);
   gsec_wipe(&a, sizeof a);
-  scrub_stack();
 }
 
-void mlkem_encaps_internal(const MlkemParams * p, const unsigned char * ek,
+GSEC_OUT_OF_LINE
+static void encaps_core(const MlkemParams * p, const unsigned char * ek,
     const unsigned char m[32], unsigned char key[32], unsigned char * c) {
   unsigned char hash[32];
   unsigned char kr[64];
@@ -541,10 +534,10 @@ void mlkem_encaps_internal(const MlkemParams * p, const unsigned char * ek,
   memcpy(key, kr, 32);
   gsec_wipe(kr, sizeof kr);
   gsec_wipe(ct, sizeof ct);
-  scrub_stack();
 }
 
-void mlkem_decaps_internal(const MlkemParams * p, const unsigned char * dk,
+GSEC_OUT_OF_LINE
+static void decaps_core(const MlkemParams * p, const unsigned char * dk,
     const unsigned char * c, unsigned char key[32]) {
   const unsigned char * ek = dk + PKE_BYTES(p);
   const unsigned char * h = ek + p->ek_len;
@@ -583,6 +576,23 @@ void mlkem_decaps_internal(const MlkemParams * p, const unsigned char * dk,
   gsec_wipe(&diff, sizeof diff);
   gsec_wipe(&same, sizeof same);
   sha3_wipe(&j);
+}
+
+void mlkem_keygen_internal(const MlkemParams * p, const unsigned char d[32],
+    const unsigned char z[32], unsigned char * ek, unsigned char * dk) {
+  keygen_core(p, d, z, ek, dk);
+  scrub_stack();
+}
+
+void mlkem_encaps_internal(const MlkemParams * p, const unsigned char * ek,
+    const unsigned char m[32], unsigned char key[32], unsigned char * c) {
+  encaps_core(p, ek, m, key, c);
+  scrub_stack();
+}
+
+void mlkem_decaps_internal(const MlkemParams * p, const unsigned char * dk,
+    const unsigned char * c, unsigned char key[32]) {
+  decaps_core(p, dk, c, key);
   scrub_stack();
 }
 
@@ -651,8 +661,7 @@ static GSEC_Result keygen_body(const MlkemParams * p, void * ek, void * dk) {
     gsec_wipe(dk, p->dk_len);
     return result;
   }
-  mlkem_keygen_internal(p, dz, dz + 32, (unsigned char *)ek,
-      (unsigned char *)dk);
+  keygen_core(p, dz, dz + 32, (unsigned char *)ek, (unsigned char *)dk);
   gsec_wipe(dz, sizeof dz);
   return GSEC_OK;
 }
@@ -707,7 +716,7 @@ static GSEC_Result encaps_body(const MlkemParams * p, const void * ek,
     gsec_wipe(ss, MLKEM_SS_LEN);
     return result;
   }
-  mlkem_encaps_internal(p, key, m, (unsigned char *)ss, (unsigned char *)ct);
+  encaps_core(p, key, m, (unsigned char *)ss, (unsigned char *)ct);
   gsec_wipe(key, sizeof key);
   gsec_wipe(m, sizeof m);
   return GSEC_OK;
@@ -742,8 +751,8 @@ static GSEC_Result decaps_body(const MlkemParams * p, const void * dk,
     gsec_wipe(ss, MLKEM_SS_LEN);
     return GSEC_ERR_CORRUPT;
   }
-  mlkem_decaps_internal(p, (const unsigned char *)dk,
-      (const unsigned char *)ct, (unsigned char *)ss);
+  decaps_core(p, (const unsigned char *)dk, (const unsigned char *)ct,
+      (unsigned char *)ss);
   return GSEC_OK;
 }
 

@@ -111,21 +111,29 @@ wiped before they are freed), and the RSA private path is the deep one.
 Measured with `-fstack-usage` at `-O2`: `bn_modexp_ct` 10,352 bytes in one
 frame, most of it the window table, `rsa_blinded` 5,328, `sign_pss` 2,944,
 `crt_exp` 2,704, `gsec_rsa_private_pss_sign` 2,256. A private-key operation
-or making a private key object then clears 24 KiB below its entry point, deeper
-than anything it reached (about 22 KB at most, GCC and Clang from `-O0` to
-`-O3`), so each needs about **26 KB**. For ML-KEM, whose frames are sized for the largest set and so are the same
-for all three sets, also with GCC 16 at `-O2`: key generation is
-5,376 bytes in one frame, decapsulation 3,408, and encapsulation 1,664 for the
-public call's copy of the key above 1,952. Each public call that handles a
-secret then clears 11 KiB below its own frame, past everything it did, and each
-section 6 function clears 6,656 bytes below its own, so key generation,
-encapsulation and decapsulation each need about **13 KB**. ML-DSA's public calls
-clear 5 KiB the same way, and its matrix is not on the stack. For
-SLH-DSA, which allocates nothing, the frames under a signature are
-`slhdsa_sign_internal` 3,280, `tree_hash` 2,944 and a hash of a few hundred
-each, and each public call that handles a secret then clears 12 KiB below its
-own frame, so signing, key generation and `gsec_slhdsa_public` need about
-**14 KB**, and verification about 7.
+or making a private key object then clears 24 KiB below its entry point,
+deeper than anything it reached (about 22 KB at most), so each needs about
+**26 KB**.
+
+Each public ML-KEM call that handles a secret clears 10 KiB below its own
+frame, past everything it did (about 9 KB at most: key generation holds 5,376
+bytes in one frame with GCC 16 at `-O2`), so key generation, encapsulation and
+decapsulation each need about **11 KB**. The public calls go to the
+work of a section 6 function directly, so that one clear is all they pay for;
+the section 6 functions clear the same distance after their own work.
+ML-DSA's public calls clear 5 KiB below their own frames, and the internal
+function each one calls clears 5 KiB below its own, further down, so key
+generation, signing and `gsec_mldsa*_public` need about **7 KB**; its matrix is
+not on the stack. For SLH-DSA, which allocates nothing, the frames under a
+signature are `slhdsa_sign_internal` 3,280, `tree_hash` 2,944 and a hash of a
+few hundred each, and each public call that handles a secret then clears 12 KiB
+below its own frame, so signing, key generation and `gsec_slhdsa_public` need
+about **13 KB**, and verification about 7.
+
+These totals are the deepest either a call or one of its clears went, over GCC
+and Clang on x86-64 and GCC on arm64 at `-O0` to `-O3`, `-Og` and `-Os`,
+including a few hundred bytes of the measuring caller.
+`make check-burn-depth` prints the figure for each call.
 
 For the elliptic curves each public private-key function, and the public key of
 a private key, ends by clearing below itself: 10,752 bytes for P-256, P-384 and
@@ -157,8 +165,8 @@ it. A small-stack program that runs the self-test first needs that much for it,
 whatever it goes on to call.
 
 A thread with a 16 KB stack cannot sign with RSA, and one with 8 KB cannot use
-any private key above: not RSA, the curves, ML-KEM or SLH-DSA. That is a real
-configuration - a small embedded RTOS task, or a deliberately small
+RSA, the curves, ML-KEM or SLH-DSA; ML-DSA's 7 KB leaves it very little. That
+is a real configuration - a small embedded RTOS task, or a deliberately small
 pthread stack - so the number is recorded here rather than left to be
 discovered. The build carries `-fstack-clash-protection` and
 `-fstack-protector-strong` where the compiler has them
@@ -563,8 +571,9 @@ caller who imports keys and wants the stricter check can encapsulate to the
 embedded encapsulation key, which section 7.2 refuses.
 
 Every local that held a secret is wiped by name before a function returns,
-and each section 6 function then clears 6,656 bytes below its own frame, where
-its helpers left what no name reaches: spilled temporaries, and at `-O0` every
+and each public call, or section 6 function called on its own, then clears
+10 KiB below its own frame, where the work and its helpers left what no name
+reaches: spilled temporaries, and at `-O0` every
 scalar a loop kept, products of secret coefficients among them.
 `tests/unit/test_mlkem.cpp` runs each call, for every set, on a stack it
 painted first and afterwards looks for d, z, sigma and its PRF outputs, s and e, m and
@@ -573,16 +582,12 @@ key, sixteen bytes at a time as each is held in memory; the public calls are
 handed the test's d, z and m through the replaced generator, so what is looked
 for is what they held. It also requires the kilobyte above the deepest 128
 bytes the call reached (the clear's own call to `gsec_wipe`) to be zero,
-which is what sizes the clear. Trying sizes 512 bytes apart on x86-64, the
-smallest that passed for all three sets was 4,608 bytes with GCC 16 at `-O0` and
-Clang 19 at `-O0` and `-O1`, 5,120 with GCC at `-O1` to `-O3` and Clang at
-`-O2`, and 5,632 with Clang at `-O3`. The clear is a kilobyte over the most
-needed. `make test` runs the scan on the
+which shows that the clear is there and reaches past the callees;
+`check-burn-depth` is what sizes it. `make test` runs the scan on the
 release build (`-O2`) and, through `check-stack-levels`, on builds by both
-compilers at `-O0`, `-O1`, `-O3`, `-Og` and `-Os`: at `-O1` GCC copied z into the decapsulation key through a
-spill slot in key generation's own frame, out of the clear's reach, which no
-other level did, so that copy is now made by an out-of-line helper whose frame
-is cleared.
+compilers at `-O0`, `-O1`, `-O3`, `-Og` and `-Os`. The work of each section 6
+function is out of line, so that the clear reaches its frame too: at `-O1` GCC
+has been seen to copy z into the decapsulation key through a spill slot there.
 
 Both stack tests scan from the bottom of the buffer to the frame of the
 function that makes the call, and no further (`tests/stack_scan.h`). Above

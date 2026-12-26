@@ -1058,6 +1058,10 @@ void one_call(void * arg) {
         ps.encaps(r->f->ek.data(), ps.ek, ct, key) == GSEC_OK &&
         std::equal(ct, ct + ps.ct, r->f->ct.begin());
     break;
+  case 6:
+    mlkem_decaps_internal(ps.p, r->f->dk.data(), r->f->ct.data(), key);
+    r->ok = std::equal(key, key + kSs, r->f->key.begin());
+    break;
   default:
     break;
   }
@@ -1173,20 +1177,20 @@ void scan_set(const Set & ps) {
   ASSERT_FALSE(reencrypted.empty());
 
   const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
-      "decaps of a rejected ciphertext", "keygen", "encaps"};
+      "decaps of a rejected ciphertext", "keygen", "encaps", "decaps_internal"};
   gsectest::ScanStack stack(kStack);
   /* The scan is shown a call that does leave a needle before it is trusted
    * to say that no other one did. */
   stack.run(gsectest::leave_on_stack, &needles.front().second);
   ASSERT_TRUE(stack.holds(needles.front().second))
       << "the scan cannot see what a call leaves";
-  for (int call = 0; call < 6; call++) {
+  for (int call = 0; call < 7; call++) {
     SCOPED_TRACE(names[call]);
     Residue r{&ps, &f, &bad, {}, call};
     r.dz = f.d;
     r.dz.insert(r.dz.end(), f.z.begin(), f.z.end());
 #if !defined(__linux__)
-    if (call >= 4) {
+    if (call == 4 || call == 5) {
       continue;
     }
 #endif
@@ -1196,8 +1200,8 @@ void scan_set(const Set & ps) {
     /* The deepest bytes the call reached are its callees' frames, and they
      * hold what no needle names: return addresses, saved registers, spilled
      * temporaries, and at -O0 every scalar a loop kept, products of secret
-     * coefficients among them. Each section 6 function clears the stack below
-     * its frame as its last act, so that region must be zero. The clear's own
+     * coefficients among them. Each call, public or section 6, clears the
+     * stack below its frame as its last act, so that region must be zero. The clear's own
      * call to gsec_wipe is the one frame below it, and leaves its return
      * address and saved registers in the lowest few dozen bytes; the
      * kilobyte above those 128 must be zero, and it is not when the clear is
