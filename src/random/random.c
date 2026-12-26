@@ -89,11 +89,10 @@ GSEC_OUT_OF_LINE static GSEC_Result random_bytes_body(
   p = (unsigned char *)out;
 
 #if defined(_WIN32)
-  /* Cross-compiled for win64 and run under wine on 2026-09-29, by
-   * suite/tools/xwin/run-security.sh in the workspace: the call, its NTSTATUS
-   * check, the ULONG guard below and the refusals above all behave, and a
-   * control that breaks the call proves the probe would notice.  Not yet run
-   * on a real Windows machine, where bcrypt.dll is not wine's. */
+  /* Cross-compiled for win64 and run under wine on 2026-09-29: the call, its
+   * NTSTATUS check, the ULONG guard below and the refusals above all behave,
+   * and a control that breaks the call showed the probe would notice. Not yet
+   * run on a real Windows machine, where bcrypt.dll is not wine's. */
   {
     NTSTATUS status;
 
