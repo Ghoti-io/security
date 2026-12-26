@@ -30,6 +30,13 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+# Every symbol of the library is renamed to start with this and then the
+# version, which is left off so that a new version is still matched.
+NAMESPACE = "ghotiio_security_"
+# What an undefined symbol of the library's own starts with. The last three are
+# names that missed the renaming, as one written in an asm statement can.
+OWN = (NAMESPACE, "gsec_", "registers_", "stack_clear_")
+
 # name, GNU triple (None: the host), flags, UNAME_S for a Windows build.
 TARGETS = [
     ("x86-64", None, [], None),
@@ -112,12 +119,18 @@ def build(job):
         "-Wl,--no-whole-archive"], capture_output=True, text=True)
     if linked.returncode != 0:
         return label, "does not link:\n    " + tail(linked)
-    symbols = subprocess.run([nm, "-u", str(shared)], capture_output=True,
+    symbols = subprocess.run([nm, str(shared)], capture_output=True,
         text=True)
     if symbols.returncode != 0:
         return label, "%s cannot read the linked library" % nm
-    own = [word for word in symbols.stdout.split()
-        if word.startswith(("gsec_", "registers_", "stack_clear_"))]
+    rows = [line.split() for line in symbols.stdout.splitlines()]
+    # A defined symbol has an address before its type; an undefined one does
+    # not.
+    if not any(len(row) == 3 and row[2].startswith(NAMESPACE) for row in rows):
+        return label, ("defines nothing named %s*, so its own undefined "
+            "symbols cannot be told apart" % NAMESPACE)
+    own = [row[1] for row in rows
+        if len(row) == 2 and row[1].startswith(OWN)]
     if own:
         return label, "leaves its own symbols undefined: " + " ".join(own[:6])
     return label, None
