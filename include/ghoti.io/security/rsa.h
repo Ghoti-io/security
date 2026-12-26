@@ -41,6 +41,11 @@
  * caller's, the same rule as every other nonce in this library. A
  * modulus past 4096 bits is rejected.
  *
+ * A call that takes the private key uses about 26 KB of stack, and needs all
+ * of it even when it refuses its arguments, because it clears the stack below
+ * itself before it returns, whatever it did. That includes making a private
+ * key object.
+ *
  * Encryption uses the same modulus rules. PKCS#1 v1.5 type 2 is what TLS
  * 1.2 RSA key transport decrypts. Neither the time it takes nor its result
  * says whether the padding was good. Do not use it for a new design. A new RSA

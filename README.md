@@ -219,9 +219,14 @@ There is a small program for each algorithm in [`examples/`](examples).
   the largest size is 4096 bits, and there is no smallest size: a 512-bit key,
   which is far too weak, is accepted. (The Certificate library refuses weak keys
   when it checks a certificate chain.) A private-key operation uses about 26 KB
-  of stack, so it does not fit a thread with an 8 or 16 KB stack. A program that
+  of stack, even one that only refuses its arguments, so it does not fit a
+  thread with an 8 or 16 KB stack. A program that
   uses one key many times should make a key object (`gsec_rsa_private_key_new`):
   given the primes, it signs and decrypts several times faster.
+- **Linking the static archive? Bind at load time.** Use `-Wl,-z,now`, or run
+  with `LD_BIND_NOW=1`. With lazy binding, the dynamic loader can copy
+  registers that still hold pieces of a secret onto your stack, where the
+  library does not clear them. The shared library is already linked this way.
 - **Threads can call any function at once**, as long as they don't share a
   buffer or a context that is being changed. Several threads may share one
   prepared AES-GCM key (`GSEC_Aes_Gcm`).
