@@ -153,11 +153,14 @@ NIST curves, X25519, Ed25519, ML-KEM, ML-DSA and SLH-DSA to the code: it builds
 the library so that each clear reports how far down it would write, makes each
 call, succeeding and refusing, and fails when one went within 1,024 bytes of
 that or past it, with GCC and Clang at each of those levels, and again for the
-curves and RSA without a 128-bit product. A 32-bit build is measured only where
-the compiler takes `-m32` and a 32-bit cutil is installed; elsewhere the gate
-prints that it was skipped. A figure read from one compiler's `-fstack-usage`
-went stale without anything saying so. The AES, hash and MAC functions are not
-under this gate.
+curves and RSA without a 128-bit product. It also holds each call to the number
+of clears it makes. Where one function that clears calls another, the inner
+clear reaches further down than the whole call, so the depth alone would not
+notice the outer one going missing, with its function's own frame left behind.
+A 32-bit build is measured only where the compiler takes `-m32` and a 32-bit
+cutil is installed; elsewhere the gate prints that it was skipped.
+A figure read from one compiler's `-fstack-usage` went stale without anything
+saying so. The AES, hash and MAC functions are not under this gate.
 
 `gsec_selftest` needs the most: about **50 KB** with GCC at every level from
 `-O0` to `-O3`, and about **60 KB** with Clang at `-O0`. It holds a 17 KB SLH-DSA signature above the calls that make and check

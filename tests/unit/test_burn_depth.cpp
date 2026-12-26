@@ -10,7 +10,12 @@
  * clear wipes nothing and reports how far down it would have written, with
  * each compiler at each optimization level. Here each call runs on a painted
  * stack, and the last clear it made must reach at least kMargin past the
- * deepest byte it wrote. In a build without the probe the test skips.
+ * deepest byte it wrote. It must also make exactly the number of clears
+ * stated here: where one public function calls another, or an internal one
+ * clears for itself, the inner clear reaches further down than the whole call,
+ * so without the count the outer one could be removed and leave its function's
+ * own frame behind with nothing failing. In a build without the probe the test
+ * skips.
  *
  * Copyright 2026 by Corey Pennycuff
  */
@@ -19,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -35,11 +41,18 @@
 namespace {
 
 uintptr_t g_reach = 0;
+/* The lowest of them, and how many there were. */
+uintptr_t g_lowest = 0;
+unsigned g_clears = 0;
 
 }  // namespace
 
 extern "C" void gsec_burn_record(uintptr_t reach) {
   g_reach = reach;
+  if (g_clears == 0 || reach < g_lowest) {
+    g_lowest = reach;
+  }
+  g_clears++;
 }
 
 namespace {
@@ -64,7 +77,8 @@ enum class Expect { ok, refused };
 
 /* Run one call and hold its last clear to its depth. */
 void measure(gsectest::ScanStack & stack, const std::string & name,
-    const std::function<GSEC_Result()> & call, Expect expect = Expect::ok) {
+    const std::function<GSEC_Result()> & call, Expect expect = Expect::ok,
+    unsigned clears = 1) {
   SCOPED_TRACE(name);
   GSEC_Result got = GSEC_ERR_INTERNAL;
   std::function<GSEC_Result()> wrapped = [&]() {
@@ -72,6 +86,7 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
     return got;
   };
   g_reach = 0;
+  g_clears = 0;
   stack.run(trampoline, &wrapped);
   ASSERT_FALSE(::testing::Test::HasFatalFailure());
   if (expect == Expect::ok) {
@@ -84,8 +99,12 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
   const uintptr_t base = reinterpret_cast<uintptr_t>(stack.data());
   const size_t used = stack.top() - stack.deepest();
   const size_t cleared = base + stack.top() - g_reach;
-  std::printf("depth %-28s used %6zu cleared %6zu\n", name.c_str(), used,
-      cleared);
+  /* What the call needs of its caller's stack: its own frames, or a clear
+   * where one goes further down. */
+  const size_t need = std::max<size_t>(used, base + stack.top() - g_lowest);
+  std::printf("depth %-28s need %6zu clears %u used %6zu cleared %6zu\n",
+      name.c_str(), need, g_clears, used, cleared);
+  EXPECT_EQ(g_clears, clears) << name << ": a clear was removed or added";
   EXPECT_GE(cleared, used + kMargin)
       << name << ": the call used " << used << " bytes and its clear reaches "
       << cleared;
@@ -145,7 +164,7 @@ void x25519(gsectest::ScanStack & stack) {
   Bytes out(GSEC_X25519_LEN);
   const Bytes low_order(GSEC_X25519_LEN, 0);
   measure(stack, "x25519 keygen", [&]() {
-    return gsec_x25519_keygen(d.data(), pub.data()); });
+    return gsec_x25519_keygen(d.data(), pub.data()); }, Expect::ok, 2);
   measure(stack, "x25519 public", [&]() {
     return gsec_x25519_public(d.data(), out.data()); });
   measure(stack, "x25519", [&]() {
@@ -199,6 +218,7 @@ MLKEM(512)
 MLKEM(768)
 MLKEM(1024)
 
+/* ML-DSA's calls clear twice: the internal function, then the public one. */
 #define MLDSA(S)                                                              \
   void mldsa_##S(gsectest::ScanStack & stack) {                               \
     const std::string p = "mldsa" #S " ";                                     \
@@ -207,23 +227,30 @@ MLKEM(1024)
     Bytes sk(GSEC_MLDSA##S##_SK_LEN);                                         \
     Bytes sig(GSEC_MLDSA##S##_SIG_LEN);                                       \
     measure(stack, p + "keygen", [&]() {                                      \
-      return gsec_mldsa##S##_keygen(seed.data(), pk.data(), sk.data()); });   \
+      return gsec_mldsa##S##_keygen(seed.data(), pk.data(), sk.data()); },    \
+        Expect::ok, 2);                                                       \
     measure(stack, p + "keygen_from_seed", [&]() {                            \
       return gsec_mldsa##S##_keygen_from_seed(seed.data(), pk.data(),         \
-          sk.data()); });                                                     \
+          sk.data()); }, Expect::ok, 2);                                      \
     measure(stack, p + "public", [&]() {                                      \
-      return gsec_mldsa##S##_public(sk.data(), sk.size(), pk.data()); });     \
+      return gsec_mldsa##S##_public(sk.data(), sk.size(), pk.data()); },      \
+        Expect::ok, 2);                                                       \
     measure(stack, p + "sign", [&]() {                                        \
       return gsec_mldsa##S##_sign(sk.data(), sk.size(), "sample", 6, nullptr, \
-          0, sig.data()); });                                                 \
+          0, sig.data()); }, Expect::ok, 2);                                  \
     measure(stack, p + "sign_deterministic", [&]() {                          \
       return gsec_mldsa##S##_sign_deterministic(sk.data(), sk.size(),         \
-          "sample", 6, nullptr, 0, sig.data()); });                           \
+          "sample", 6, nullptr, 0, sig.data()); }, Expect::ok, 2);            \
+    Bytes bad_s1 = sk;                                                        \
+    bad_s1[128] = 0xff; /* a coefficient of s1 out of range */                \
+    measure(stack, p + "sign refused", [&]() {                                \
+      return gsec_mldsa##S##_sign(bad_s1.data(), bad_s1.size(), "sample", 6,  \
+          nullptr, 0, sig.data()); }, Expect::refused, 2);                    \
     Bytes bad_sk = sk;                                                        \
     bad_sk[70] ^= 1;                                                          \
     measure(stack, p + "public refused", [&]() {                              \
       return gsec_mldsa##S##_public(bad_sk.data(), bad_sk.size(),             \
-          pk.data()); }, Expect::refused);                                    \
+          pk.data()); }, Expect::refused, 2);                                 \
   }
 
 MLDSA(44)
