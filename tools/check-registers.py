@@ -52,21 +52,38 @@ NO_SECRET = {
 }
 
 
-def declared():
-    names = set()
+def declarations():
+    """The functions the public headers declare, with and without GSEC_API."""
+    marked, every = set(), set()
     for header in sorted((ROOT / "include").rglob("*.h")):
-        text = re.sub(r"/\*.*?\*/", " ", header.read_text(), flags=re.S)
-        names.update(re.findall(
-            r"\bGSEC_API\b[^;(]*?\b(gsec_\w+)\s*\(", text))
-    return names
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", " ", header.read_text(), flags=re.S)
+        # No preprocessor line declares a function, and no typedef or body
+        # does.
+        text = re.sub(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", " ", text, flags=re.M)
+        text = re.sub(r"\bextern\s+\"C\"\s*\{", " ", text)
+        while True:
+            text, bodies = re.subn(r"\{[^{}]*\}", ";", text)
+            if not bodies:
+                break
+        for statement in text.split(";"):
+            found = re.search(r"\b(gsec_\w+)\s*\(", statement)
+            if not found or re.search(r"\btypedef\b|\bstatic\b", statement):
+                continue
+            every.add(found.group(1))
+            if re.search(r"\bGSEC_API\b", statement):
+                marked.add(found.group(1))
+    return marked, every
 
 
 def tested():
+    """The functions test_registers.cpp calls with arguments of their own. A
+    call with every argument zero (NULLS) reaches only the first refusal, so
+    it does not hold a function by itself."""
     text = (ROOT / "tests/unit/test_registers.cpp").read_text()
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    names = set(re.findall(r"\b(?:CALL|REFUSE|NULLS)\((gsec_\w+)\s*[,)]", text))
+    names = set(re.findall(r"\b(?:CALL|REFUSE)\((gsec_\w+)\s*[,)]", text))
     # Names written with the parameter set or the curve pasted in.
-    for pattern in re.findall(r"\b(?:CALL|REFUSE|NULLS)\((gsec_\w+?##\w+?(?:##\w*)?)\s*[,)]", text):
+    for pattern in re.findall(r"\b(?:CALL|REFUSE)\((gsec_\w+?##\w+?(?:##\w*)?)\s*[,)]", text):
         head, _, tail = pattern.partition("##")
         hole, _, rest = tail.partition("##")
         values = {"C": ["256", "384", "521"]}.get(hole)
@@ -126,13 +143,16 @@ def uncleared():
 
 
 def main():
-    public = declared()
+    public, every = declarations()
     covered = tested()
     exempt = {name for names in NO_SECRET.values() for name in names}
     problems = []
     if len(public) < 100:
         problems.append("only %d public functions were read from include/"
                         % len(public))
+    for name in sorted(every - public):
+        problems.append("%s is declared in a public header without GSEC_API"
+                        % name)
     for name in sorted(public - covered - exempt):
         problems.append("%s is public and is neither called by "
                         "test_registers.cpp nor listed as holding no secret"
