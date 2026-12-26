@@ -1116,10 +1116,12 @@ BURN_PORTABLE_FILTER := BurnDepth.Curves:BurnDepth.Rsa
 # Build the depth test in a tree of its own with one compiler and level, run
 # it, and require that every test in it ran. $(1) names the build, $(2) adds to
 # EXTRA_CFLAGS, $(3) is the test filter and $(4) the number of tests it picks.
+# Without debug information, which changes no frame: with it, Clang 19 on arm64
+# needed more than 3 GB to compile the P-521 scalars without a 128-bit product.
 define burn_depth_run
 dir=./build/$(BUILD)-burn-$$name-$$level$(1); \
 $(MAKE) --no-print-directory BUILD_DIR=$$dir CC="$$cc" CXX="$$cxx" \
-	EXTRA_CFLAGS="-$$level -DGSEC_BURN_PROBE $(2)" TEST_GATES= \
+	EXTRA_CFLAGS="-$$level -g0 -DGSEC_BURN_PROBE $(2)" TEST_GATES= \
 	$$dir/apps/testBurn_depth$(EXE_EXTENSION) > /dev/null || exit 1; \
 GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
 	$$dir/apps/testBurn_depth$(EXE_EXTENSION) --gtest_filter='$(3)' > $$dir/burn.log 2>&1 \
