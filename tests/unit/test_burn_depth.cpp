@@ -58,10 +58,13 @@ void trampoline(void * arg) {
   (*static_cast<std::function<GSEC_Result()> *>(arg))();
 }
 
+/* Whether a call is expected to succeed or to refuse. A refusal returns by
+ * another path, which has to clear as well. */
+enum class Expect { ok, refused };
+
 /* Run one call and hold its last clear to its depth. */
 void measure(gsectest::ScanStack & stack, const std::string & name,
-    const std::function<GSEC_Result()> & call,
-    GSEC_Result want = GSEC_OK) {
+    const std::function<GSEC_Result()> & call, Expect expect = Expect::ok) {
   SCOPED_TRACE(name);
   GSEC_Result got = GSEC_ERR_INTERNAL;
   std::function<GSEC_Result()> wrapped = [&]() {
@@ -71,7 +74,12 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
   g_reach = 0;
   stack.run(trampoline, &wrapped);
   ASSERT_FALSE(::testing::Test::HasFatalFailure());
-  ASSERT_EQ(got, want);
+  if (expect == Expect::ok) {
+    ASSERT_EQ(got, GSEC_OK);
+  }
+  else {
+    ASSERT_NE(got, GSEC_OK);
+  }
   ASSERT_NE(g_reach, 0u) << "the call cleared nothing";
   const uintptr_t base = reinterpret_cast<uintptr_t>(stack.data());
   const size_t used = stack.top() - stack.deepest();
@@ -111,6 +119,20 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
       return gsec_ecdh_p##C##_public(d.data(), out.data()); });               \
     measure(stack, p + "ecdh", [&]() {                                        \
       return gsec_ecdh_p##C(d.data(), pub.data(), out.data()); });            \
+    const Bytes zero(GSEC_P##C##_LEN, 0);                                     \
+    const Bytes off(GSEC_ECDSA_P##C##_PUBLIC_LEN, 1);                         \
+    measure(stack, p + "ecdsa public refused", [&]() {                        \
+      return gsec_ecdsa_p##C##_public(zero.data(), out.data()); },            \
+      Expect::refused);                                                       \
+    measure(stack, p + "ecdsa sign_digest refused", [&]() {                   \
+      return gsec_ecdsa_p##C##_sign_digest(zero.data(), GSEC_HMAC_SHA256,     \
+          digest.data(), 32, sig.data()); }, Expect::refused);                \
+    measure(stack, p + "ecdh refused scalar", [&]() {                         \
+      return gsec_ecdh_p##C(zero.data(), pub.data(), out.data()); },          \
+      Expect::refused);                                                       \
+    measure(stack, p + "ecdh refused peer", [&]() {                           \
+      return gsec_ecdh_p##C(d.data(), off.data(), out.data()); },             \
+      Expect::refused);                                                       \
   }
 
 CURVE(256)
@@ -121,12 +143,16 @@ void x25519(gsectest::ScanStack & stack) {
   Bytes d(GSEC_X25519_LEN);
   Bytes pub(GSEC_X25519_LEN);
   Bytes out(GSEC_X25519_LEN);
+  const Bytes low_order(GSEC_X25519_LEN, 0);
   measure(stack, "x25519 keygen", [&]() {
     return gsec_x25519_keygen(d.data(), pub.data()); });
   measure(stack, "x25519 public", [&]() {
     return gsec_x25519_public(d.data(), out.data()); });
   measure(stack, "x25519", [&]() {
     return gsec_x25519(d.data(), pub.data(), out.data()); });
+  measure(stack, "x25519 refused", [&]() {
+    return gsec_x25519(d.data(), low_order.data(), out.data()); },
+    Expect::refused);
 }
 
 void ed25519(gsectest::ScanStack & stack) {
@@ -162,6 +188,11 @@ void ed25519(gsectest::ScanStack & stack) {
     measure(stack, p + "decaps", [&]() {                                      \
       return gsec_mlkem##S##_decaps(dk.data(), dk.size(), ct.data(),          \
           ct.size(), ss.data()); });                                          \
+    Bytes bad_dk = dk;                                                        \
+    bad_dk[bad_dk.size() - 40] ^= 1;                                          \
+    measure(stack, p + "decaps refused", [&]() {                              \
+      return gsec_mlkem##S##_decaps(bad_dk.data(), bad_dk.size(), ct.data(),  \
+          ct.size(), ss.data()); }, Expect::refused);                         \
   }
 
 MLKEM(512)
@@ -188,6 +219,11 @@ MLKEM(1024)
     measure(stack, p + "sign_deterministic", [&]() {                          \
       return gsec_mldsa##S##_sign_deterministic(sk.data(), sk.size(),         \
           "sample", 6, nullptr, 0, sig.data()); });                           \
+    Bytes bad_sk = sk;                                                        \
+    bad_sk[70] ^= 1;                                                          \
+    measure(stack, p + "public refused", [&]() {                              \
+      return gsec_mldsa##S##_public(bad_sk.data(), bad_sk.size(),             \
+          pk.data()); }, Expect::refused);                                    \
   }
 
 MLDSA(44)
@@ -217,6 +253,22 @@ void slhdsa(gsectest::ScanStack & stack) {
       return gsec_slhdsa_sign_prehash(set, GSEC_SLHDSA_PREHASH_SHA512,
           sk.data(), sk.size(), "sample", 6, nullptr, 0, sig.data(),
           sig.size()); });
+    /* The fast sets, whose ids are even: these forms share every set's code,
+     * and signing with a small set takes seconds in an unoptimized build. */
+    if (set % 2 == 0) {
+      measure(stack, p + "sign_deterministic", [&]() {
+        return gsec_slhdsa_sign_deterministic(set, sk.data(), sk.size(),
+            "sample", 6, nullptr, 0, sig.data(), sig.size()); });
+      measure(stack, p + "sign_prehash_deterministic", [&]() {
+        return gsec_slhdsa_sign_prehash_deterministic(set,
+            GSEC_SLHDSA_PREHASH_SHA512, sk.data(), sk.size(), "sample", 6,
+            nullptr, 0, sig.data(), sig.size()); });
+    }
+    Bytes bad_sk = sk;
+    bad_sk.back() ^= 1;
+    measure(stack, p + "public refused", [&]() {
+      return gsec_slhdsa_public(set, bad_sk.data(), bad_sk.size(), pk.data(),
+          pk.size()); }, Expect::refused);
   }
 }
 
@@ -305,6 +357,18 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
     return gsec_rsa_oaep_mgf_decrypt(h, h, n.data(), n.size(), e.data(),
         e.size(), d.data(), d.size(), nullptr, 0, oaep.data(), oaep.size(),
         out.data(), out.size(), &len); });
+  measure(stack, p + "oaep one hash", [&]() {
+    return gsec_rsa_oaep_decrypt(h, n.data(), n.size(), e.data(), e.size(),
+        d.data(), d.size(), nullptr, 0, oaep.data(), oaep.size(), out.data(),
+        out.size(), &len); });
+  measure(stack, p + "oaep refused", [&]() {
+    return gsec_rsa_oaep_decrypt(h, n.data(), n.size(), e.data(), e.size(),
+        d.data(), d.size(), nullptr, 0, pkcs1.data(), pkcs1.size(),
+        out.data(), out.size(), &len); }, Expect::refused);
+  measure(stack, p + "key oaep refused", [&]() {
+    return gsec_rsa_private_key_oaep_decrypt(key, h, h, nullptr, 0,
+        pkcs1.data(), pkcs1.size(), out.data(), out.size(), &len); },
+    Expect::refused);
   gsec_rsa_private_key_free(key);
 }
 

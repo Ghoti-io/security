@@ -1100,6 +1100,26 @@ endif
 # and level builds the deepest frames differs from function to function, so
 # all of them are asked.
 BURN_LEVELS := O0 O1 O2 O3 Og Os
+# The calls whose code differs without a 128-bit product: the other arm of the
+# curves' field arithmetic, and RSA on 32-bit limbs.
+BURN_PORTABLE_FILTER := BurnDepth.Curves:BurnDepth.Rsa
+
+# Build the depth test in a tree of its own with one compiler and level, run
+# it, and require that every test in it ran. $(1) names the build, $(2) adds to
+# EXTRA_CFLAGS, $(3) is the test filter and $(4) the number of tests it picks.
+define burn_depth_run
+dir=./build/$(BUILD)-burn-$$name-$$level$(1); \
+$(MAKE) --no-print-directory BUILD_DIR=$$dir CC="$$cc" CXX="$$cxx" \
+	EXTRA_CFLAGS="-$$level -DGSEC_BURN_PROBE $(2)" TEST_GATES= \
+	$$dir/apps/testBurn_depth$(EXE_EXTENSION) > /dev/null || exit 1; \
+GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
+	$$dir/apps/testBurn_depth$(EXE_EXTENSION) --gtest_filter='$(3)' > $$dir/burn.log 2>&1 \
+	|| { grep -v '^depth ' $$dir/burn.log; exit 1; }; \
+grep -q '\[  PASSED  \] $(4) tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
+	|| { cat $$dir/burn.log; printf 'check-burn-depth: the calls were not all measured with %s at -%s $(2)\n' $$cc $$level >&2; exit 1; }; \
+printf 'check-burn-depth: %s private-key calls within their clears with %s at -%s $(2)\n' \
+	$$(grep -c '^depth ' $$dir/burn.log) $$cc $$level
+endef
 
 check-burn-depth: ## Fail when a private-key call goes deeper than it clears
 ifeq ($(OS_NAME), Linux)
@@ -1108,20 +1128,25 @@ ifeq ($(OS_NAME), Linux)
 		printf 'check-burn-depth: no %s, it is not asked\n' $$cc >&2; continue; \
 	fi; \
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+	name=$$(basename $$cc); \
 	for level in $(BURN_LEVELS); do \
-		dir=./build/$(BUILD)-burn-$$(basename $$cc)-$$level; \
-		$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
-			EXTRA_CFLAGS="-$$level -DGSEC_BURN_PROBE" TEST_GATES= \
-			$$dir/apps/testBurn_depth$(EXE_EXTENSION) > /dev/null || exit 1; \
-		GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
-			$$dir/apps/testBurn_depth$(EXE_EXTENSION) > $$dir/burn.log 2>&1 \
-			|| { grep -v '^depth ' $$dir/burn.log; exit 1; }; \
-		grep -q '\[  PASSED  \] 7 tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
-			|| { cat $$dir/burn.log; printf 'check-burn-depth: the calls were not all measured with %s at -%s\n' $$cc $$level >&2; exit 1; }; \
-		printf 'check-burn-depth: %s private-key calls within their clears with %s at -%s\n' \
-			$$(grep -c '^depth ' $$dir/burn.log) $$cc $$level; \
+		$(call burn_depth_run,,,*,7); \
+		$(call burn_depth_run,-portable,-DGSEC_NO_INT128,$(BURN_PORTABLE_FILTER),2); \
 	done; \
 	done
+# A 32-bit build needs a compiler that takes -m32 and a 32-bit cutil behind the
+# same pkg-config. Where either is missing this says so, in `make test`'s own
+# output, and the 32-bit frames are not measured.
+	@mkdir -p $(BUILD_DIR)
+	@printf 'int main(void) { return 0; }\n' > $(BUILD_DIR)/m32-probe.c; \
+	if $(CC) -m32 $(BUILD_DIR)/m32-probe.c -o $(BUILD_DIR)/m32-probe $(LDFLAGS) $(CUTIL_LIBS) > $(BUILD_DIR)/m32-probe.log 2>&1; then \
+		cc='$(CC) -m32'; cxx='$(CXX) -m32'; name=m32; \
+		for level in $(BURN_LEVELS); do \
+			$(call burn_depth_run,,,*,7); \
+		done; \
+	else \
+		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build against cutil here, so 32-bit frames are NOT measured\n' '$(CC)'; \
+	fi
 else
 	@printf 'check-burn-depth: skipped (Linux only)\n'
 endif
