@@ -768,7 +768,9 @@ endif
 # the other. It builds in a tree of its own.
 check-ct-clang: ## check-ct over the code clang generates
 ifeq ($(OS_NAME), Linux)
-	@$(call need_compiler,check-ct-clang,clang); \
+	@command -v clang >/dev/null 2>&1 || { \
+		printf 'check-ct-clang: no clang, so its code is not checked. Install it.\n' >&2; \
+		exit 1; }; \
 	$(MAKE) --no-print-directory -s check-ct CC=clang \
 		BUILD_DIR=$(BUILD_DIR)/clang-ct
 else
@@ -810,6 +812,7 @@ endif
 # leave alone: GCC counted the CTR counter blocks' loop in the counter.
 check-ct-Os: ## check-ct over code compiled with -Os, by each compiler
 ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-ct-Os)
 	@for cc in $(GATE_COMPILERS); do \
 		$(call need_compiler,check-ct-Os,$$cc); \
 		out=$$($(MAKE) --no-print-directory -s check-ct CC=$$cc EXTRA_CFLAGS=-Os \
@@ -1057,6 +1060,10 @@ GATE_COMPILERS ?= $(CC) $(if $(findstring clang,$(shell $(CC) --version 2>/dev/n
 need_compiler = command -v $(2) >/dev/null 2>&1 || { \
 	printf '%s: no %s, so its code is not checked. Install it, or set GATE_COMPILERS.\n' \
 		$(1) $(2) >&2; exit 1; }
+# A gate that loops over the list asks nothing of an empty one, and would pass.
+need_gate_compilers = [ -n "$(strip $(GATE_COMPILERS))" ] || { \
+	printf '%s: GATE_COMPILERS is empty, so no compiler is asked and nothing is checked.\n' \
+		$(1) >&2; exit 1; }
 
 # The stack-residue scans look for secrets the compiler copied where no wipe
 # by name reaches, and what the compiler copies depends on the optimization
@@ -1071,6 +1078,7 @@ STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack te
 
 check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-stack-levels)
 	@for cc in $(GATE_COMPILERS); do \
 		$(call need_compiler,check-stack-levels,$$cc); \
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
@@ -1124,6 +1132,7 @@ endef
 
 check-burn-depth: ## Fail when a private-key call goes deeper than it clears
 ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-burn-depth)
 	@for cc in $(GATE_COMPILERS); do \
 	$(call need_compiler,check-burn-depth,$$cc); \
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
@@ -1133,18 +1142,20 @@ ifeq ($(OS_NAME), Linux)
 		$(call burn_depth_run,-portable,-DGSEC_NO_INT128,$(BURN_PORTABLE_FILTER),2); \
 	done; \
 	done
-# A 32-bit build needs a compiler that takes -m32 and a 32-bit cutil behind the
-# same pkg-config. Where either is missing this says so, in `make test`'s own
+# A 32-bit build needs compilers that take -m32, and a 32-bit cutil and gtest
+# behind the same pkg-config. Where any is missing this says so, in `make test`'s own
 # output, and the 32-bit frames are not measured.
 	@mkdir -p $(BUILD_DIR)
 	@printf 'int main(void) { return 0; }\n' > $(BUILD_DIR)/m32-probe.c; \
-	if $(CC) -m32 $(BUILD_DIR)/m32-probe.c -o $(BUILD_DIR)/m32-probe $(LDFLAGS) $(CUTIL_LIBS) > $(BUILD_DIR)/m32-probe.log 2>&1; then \
+	printf '#include <gtest/gtest.h>\nint main() { return RUN_ALL_TESTS(); }\n' > $(BUILD_DIR)/m32-probe.cpp; \
+	if $(CC) -m32 $(BUILD_DIR)/m32-probe.c -o $(BUILD_DIR)/m32-probe $(LDFLAGS) $(CUTIL_LIBS) > $(BUILD_DIR)/m32-probe.log 2>&1 \
+		&& $(CXX) -m32 $(CXXFLAGS) $(BUILD_DIR)/m32-probe.cpp -o $(BUILD_DIR)/m32-probe-gtest $(LDFLAGS) $(TESTFLAGS) $(CUTIL_LIBS) >> $(BUILD_DIR)/m32-probe.log 2>&1; then \
 		cc='$(CC) -m32'; cxx='$(CXX) -m32'; name=m32; \
 		for level in $(BURN_LEVELS); do \
 			$(call burn_depth_run,,,*,7); \
 		done; \
 	else \
-		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build against cutil here, so 32-bit frames are NOT measured\n' '$(CC)'; \
+		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build a gtest program against cutil here, so 32-bit frames are NOT measured\n' '$(CC)'; \
 	fi
 else
 	@printf 'check-burn-depth: skipped (Linux only)\n'
@@ -1156,6 +1167,7 @@ endif
 # that is not ELF at all. readelf reads every member of the archive in place.
 check-lto: ## Check that -flto in EXTRA_CFLAGS does not reach the library
 ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-lto)
 	@for cc in $(GATE_COMPILERS); do \
 		$(call need_compiler,check-lto,$$cc); \
 		case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \

@@ -157,8 +157,8 @@ curves and RSA without a 128-bit product. It also holds each call to the number
 of clears it makes. Where one function that clears calls another, the inner
 clear reaches further down than the whole call, so the depth alone would not
 notice the outer one going missing, with its function's own frame left behind.
-A 32-bit build is measured only where the compiler takes `-m32` and a 32-bit
-cutil is installed; elsewhere the gate prints that it was skipped.
+A 32-bit build is measured only where the compilers take `-m32` and a 32-bit
+cutil and gtest are installed; elsewhere the gate prints that it was skipped.
 A figure read from one compiler's `-fstack-usage` went stale without anything
 saying so. The AES, hash and MAC functions are not under this gate.
 
