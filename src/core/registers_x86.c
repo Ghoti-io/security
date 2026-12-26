@@ -96,7 +96,23 @@ static unsigned features(void) {
 #define PXOR(n) "pxor %%xmm" #n ", %%xmm" #n "\n\t"
 #define KXOR(n) "kxorw %%k" #n ", %%k" #n ", %%k" #n "\n\t"
 
-void registers_clear(void) {
+/* What the compiler is told the statements below write. It may name only the
+ * registers it could allocate itself: where it is not building for them it
+ * keeps nothing in them, and it refuses their names. */
+#if !defined(__SSE__)
+#define XMM_LOW
+#elif defined(__x86_64__) && !defined(_WIN32)
+#define XMM_LOW                                                                \
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8",     \
+      "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"
+#elif defined(__x86_64__)
+#define XMM_LOW "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"
+#else
+#define XMM_LOW                                                                \
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"
+#endif
+
+GSEC_OUT_OF_LINE void registers_clear(void) {
   unsigned has = features();
 
   /* The bits above the low 128 of registers 0 to 15. Those of the low 128
@@ -114,11 +130,16 @@ void registers_clear(void) {
                 PXOR(15)
 #endif
 #endif
-                    ::);
+                    ::
+                        : XMM_LOW);
   }
   if (has & REGS_AVX512) {
     /* kxorw, like every write of a mask register, clears all 64 bits. */
-    __asm__ __volatile__(EACH_8(KXOR)::);
+    __asm__ __volatile__(EACH_8(KXOR)::
+#if defined(__AVX512F__)
+                             : "k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"
+#endif
+    );
 #if defined(__x86_64__)
     /* zmm16 to zmm31 exist only in 64-bit mode. An EVEX write of the low 128
      * bits clears the rest and needs AVX512VL; without it, name all 512. */
@@ -126,13 +147,25 @@ void registers_clear(void) {
 #define VPX(n) "vpxord %%xmm" #n ", %%xmm" #n ", %%xmm" #n "\n\t"
       __asm__ __volatile__(VPX(16) VPX(17) VPX(18) VPX(19) VPX(20) VPX(21)
               VPX(22) VPX(23) VPX(24) VPX(25) VPX(26) VPX(27) VPX(28) VPX(29)
-                  VPX(30) VPX(31)::);
+                  VPX(30) VPX(31)::
+#if defined(__AVX512F__)
+                      : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21",
+          "xmm22", "xmm23", "xmm24", "xmm25", "xmm26", "xmm27", "xmm28",
+          "xmm29", "xmm30", "xmm31"
+#endif
+      );
     }
     else {
 #define VPZ(n) "vpxord %%zmm" #n ", %%zmm" #n ", %%zmm" #n "\n\t"
       __asm__ __volatile__(VPZ(16) VPZ(17) VPZ(18) VPZ(19) VPZ(20) VPZ(21)
               VPZ(22) VPZ(23) VPZ(24) VPZ(25) VPZ(26) VPZ(27) VPZ(28) VPZ(29)
-                  VPZ(30) VPZ(31)::);
+                  VPZ(30) VPZ(31)::
+#if defined(__AVX512F__)
+                      : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21",
+          "xmm22", "xmm23", "xmm24", "xmm25", "xmm26", "xmm27", "xmm28",
+          "xmm29", "xmm30", "xmm31"
+#endif
+      );
     }
 #endif
   }
