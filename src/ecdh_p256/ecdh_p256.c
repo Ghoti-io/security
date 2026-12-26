@@ -24,8 +24,8 @@
  * P-256 ECDH. The point arithmetic is src/p256. Inputs are copied so the
  * output may alias either of them.
  *
- * The P-384 file is this one with the names changed, and check-mirror fails
- * when it is not.
+ * The files of the three curves are one text with the names changed, and
+ * check-mirror fails when they are not.
  */
 
 #include <ghoti.io/security/macros.h>

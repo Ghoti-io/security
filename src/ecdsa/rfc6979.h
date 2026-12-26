@@ -21,9 +21,9 @@
 /**
  * @file
  *
- * The nonce generator of RFC 6979 section 3.2, for a group order whose length
- * is a whole number of bytes, and the step that turns a digest into an
- * integer.
+ * The nonce generator of RFC 6979 section 3.2 and the step that turns a digest
+ * into an integer. An order of order_bits bits is held in (order_bits + 7) / 8
+ * bytes, which for P-521 leaves 7 bits spare at the top.
  */
 
 #ifndef GHOTI_IO_GSEC_ECDSA_RFC6979_H
@@ -39,7 +39,7 @@
 #include <stdint.h>
 
 /** The longest order, in bytes. */
-#define RFC6979_ORDER_MAX 48u
+#define RFC6979_ORDER_MAX 66u
 
 typedef struct Rfc6979 {
   unsigned char k[GSEC_SHA512_DIGEST_LEN];
@@ -47,22 +47,24 @@ typedef struct Rfc6979 {
   uint32_t hash;
   size_t hash_len;
   size_t order_len;
+  unsigned excess;  /**< 8 order_len - order_bits. */
 } Rfc6979;
 
 /** The digest length of a hash a signature may use, or 0. */
 size_t rfc6979_digest_len(uint32_t hash);
 
-/** The leftmost order_len bytes of a digest, padded on the left when the
- *  digest is shorter. The result may still be at or above the order. */
-void rfc6979_bits2int(unsigned char * out, size_t order_len,
+/** The leftmost order_bits bits of a digest as an integer, padded on the left
+ *  when the digest is shorter, in (order_bits + 7) / 8 bytes. The result may
+ *  still be at or above the order. */
+void rfc6979_bits2int(unsigned char * out, unsigned order_bits,
     const unsigned char * digest, size_t digest_len);
 
 /** Start from the private key and the digest reduced modulo the order, each
- *  order_len bytes. */
-GSEC_Result rfc6979_init(Rfc6979 * g, uint32_t hash, size_t order_len,
+ *  (order_bits + 7) / 8 bytes. */
+GSEC_Result rfc6979_init(Rfc6979 * g, uint32_t hash, unsigned order_bits,
     const unsigned char * key, const unsigned char * reduced);
 
-/** The next candidate, order_len bytes. */
+/** The next candidate, below 2^order_bits, in (order_bits + 7) / 8 bytes. */
 GSEC_Result rfc6979_next(Rfc6979 * g, unsigned char * out);
 
 /** Move past a candidate that was not usable. */

@@ -21,7 +21,7 @@
 /**
  * @file
  *
- * What ECDSA signing and ECDH on P-256 and P-384 leave on the stack. Each
+ * What ECDSA signing and ECDH on P-256, P-384 and P-521 leave on the stack. Each
  * call runs alone on a stack this test owns, painted first, and the private
  * scalar, the signing nonce, its inverse and the projective point computed
  * from either are looked for there, sixteen bytes at a time, big-endian and
@@ -37,14 +37,18 @@
 
 #include <ghoti.io/security/ecdh_p256.h>
 #include <ghoti.io/security/ecdh_p384.h>
+#include <ghoti.io/security/ecdh_p521.h>
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
+#include <ghoti.io/security/ecdsa_p521.h>
 
 extern "C" {
 #include "../../src/p256/p256_point.h"
 #include "../../src/p256/sc_p256.h"
 #include "../../src/p384/p384_point.h"
+#include "../../src/p521/p521_point.h"
 #include "../../src/p384/sc_p384.h"
+#include "../../src/p521/sc_p521.h"
 }
 
 #include "test_helpers.h"
@@ -91,7 +95,7 @@ struct Call {
   int which;
   const Bytes * scalar;
   const Bytes * peer;
-  unsigned char out[96];
+  unsigned char out[132];
   GSEC_Result result;
 };
 
@@ -108,8 +112,14 @@ void one_call(void * arg) {
   case 2:
     c->result = gsec_ecdh_p256(c->scalar->data(), c->peer->data(), c->out);
     break;
-  default:
+  case 3:
     c->result = gsec_ecdh_p384(c->scalar->data(), c->peer->data(), c->out);
+    break;
+  case 4:
+    c->result = gsec_ecdsa_p521_sign(c->scalar->data(), message, 6, c->out);
+    break;
+  default:
+    c->result = gsec_ecdh_p521(c->scalar->data(), c->peer->data(), c->out);
     break;
   }
 }
@@ -268,11 +278,81 @@ void check_p384(gsectest::ScanStack & stack) {
 
 }  // namespace
 
+namespace {
+
+void check_p521(gsectest::ScanStack & stack) {
+  SCOPED_TRACE("P-521");
+  const Bytes d = hex("00fad06daa62ba3b25d2fb40133da757205de67f5bb0018fee8c86e1b68c7e75caa896eb32f1f47c70855836a6d16fcc1466f6d8fbec67db89ec0c08b0e996b83538");
+  const Bytes k = hex("01dae2ea071f8110dc26882d4d5eae0621a3256fc8847fb9022e2b7d28e6f10198b1574fdd03a9053c08a1854a168aa5a57470ec97dd5ce090124ef52a2f7ecbffd3");
+  Needles needles;
+  add_number(needles, "private scalar", d.data(), d.size());
+
+  p521_point point;
+  p521_scalarmult_base_proj(&point, k.data());
+  fe_p521 x;
+  fe_p521 y;
+  ASSERT_TRUE(p521_point_affine(&x, &y, &point));
+  unsigned char r[66];
+  fe_p521_to_bytes(r, &x);
+
+  Needles signing = needles;
+  add_number(signing, "nonce", k.data(), k.size());
+  sc_p521 kk;
+  sc_p521 inverse;
+  sc_p521_set_bytes(&kk, k.data());
+  sc_p521_inv(&inverse, &kk);
+  unsigned char ib[66];
+  sc_p521_to_bytes(ib, &inverse);
+  add_number(signing, "nonce inverse", ib, sizeof ib);
+  add_number(signing, "nonce point X", &point.x, sizeof point.x);
+  add_number(signing, "nonce point Y", &point.y, sizeof point.y);
+  add_number(signing, "nonce point Z", &point.z, sizeof point.z);
+
+  Call sign{4, &d, nullptr, {}, GSEC_ERR_INVALID};
+  stack.run(gsectest::leave_on_stack, &signing.front().second);
+  ASSERT_TRUE(stack.holds(signing.front().second))
+      << "the scan cannot see what a call leaves";
+  scan(stack, sign, signing);
+  ASSERT_EQ(std::memcmp(sign.out, r, 66), 0)
+      << "the nonce looked for is not the one that signed";
+
+  /* The peer is G, so the shared point is the public key. */
+  Bytes peer(132);
+  p521_point_affine(&x, &y, &point);
+  unsigned char one[66] = {0};
+  one[65] = 1;
+  p521_point g;
+  p521_scalarmult_base_proj(&g, one);
+  fe_p521 gx;
+  fe_p521 gy;
+  ASSERT_TRUE(p521_point_affine(&gx, &gy, &g));
+  fe_p521_to_bytes(peer.data(), &gx);
+  fe_p521_to_bytes(peer.data() + 66, &gy);
+
+  p521_point base;
+  p521_point shared;
+  ASSERT_TRUE(p521_point_decode(&base, peer.data()));
+  p521_scalarmult_proj(&shared, d.data(), &base);
+  ASSERT_TRUE(p521_point_affine(&x, &y, &shared));
+  add_number(needles, "shared x", &x, sizeof x);
+  unsigned char secret[66];
+  fe_p521_to_bytes(secret, &x);
+  add_number(needles, "shared secret", secret, sizeof secret);
+  add_number(needles, "shared point X", &shared.x, sizeof shared.x);
+  add_number(needles, "shared point Y", &shared.y, sizeof shared.y);
+  add_number(needles, "shared point Z", &shared.z, sizeof shared.z);
+  Call agree{5, &d, &peer, {}, GSEC_ERR_INVALID};
+  scan(stack, agree, needles);
+}
+
+}  // namespace
+
 /* One test, which is what check-stack-levels counts. */
 TEST(EcStack, NoSecretIsLeftOnTheStack) {
   gsectest::ScanStack stack(kStack);
   check_p256(stack);
   check_p384(stack);
+  check_p521(stack);
 }
 
 #else

@@ -35,6 +35,9 @@
 
 #include <stdint.h>
 
+/** The length of the order in bits. */
+#define SC_P384_BITS 384u
+
 typedef struct {
   uint64_t v[6];
 } sc_p384;

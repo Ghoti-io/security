@@ -180,9 +180,11 @@ library and the processor.
 | `gsec_ed25519_public`, `gsec_ed25519_keygen`, `gsec_ed25519_sign`, `gsec_ed25519_verify`, `gsec_ed25519_ctx_sign`, `gsec_ed25519_ctx_verify`, `gsec_ed25519_ph_sign`, `gsec_ed25519_ph_verify` | RFC 8032. Signing is pure with an empty domain string; the `ctx` pair binds a context of at most 255 bytes, and the `ph` pair signs SHA-512 of the message. Verification rejects a non-canonical point and an S that is not strictly less than the group order. |
 | `gsec_ecdh_p256`, `gsec_ecdh_p256_public`, `gsec_ecdh_p256_keygen` | A 32-byte scalar and a 64-byte point, x then y. A scalar that is zero or not below the group order, a non-canonical coordinate, an off-curve point, and infinity are rejected and the output is wiped. A shared x of zero is a result. |
 | `gsec_ecdh_p384`, `gsec_ecdh_p384_public`, `gsec_ecdh_p384_keygen` | The same contract on P-384: a 48-byte scalar and a 96-byte point. TLS 1.2 and TLS 1.3 both name this curve for key agreement. |
+| `gsec_ecdh_p521`, `gsec_ecdh_p521_public`, `gsec_ecdh_p521_keygen` | The same contract on P-521: a 66-byte scalar and a 132-byte point. The field and the order are 521 bits, so the first byte of each number is 0 or 1. |
 | `gsec_ecdsa_p256_public`, `gsec_ecdsa_p256_keygen`, `gsec_ecdsa_p256_sign`, `gsec_ecdsa_p256_verify` | SHA-256 of the message and an RFC 6979 nonce. The signature is 64 bytes, r then s. Signing emits the low s. Verification accepts a high s. An r or s of zero, or one that is not strictly less than the group order, is `GSEC_ERR_MISMATCH`. |
-| `gsec_ecdsa_p256_sign_digest`, `gsec_ecdsa_p256_verify_digest`, and the P-384 pair | The same over a digest the caller made, because a certificate may name either curve with any of the three hashes. A digest longer than the order is cut, and a shorter one is the smaller integer. A 20-byte digest verifies, so an old SHA-1 signature can be identified, and is not signed. |
+| `gsec_ecdsa_p256_sign_digest`, `gsec_ecdsa_p256_verify_digest`, and the P-384 and P-521 pairs | The same over a digest the caller made, because a certificate may name any of the curves with any of the three hashes. A digest longer than the order is cut to its leftmost bits, and a shorter one is the smaller integer; on P-521 every digest is shorter. A 20-byte digest verifies, so an old SHA-1 signature can be identified, and is not signed. |
 | `gsec_ecdsa_p384_public`, `gsec_ecdsa_p384_keygen`, `gsec_ecdsa_p384_sign`, `gsec_ecdsa_p384_verify` | The same contract on P-384: SHA-384 of the message, an RFC 6979 nonce, and a 96-byte signature, r then s. |
+| `gsec_ecdsa_p521_public`, `gsec_ecdsa_p521_keygen`, `gsec_ecdsa_p521_sign`, `gsec_ecdsa_p521_verify` | The same contract on P-521: SHA-512 of the message, an RFC 6979 nonce, and a 132-byte signature, r then s. |
 | `gsec_rsa_pkcs1_v15_verify`, `gsec_rsa_pss_verify` | The public exponent. PKCS#1 v1.5 accepts the DER DigestInfo, including the NULL, and at least eight 0xff bytes. PSS takes the salt length and encodes one bit shorter than the modulus. A modulus past 4096 bits is `GSEC_ERR_LIMIT`. |
 | `gsec_rsa_private_pkcs1_v15_sign`, `gsec_rsa_private_pss_sign` | The same encodings, raised to the private exponent. The exponentiation does not branch on that exponent. The base is blinded with a value from the kernel generator, and the signature bytes are still the unblinded result. The PSS salt is the caller's. A failure wipes the signature. |
 | `gsec_rsa_pkcs1_v15_encrypt`, `gsec_rsa_pkcs1_v15_decrypt` | RSAES-PKCS1-v1_5. Decrypt is the blinded private operation. The padding scan does not branch on the encoded message, and a bad padding is not an error: it gives a message derived from the key and the ciphertext, by the construction in the IRTF's RSA guidance draft, so the result cannot be used as a padding oracle. OpenSSL 3.5 derives the same bytes, and the oracle compares them. |
@@ -466,7 +468,7 @@ nothing about a division, whose time depends on its operands on many
 processors; `check-secret` refuses a division or remainder by either q anywhere
 under `src/`, and ML-KEM and ML-DSA divide by multiplying.
 
-The field arithmetic of P-256 and P-384 has a second arm, without a 128-bit
+The field arithmetic of P-256, P-384 and P-521 has a second arm, without a 128-bit
 product, that a 64-bit build never compiles. `check-ct-portable` runs the same
 cases with `-DGSEC_NO_INT128`, which also builds RSA on its 32-bit limbs.
 
@@ -708,7 +710,7 @@ Every implementation in this library is its own. Three of them use a published
 representation, and the files say so: the sixteen-limb form of the field modulo
 2^255 - 19 is the one in TweetNaCl (Bernstein, van Gastel, Janssen, Lange,
 Schwabe, Smetsers; public domain), Poly1305's five 26-bit limbs are those of
-poly1305-donna (Moon; public domain), and P-256 and P-384 add and double points
+poly1305-donna (Moon; public domain), and P-256, P-384 and P-521 add and double points
 by the complete formulas of Renes, Costello and Batina (EUROCRYPT 2016,
 algorithms 4 to 6, for a = -3).
 A secret scalar is multiplied by them in constant time: signed windows of
@@ -718,10 +720,12 @@ in variable time instead: both scalars in non-adjacent form over one run of
 doublings (Straus), on Jacobian coordinates whose exceptional cases are tested
 for, and the result compared without an inversion. `check-secret` fails if
 anything but verification names that code.
-The fields and scalar fields of P-256 and P-384 are 64-bit limbs in the
-Montgomery form, multiplied and squared as Koç, Acar and Kaliski describe
-("Analyzing and comparing Montgomery multiplication algorithms", IEEE Micro,
-1996). A 64-bit product is one `__int128` multiplication where the compiler has
+The fields and scalar fields of P-256 and P-384, and the scalar field of
+P-521, are 64-bit limbs in the Montgomery form, multiplied and squared as Koç,
+Acar and Kaliski describe ("Analyzing and comparing Montgomery multiplication
+algorithms", IEEE Micro, 1996). The P-521 prime is 2^521 - 1, so its field
+keeps the integers themselves in nine limbs and reduces a product by adding the
+bits above 521 to the bits below. A 64-bit product is one `__int128` multiplication where the compiler has
 it, and four 32-bit ones otherwise or under `-DGSEC_NO_INT128`.
 The substitute message for a bad RSA padding is the IRTF's
 draft-irtf-cfrg-rsa-guidance. The carry, selection, reduction and wiping code
@@ -865,6 +869,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 18 | SHA-512/256 is implemented | HTTP Digest authentication (RFC 7616) names it. The plain hash only |
 | 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
 | 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |
+| 21 | P-521 ECDH and ECDSA are implemented | CNSA 1.0 and existing private PKIs name the curve. The same operations and rules as P-384, with SHA-512 for a message and 66-byte numbers |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

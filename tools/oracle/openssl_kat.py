@@ -52,6 +52,8 @@ WYCHEPROOF_ECDH_P256 = "/opt/wycheproof/testvectors_v1/ecdh_secp256r1_ecpoint_te
 WYCHEPROOF_ECDSA_P256 = "/opt/wycheproof/testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json"
 WYCHEPROOF_ECDSA_P384 = "/opt/wycheproof/testvectors_v1/ecdsa_secp384r1_sha384_p1363_test.json"
 WYCHEPROOF_ECDH_P384 = "/opt/wycheproof/testvectors_v1/ecdh_secp384r1_ecpoint_test.json"
+WYCHEPROOF_ECDSA_P521 = "/opt/wycheproof/testvectors_v1/ecdsa_secp521r1_sha512_p1363_test.json"
+WYCHEPROOF_ECDH_P521 = "/opt/wycheproof/testvectors_v1/ecdh_secp521r1_ecpoint_test.json"
 # Files of cases this library computes, and how many of each to expect.
 HMAC_FILES = (
     ("hmac_sha1_test.json", "sha1", 170),
@@ -114,8 +116,8 @@ COVERED = (
     "hmac", "hkdf", "pbkdf2",
     "aes_encrypt", "aes_decrypt", "aes_ctr", "aes_cbc", "aes_gcm",
     "chacha20_poly1305", "des", "rc2", "rc4",
-    "x25519", "ed25519", "ecdh_p256", "ecdh_p384",
-    "ecdsa_p256", "ecdsa_p384",
+    "x25519", "ed25519", "ecdh_p256", "ecdh_p384", "ecdh_p521",
+    "ecdsa_p256", "ecdsa_p384", "ecdsa_p521",
     "rsa_pss", "rsa_pkcs1_v15_verify", "rsa_private", "rsa_public_key",
     "rsa_pkcs1_v15", "rsa_oaep",
     "scrypt", "bcrypt", "argon2",
@@ -337,7 +339,9 @@ def main():
             % (got, want))
         return 1
     print("wycheproof ecdsa_secp384r1_sha384_p1363_test.json %s" % got)
-    pinned = [("ecdh_secp384r1_ecpoint_test.json", WYCHEPROOF_ECDH_P384)]
+    pinned = [("ecdh_secp384r1_ecpoint_test.json", WYCHEPROOF_ECDH_P384),
+        ("ecdh_secp521r1_ecpoint_test.json", WYCHEPROOF_ECDH_P521),
+        ("ecdsa_secp521r1_sha512_p1363_test.json", WYCHEPROOF_ECDSA_P521)]
     pinned += [(name, "/opt/wycheproof/testvectors_v1/" + name) for name in OAEP_FILES]
     for table in (HMAC_FILES, HKDF_FILES, PBKDF2_FILES, RSAES_FILES,
             ECDSA_DIGEST_FILES):
@@ -1221,6 +1225,13 @@ def library_ecdsa_p384(binary, pub_hex, msg_hex, sig_hex):
     return proc.returncode
 
 
+def library_ecdsa_p521(binary, pub_hex, msg_hex, sig_hex):
+    message = msg_hex if msg_hex else "-"
+    proc = subprocess.run(
+        [binary, "verify", pub_hex, message, sig_hex], capture_output=True)
+    return proc.returncode
+
+
 # Keys and signatures made for the run, so the arithmetic sees scalars and
 # points that no corpus chose: (name, OpenSSL's group, digest, length of a
 # coordinate, ECDSA binary, ECDH binary).
@@ -1230,6 +1241,8 @@ EC_CURVES = (
         "GSEC_ECDH_P256_BIN"),
     ("p384", "P-384", "sha384", 48, "GSEC_ECDSA_P384_BIN",
         "GSEC_ECDH_P384_BIN"),
+    ("p521", "P-521", "sha512", 66, "GSEC_ECDSA_P521_BIN",
+        "GSEC_ECDH_P521_BIN"),
 )
 
 
@@ -1416,6 +1429,55 @@ def diff_ecdsa_p384():
         sys.stderr.write("ecdsa-p384 checked %s wycheproof cases\n" % checked)
         return 1
     print("ecdsa-p384 wycheproof %s" % checked)
+    return diff_ecdsa_p521()
+
+
+def diff_ecdsa_p521():
+    saw("ecdsa_p521")
+    binary = os.environ.get("GSEC_ECDSA_P521_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_ECDSA_P521_BIN is not set\n")
+        return 1
+    proc = subprocess.run(
+        oracle_env.command("wycheproof", ["cat", WYCHEPROOF_ECDSA_P521]),
+        capture_output=True)
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
+        return 1
+    try:
+        data = json.loads(proc.stdout.decode("utf-8"))
+    except json.JSONDecodeError as error:
+        sys.stderr.write(
+            "wycheproof ecdsa_secp521r1_sha384_p1363_test.json: %s\n" % error)
+        return 1
+    checked = 0
+    for group in data["testGroups"]:
+        if group.get("sha") != "SHA-512":
+            sys.stderr.write("ecdsa-p521 group hash is %s\n" % group.get("sha"))
+            return 1
+        pub = group["publicKey"]["uncompressed"]
+        for case in group["tests"]:
+            checked += 1
+            code = library_ecdsa_p521(binary, pub, case["msg"], case["sig"])
+            if case["result"] == "valid":
+                if code != 0:
+                    sys.stderr.write(
+                        "ecdsa-p521 tc %s exited %s\n" % (case["tcId"], code))
+                    return 1
+                continue
+            if case["result"] == "invalid":
+                if code == 0:
+                    sys.stderr.write(
+                        "ecdsa-p521 tc %s was accepted\n" % case["tcId"])
+                    return 1
+                continue
+            sys.stderr.write(
+                "ecdsa-p521 tc %s has result %s\n" % (case["tcId"], case["result"]))
+            return 1
+    if checked < 318:
+        sys.stderr.write("ecdsa-p521 checked %s wycheproof cases\n" % checked)
+        return 1
+    print("ecdsa-p521 wycheproof %s" % checked)
     return diff_ec_random()
 
 
@@ -2174,6 +2236,51 @@ def diff_ecdh_p384():
         sys.stderr.write("ecdh-p384 checked %s wycheproof cases\n" % checked)
         return 1
     print("ecdh-p384 wycheproof %s" % checked)
+    return diff_ecdh_p521()
+
+
+def diff_ecdh_p521():
+    saw("ecdh_p521")
+    binary = os.environ.get("GSEC_ECDH_P521_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_ECDH_P521_BIN is not set\n")
+        return 1
+    proc = subprocess.run(
+        oracle_env.command("wycheproof", ["cat", WYCHEPROOF_ECDH_P521]),
+        capture_output=True)
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
+        return 1
+    try:
+        data = json.loads(proc.stdout.decode("utf-8"))
+    except json.JSONDecodeError as error:
+        sys.stderr.write("wycheproof ecdh_secp521r1_ecpoint_test.json: %s\n" % error)
+        return 1
+    checked = 0
+    for group in data["testGroups"]:
+        for case in group["tests"]:
+            checked += 1
+            code, text = library_ecdh_p256(binary, case["private"], case["public"])
+            shared = text.strip()
+            if case["result"] == "valid":
+                if code != 0 or not compare.hex_equal(shared, case["shared"]):
+                    sys.stderr.write(
+                        "ecdh-p521 tc %s exited %s\n" % (case["tcId"], code))
+                    return 1
+                continue
+            if case["result"] in ("invalid", "acceptable"):
+                if code == 0:
+                    sys.stderr.write(
+                        "ecdh-p521 tc %s was accepted\n" % case["tcId"])
+                    return 1
+                continue
+            sys.stderr.write(
+                "ecdh-p521 tc %s has result %s\n" % (case["tcId"], case["result"]))
+            return 1
+    if checked < 661:
+        sys.stderr.write("ecdh-p521 checked %s wycheproof cases\n" % checked)
+        return 1
+    print("ecdh-p521 wycheproof %s" % checked)
     return diff_ecdsa_p256()
 
 

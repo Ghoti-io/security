@@ -328,7 +328,25 @@ int main(int argc, char ** argv) {
   need(gsec_ecdsa_p256_sign(key, input, 32, sig), "ecdsa p256 sign");
   RATE("ecdsa p256 verify", gsec_ecdsa_p256_verify(pub, input, 32, sig));
   RATE("ecdh p384", gsec_ecdh_p384_public(key, pub));
+  need(gsec_ecdsa_p384_public(key, pub), "ecdsa p384 public");
+  need(gsec_ecdsa_p384_sign(key, input, 32, sig), "ecdsa p384 sign");
+  RATE("ecdsa p384 verify", gsec_ecdsa_p384_verify(pub, input, 32, sig));
   RATE("ecdsa p384 sign", gsec_ecdsa_p384_sign(key, input, 32, sig));
+  {
+    /* The key's bytes with the first cleared, which puts it below the order. */
+    unsigned char key521[GSEC_ECDSA_P521_LEN] = {0};
+    unsigned char pub521[GSEC_ECDSA_P521_PUBLIC_LEN];
+    unsigned char sig521[GSEC_ECDSA_P521_SIG_LEN];
+
+    memcpy(key521 + 2, key, sizeof key521 - 2 < sizeof key ?
+        sizeof key521 - 2 : sizeof key);
+    RATE("ecdh p521", gsec_ecdh_p521_public(key521, pub521));
+    RATE("ecdsa p521 sign", gsec_ecdsa_p521_sign(key521, input, 32, sig521));
+    need(gsec_ecdsa_p521_public(key521, pub521), "ecdsa p521 public");
+    need(gsec_ecdsa_p521_sign(key521, input, 32, sig521), "ecdsa p521 sign");
+    RATE("ecdsa p521 verify",
+        gsec_ecdsa_p521_verify(pub521, input, 32, sig521));
+  }
   {
     static unsigned char ek[GSEC_MLKEM512_EK_LEN];
     static unsigned char dk[GSEC_MLKEM512_DK_LEN];

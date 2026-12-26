@@ -34,7 +34,9 @@ extern "C" {
 #include "../../src/p256/p256_vartime.h"
 #include "../../src/p256/sc_p256.h"
 #include "../../src/p384/p384_vartime.h"
+#include "../../src/p521/p521_vartime.h"
 #include "../../src/p384/sc_p384.h"
+#include "../../src/p521/sc_p521.h"
 }
 
 #include <gtest/gtest.h>
@@ -261,6 +263,116 @@ TEST(EcVerify, P384RandomAndExtremeScalars) {
     d[47] |= 1;
     d[0] &= 0x7f;
     agree_p384(u1, u2, d);
+    ASSERT_FALSE(HasFailure()) << i;
+  }
+}
+
+using S521 = std::array<unsigned char, 66>;
+
+S521 small_p521(unsigned v) {
+  S521 out{};
+  out[65] = static_cast<unsigned char>(v);
+  out[64] = static_cast<unsigned char>(v >> 8);
+  return out;
+}
+
+/* Whether the sum is the identity; what verify_vartime says is checked. */
+bool agree_p521(const S521 & u1, const S521 & u2, const S521 & d) {
+  sc_p521 a;
+  sc_p521 b;
+  sc_p521 k;
+  sc_p521 sum;
+  sc_p521_reduce_bytes(&a, u1.data());
+  sc_p521_reduce_bytes(&b, u2.data());
+  sc_p521_reduce_bytes(&k, d.data());
+  sc_p521_mul(&sum, &b, &k);
+  sc_p521_add(&sum, &sum, &a);
+
+  p521_point q;
+  fe_p521 x;
+  fe_p521 y;
+  p521_scalarmult_base_proj(&q, d.data());
+  if (!p521_point_affine(&x, &y, &q)) {
+    ADD_FAILURE() << "d is 0";
+    return false;
+  }
+  q = p521_point{x, y, {}};
+  fe_p521_set_u32(&q.z, 1);
+
+  S521 scalar;
+  sc_p521_to_bytes(scalar.data(), &sum);
+  p521_point point;
+  p521_scalarmult_base_proj(&point, scalar.data());
+  S521 r{};
+  bool finite = p521_point_affine(&x, &y, &point) != 0;
+  if (!finite) {
+    /* No r is right, 1 among them. */
+    r = small_p521(1);
+    EXPECT_EQ(p521_verify_vartime(u1.data(), u2.data(), &q, r.data()), 0);
+    return true;
+  }
+  S521 xb;
+  fe_p521_to_bytes(xb.data(), &x);
+  sc_p521 reduced;
+  sc_p521_reduce_bytes(&reduced, xb.data());
+  sc_p521_to_bytes(r.data(), &reduced);
+  EXPECT_EQ(p521_verify_vartime(u1.data(), u2.data(), &q, r.data()), 1);
+  r[65] ^= 1;
+  EXPECT_EQ(p521_verify_vartime(u1.data(), u2.data(), &q, r.data()), 0);
+  return false;
+}
+
+TEST(EcVerify, P521SmallScalars) {
+  unsigned identities = 0;
+  for (unsigned d = 1; d <= 17; d++) {
+    for (unsigned u1 = 0; u1 <= 40; u1++) {
+      for (unsigned u2 = 0; u2 <= 20; u2++) {
+        identities += agree_p521(small_p521(u1), small_p521(u2),
+            small_p521(d));
+        ASSERT_FALSE(HasFailure()) << d << " " << u1 << " " << u2;
+      }
+    }
+    /* u1 = -u2 d, so the sum is the identity. */
+    for (unsigned u2 = 1; u2 <= 40; u2++) {
+      sc_p521 zero;
+      sc_p521 product;
+      S521 nothing = small_p521(0);
+      S521 pb = small_p521(u2 * d);
+      sc_p521_reduce_bytes(&zero, nothing.data());
+      sc_p521_reduce_bytes(&product, pb.data());
+      sc_p521_sub(&product, &zero, &product);
+      S521 u1;
+      sc_p521_to_bytes(u1.data(), &product);
+      ASSERT_TRUE(agree_p521(u1, small_p521(u2), small_p521(d)));
+      ASSERT_FALSE(HasFailure()) << d << " " << u2;
+    }
+  }
+  EXPECT_GT(identities, 0u) << "u1 = u2 = 0 at least";
+}
+
+TEST(EcVerify, P521RandomAndExtremeScalars) {
+  std::mt19937_64 rng(521);
+  auto draw = [&]() {
+    S521 out;
+    unsigned kind = static_cast<unsigned>(rng() % 4);
+    for (auto & byte : out) {
+      byte = kind == 0 ? 0xff : static_cast<unsigned char>(rng());
+      if (kind == 1) {
+        byte = rng() % 2 ? 0xff : 0;
+      }
+    }
+    if (kind == 0) {
+      out[65] = static_cast<unsigned char>(rng());
+    }
+    return out;
+  };
+  for (int i = 0; i < 1500; i++) {
+    S521 d = draw();
+    S521 u1 = draw();
+    S521 u2 = draw();
+    d[65] |= 1;
+    d[0] = 0;
+    agree_p521(u1, u2, d);
     ASSERT_FALSE(HasFailure()) << i;
   }
 }

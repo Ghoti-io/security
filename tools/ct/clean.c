@@ -24,8 +24,10 @@
 #include <ghoti.io/security/chacha20_poly1305.h>
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
+#include <ghoti.io/security/ecdsa_p521.h>
 #include <ghoti.io/security/ecdh_p256.h>
 #include <ghoti.io/security/ecdh_p384.h>
+#include <ghoti.io/security/ecdh_p521.h>
 #include <ghoti.io/security/ed25519.h>
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/x25519.h>
@@ -583,6 +585,32 @@ int main(void) {
     gsec_wipe(scalar, sizeof scalar);
   }
   {
+    unsigned char scalar[GSEC_P521_LEN];
+    unsigned char peer[GSEC_P521_PUBLIC_LEN] = {
+      0x00, 0xc6, 0x85, 0x8e, 0x06, 0xb7, 0x04, 0x04, 0xe9, 0xcd, 0x9e, 0x3e,
+      0xcb, 0x66, 0x23, 0x95, 0xb4, 0x42, 0x9c, 0x64, 0x81, 0x39, 0x05, 0x3f,
+      0xb5, 0x21, 0xf8, 0x28, 0xaf, 0x60, 0x6b, 0x4d, 0x3d, 0xba, 0xa1, 0x4b,
+      0x5e, 0x77, 0xef, 0xe7, 0x59, 0x28, 0xfe, 0x1d, 0xc1, 0x27, 0xa2, 0xff,
+      0xa8, 0xde, 0x33, 0x48, 0xb3, 0xc1, 0x85, 0x6a, 0x42, 0x9b, 0xf9, 0x7e,
+      0x7e, 0x31, 0xc2, 0xe5, 0xbd, 0x66, 0x01, 0x18, 0x39, 0x29, 0x6a, 0x78,
+      0x9a, 0x3b, 0xc0, 0x04, 0x5c, 0x8a, 0x5f, 0xb4, 0x2c, 0x7d, 0x1b, 0xd9,
+      0x98, 0xf5, 0x44, 0x49, 0x57, 0x9b, 0x44, 0x68, 0x17, 0xaf, 0xbd, 0x17,
+      0x27, 0x3e, 0x66, 0x2c, 0x97, 0xee, 0x72, 0x99, 0x5e, 0xf4, 0x26, 0x40,
+      0xc5, 0x50, 0xb9, 0x01, 0x3f, 0xad, 0x07, 0x61, 0x35, 0x3c, 0x70, 0x86,
+      0xa2, 0x72, 0xc2, 0x40, 0x88, 0xbe, 0x94, 0x76, 0x9f, 0xd1, 0x66, 0x50
+    };
+    unsigned char out[GSEC_P521_LEN];
+
+    memset(scalar, 0x3c, sizeof scalar);
+    scalar[0] = 0x00;
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdh_p521(scalar, peer, out) != GSEC_OK) {
+      return 57;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  {
     unsigned char scalar[GSEC_ECDSA_P256_LEN];
     unsigned char sig[GSEC_ECDSA_P256_SIG_LEN];
     static const unsigned char message[1] = {0x72};
@@ -606,6 +634,43 @@ int main(void) {
       return 27;
     }
     gsec_wipe(sig, sizeof sig);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  {
+    unsigned char scalar[GSEC_ECDSA_P521_LEN];
+    unsigned char sig[GSEC_ECDSA_P521_SIG_LEN];
+    static const unsigned char message[1] = {0x72};
+
+    memset(scalar, 0x3c, sizeof scalar);
+    scalar[0] = 0x00;
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdsa_p521_sign(scalar, message, sizeof message, sig) != GSEC_OK) {
+      return 58;
+    }
+    gsec_wipe(sig, sizeof sig);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  /* The other hashes, whose nonces take two blocks, and the derivations. */
+  {
+    unsigned char scalar[GSEC_ECDSA_P521_LEN];
+    unsigned char digest[GSEC_SHA384_DIGEST_LEN];
+    unsigned char sig[GSEC_ECDSA_P521_SIG_LEN];
+    unsigned char out[GSEC_P521_PUBLIC_LEN];
+
+    memset(scalar, 0x3c, sizeof scalar);
+    scalar[0] = 0x00;
+    memset(digest, 0x77, sizeof digest);
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdsa_p521_sign_digest(scalar, GSEC_HMAC_SHA256, digest, 32, sig)
+            != GSEC_OK ||
+        gsec_ecdsa_p521_sign_digest(scalar, GSEC_HMAC_SHA384, digest, 48, sig)
+            != GSEC_OK ||
+        gsec_ecdsa_p521_public(scalar, out) != GSEC_OK ||
+        gsec_ecdh_p521_public(scalar, out) != GSEC_OK) {
+      return 59;
+    }
+    gsec_wipe(sig, sizeof sig);
+    gsec_wipe(out, sizeof out);
     gsec_wipe(scalar, sizeof scalar);
   }
   {

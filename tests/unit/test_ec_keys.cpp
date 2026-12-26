@@ -101,6 +101,61 @@ const char * const kP384Sha1 =
     "7b9ba002899f6fda3a4a9386790d4eb2a3bcfa947beef4732bf247ac17f71676"
     "cb31a847b9ff0cbc9c9ed4c1a5b3facf26f49ca031d4857570ccb5ca4424a443";
 
+const char * const kP521Key =
+    "00fad06daa62ba3b25d2fb40133da757205de67f5bb0018fee8c86e1b68c7e75"
+    "caa896eb32f1f47c70855836a6d16fcc1466f6d8fbec67db89ec0c08b0e996b8"
+    "3538";
+const char * const kP521Pub =
+    "01894550d0785932e00eaa23b694f213f8c3121f86dc97a04e5a7167db4e5bcd"
+    "371123d46e45db6b5d5370a7f20fb633155d38ffa16d2bd761dcac474b9a2f50"
+    "23a400493101c962cd4d2fddf782285e64584139c2f91b47f87ff82354d6630f"
+    "746a28a0db25741b5b34a828008b22acc23f924faafbd4d33f81ea66956dfeaa"
+    "2bfdfcf5";
+const Signed kP521[] = {
+  {GSEC_HMAC_SHA256, "sample",
+    "01511bb4d675114fe266fc4372b87682baecc01d3cc62cf2303c92b352601265"
+    "9d16876e25c7c1e57648f23b73564d67f61c6f14d527d54972810421e7d87589"
+    "e1a7004a171143a83163d6df460aaf61522695f207a58b95c0644d87e52aa1a3"
+    "47916e4f7a72930b1bc06dbe22ce3f58264afd23704cbb63b29b931f7de6c9d9"
+    "49a7ecfc"},
+  {GSEC_HMAC_SHA256, "test",
+    "000e871c4a14f993c6c7369501900c4bc1e9c7b0b4ba44e04868b30b41d80710"
+    "42eb28c4c250411d0ce08cd197e4188ea4876f279f90b3d8d74a3c76e6f1e465"
+    "6aa800cd52dbaa33b063c3a6cd8058a1fb0a46a4754b034fcc644766ca14da8c"
+    "a5ca9fde00e88c1ad60ccba759025299079d7a427ec3cc5b619bfbc828e7769b"
+    "cd694e86"},
+  {GSEC_HMAC_SHA384, "sample",
+    "01ea842a0e17d2de4f92c15315c63ddf72685c18195c2bb95e572b9c5136ca4b"
+    "4b576ad712a52be9730627d16054ba40cc0b8d3ff035b12ae75168397f5d50c6"
+    "7451000de5c311f991e69efda04fb742a01d486db2f328684541f57c4990e1ca"
+    "1150a01c3d46df25fb9aee8c9865af156391614b7dc1e9b774fa7f56ed8e0cfe"
+    "538206a8"},
+  {GSEC_HMAC_SHA384, "test",
+    "014bee21a18b6d8b3c93fab08d43e739707953244fdbe924fa926d76669e7ac8"
+    "c89df62ed8975c2d8397a65a49dcc09f6b0ac62272741924d479354d74ff6075"
+    "578c00ccccf79a3f985f1508dc9d59a1d2843b1b9e173766a3c49dd95de42e55"
+    "870f126553331d75f4fa431c72fab03cb5b748b9fbcbf26b7653c5cb6a2dc9c0"
+    "02a2aa90"},
+  {GSEC_HMAC_SHA512, "sample",
+    "00c328fafcbd79dd77850370c46325d987cb525569fb63c5d3bc53950e6d4c5f"
+    "174e25a1ee9017b5d450606add152b534931d7d4e8455cc91f9b15bf05ec36e3"
+    "77fa00617cce7cf5064806c467f678d3b4080d6f1cc50af26ca209417308281b"
+    "68af282623eaa63e5b5c0723d8b8c37ff0777b1a20f8ccb1dccc43997f1ee0e4"
+    "4da4a67a"},
+  {GSEC_HMAC_SHA512, "test",
+    "013e99020abf5cee7525d16b69b229652ab6bdf2affcaef38773b4b7d08725f1"
+    "0cdb93482fdcc54edcee91eca4166b2a7c6265ef0ce2bd7051b7cef945babd47"
+    "ee6d00042ffec398b558634c67b6ad86e931cfe39915831747f97d879529f067"
+    "081875e0871c978df9bb9587cc2b53e229002daeeea20ec39fefe7398bf4a1c0"
+    "63538726"}
+};
+const char * const kP521Sha1 =
+    "00343b6ec45728975ea5cba6659bbb6062a5ff89eea58be3c80b619f322c8791"
+    "0fe092f7d45bb0f8eee01ed3f20babec079d202ae677b243ab40b5431d497c55"
+    "d75d00e7b0e675a9b24413d448b8cc119d2bf7b2d2df032741c096634d6d65d0"
+    "dbe3d5694625fb9e8104d3b842c1b0e2d0b98bea19341e8676aef66ae4eba3d5"
+    "475d5d16";
+
 Bytes digest_of(uint32_t hash, const std::string & m) {
   Bytes d(64);
   if (hash == GSEC_HMAC_SHA256) {
@@ -153,6 +208,15 @@ const Curve kCurves[] = {
       gsec_ecdsa_p384_verify, gsec_ecdsa_p384_sign_digest,
       gsec_ecdsa_p384_verify_digest, gsec_ecdh_p384_public,
       gsec_ecdh_p384_keygen, gsec_ecdh_p384},
+  {66, GSEC_HMAC_SHA512, kP521Key, kP521Pub, kP521,
+      sizeof kP521 / sizeof kP521[0], kP521Sha1,
+      "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      "fffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e9138"
+      "6409",
+      gsec_ecdsa_p521_public, gsec_ecdsa_p521_keygen, gsec_ecdsa_p521_sign,
+      gsec_ecdsa_p521_verify, gsec_ecdsa_p521_sign_digest,
+      gsec_ecdsa_p521_verify_digest, gsec_ecdh_p521_public,
+      gsec_ecdh_p521_keygen, gsec_ecdh_p521},
 };
 
 }  /* namespace */

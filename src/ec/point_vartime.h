@@ -35,7 +35,7 @@
  * negative, so each is asked about first. A signature can be made to reach
  * any of them.
  *
- * p256_vartime.c and p384_vartime.c include this once each, with the macros
+ * p256_vartime.c, p384_vartime.c and p521_vartime.c include this once each, with the macros
  * of point.h and ORDER_BYTES, the group order big-endian.
  */
 
@@ -48,7 +48,7 @@
 
 #include <string.h>
 
-#define EC_LIMBS (EC_BYTES / 8u)
+#define EC_LIMBS ((EC_BYTES + 7u) / 8u)
 #define EC_NAF_LEN (8u * EC_BYTES + 1u)
 
 /* The limbs of a field element are zero only for zero. */

@@ -575,7 +575,7 @@ endif
 check-secret: ## Fail if src/ calls memcmp, a userspace generator, or printf, or divides by q
 	@python3 tools/check-secret.py
 
-check-mirror: ## Fail if a P-384 file is not its P-256 file renamed
+check-mirror: ## Fail if a P-384 or P-521 file is not its P-256 file renamed
 	@python3 tools/check-mirror.py
 
 check-sbox: ## Fail if the AES circuits are not what their generator writes
@@ -1179,8 +1179,10 @@ $(eval $(call fuzz-rule,fuzz_slhdsa_sk,slhdsa_sk))
 $(eval $(call fuzz-rule,fuzz_ed25519,ed25519))
 $(eval $(call fuzz-rule,fuzz_ecdh_p256,ecdh_p256))
 $(eval $(call fuzz-rule,fuzz_ecdh_p384,ecdh_p384))
+$(eval $(call fuzz-rule,fuzz_ecdh_p521,ecdh_p521))
 $(eval $(call fuzz-rule,fuzz_ecdsa_p256,ecdsa_p256))
 $(eval $(call fuzz-rule,fuzz_ecdsa_p384,ecdsa_p384))
+$(eval $(call fuzz-rule,fuzz_ecdsa_p521,ecdsa_p521))
 $(eval $(call fuzz-rule,fuzz_rsa_verify,rsa_verify))
 $(eval $(call fuzz-rule,fuzz_rsa_sign,rsa_sign))
 $(eval $(call fuzz-rule,fuzz_rsa_crypt,rsa_crypt))
@@ -1194,7 +1196,7 @@ $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem512_decaps mlkem512_ek mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem512_decaps mlkem512_ek mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 ecdh_p521 ecdsa_p521 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 
@@ -1336,10 +1338,12 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdsa_p256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdsa_p384$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/ecdsa_p521$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_verify$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/argon2$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/ecdh_p521$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/slhdsa$(EXE_EXTENSION) \
 		$(ORACLE_MLKEM) $(ORACLE_MLDSA) ## Fail if OpenSSL and this library disagree
@@ -1362,10 +1366,12 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_ECDH_P256_BIN="$(APP_DIR)/examples/ecdh_p256$(EXE_EXTENSION)" \
 		GSEC_ECDSA_P256_BIN="$(APP_DIR)/examples/ecdsa_p256$(EXE_EXTENSION)" \
 		GSEC_ECDSA_P384_BIN="$(APP_DIR)/examples/ecdsa_p384$(EXE_EXTENSION)" \
+		GSEC_ECDSA_P521_BIN="$(APP_DIR)/examples/ecdsa_p521$(EXE_EXTENSION)" \
 		GSEC_RSA_BIN="$(APP_DIR)/examples/rsa_verify$(EXE_EXTENSION)" \
 		GSEC_ARGON2_BIN="$(APP_DIR)/examples/argon2$(EXE_EXTENSION)" \
 		GSEC_BCRYPT_BIN="$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION)" \
 		GSEC_ECDH_P384_BIN="$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION)" \
+		GSEC_ECDH_P521_BIN="$(APP_DIR)/examples/ecdh_p521$(EXE_EXTENSION)" \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
 		GSEC_MLKEM_BIN="$(ORACLE_MLKEM)" \
 		GSEC_MLDSA_BIN="$(ORACLE_MLDSA)" \

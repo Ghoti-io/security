@@ -38,6 +38,7 @@
 #define EC_POINT p384_point
 #define EC_AFFINE p384_affine
 #define EC_BYTES 48u
+#define EC_BITS 384u
 #define EC_B FE_P384_B
 #define EC_WINDOW 5u
 #define EC_TABLE 16u

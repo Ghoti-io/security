@@ -1,7 +1,7 @@
 /**
  * @file
  *
- * The P-256 and P-384 fields and scalar fields, against arithmetic that
+ * The P-256, P-384 and P-521 fields and scalar fields, against arithmetic that
  * reduces one bit at a time. The published vectors reach a field element only
  * through a whole point multiplication, so an operand that drives a reduction
  * to its extreme appears in them by luck. These operands are chosen for it:
@@ -22,6 +22,8 @@ extern "C" {
 #include "../../src/p256/sc_p256.h"
 #include "../../src/p384/fe_p384.h"
 #include "../../src/p384/sc_p384.h"
+#include "../../src/p521/fe_p521.h"
+#include "../../src/p521/sc_p521.h"
 }
 
 namespace {
@@ -94,6 +96,12 @@ const Num kP384 = parse("ffffffffffffffffffffffffffffffffffffffffffffffff"
     "fffffffffffffffeffffffff0000000000000000ffffffff", 12);
 const Num kN384 = parse("ffffffffffffffffffffffffffffffffffffffffffffffff"
     "c7634d81f4372ddf581a0db248b0a77aecec196accc52973", 12);
+const Num kP521 = parse("1ff"
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 18);
+const Num kN521 = parse("1ff"
+    "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa"
+    "51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409", 18);
 
 /* Below m, and made of limbs at and near the ends of their range. */
 struct Edges {
@@ -120,8 +128,14 @@ struct Edges {
 
 constexpr size_t kBytes = sizeof(uint32_t);
 
+/* The bytes the library takes for a value of this many words: all of them,
+ * except that P-521's 18 words are 66 bytes. */
+size_t byte_length(size_t words) {
+  return words == 18 ? 66 : words * kBytes;
+}
+
 std::vector<unsigned char> big_endian(const Num & a) {
-  std::vector<unsigned char> out(a.size() * kBytes);
+  std::vector<unsigned char> out(byte_length(a.size()));
   for (size_t i = 0; i < out.size(); i++) {
     out[out.size() - 1 - i] =
         static_cast<unsigned char>(a[i / kBytes] >> (8 * (i % kBytes)));
@@ -130,7 +144,7 @@ std::vector<unsigned char> big_endian(const Num & a) {
 }
 
 Num from_big_endian(const std::vector<unsigned char> & b) {
-  Num r(b.size() / kBytes, 0);
+  Num r((b.size() + kBytes - 1) / kBytes + (b.size() == 66 ? 1 : 0), 0);
   for (size_t i = 0; i < b.size(); i++) {
     r[i / kBytes] |= static_cast<uint32_t>(b[b.size() - 1 - i])
         << (8 * (i % kBytes));
@@ -189,7 +203,7 @@ struct Field {
       return t; \
     } \
     static Num store(const TYPE & t, size_t limbs) { \
-      std::vector<unsigned char> b(limbs * kBytes); \
+      std::vector<unsigned char> b(byte_length(limbs)); \
       TYPE##_to_bytes(b.data(), &t); \
       return from_big_endian(b); \
     } \
@@ -223,8 +237,10 @@ struct Field {
 
 GSEC_FIELD(Fe256, fe_p256, fe_p256_from_bytes)
 GSEC_FIELD(Fe384, fe_p384, fe_p384_from_bytes)
+GSEC_FIELD(Fe521, fe_p521, fe_p521_from_bytes)
 GSEC_FIELD(Sc256, sc_p256, sc_p256_set_bytes)
 GSEC_FIELD(Sc384, sc_p384, sc_p384_set_bytes)
+GSEC_FIELD(Sc521, sc_p521, sc_p521_set_bytes)
 
 template <typename F>
 void check_pair(const Num & m, const Num & a, const Num & b) {
@@ -292,7 +308,7 @@ void range(const Num & p, Load load) {
   EXPECT_EQ(load(&t, big_endian(ones).data()), 0);
 }
 
-/* The scalar predicates, and the one reduction of an input past the order. */
+/* The scalar predicates, and the reduction of an input past the order. */
 template <typename T, typename Set, typename Out, typename Lt, typename Gt,
     typename Red>
 void scalars(const Num & n, Set set, Out out, Lt lt, Gt gt, Red reduce) {
@@ -320,8 +336,10 @@ void scalars(const Num & n, Set set, Out out, Lt lt, Gt gt, Red reduce) {
   for (int i = 0; i < 500; i++) {
     values.push_back(edges(top));
   }
-  for (const Num & a : values) {
-    std::vector<unsigned char> bytes = big_endian(a);
+  for (const Num & value : values) {
+    std::vector<unsigned char> bytes = big_endian(value);
+    /* What the library was given, which for P-521 is the low 66 bytes. */
+    const Num a = from_big_endian(bytes);
     T t;
     set(&t, bytes.data());
     EXPECT_EQ(lt(&t), less(a, n) ? 1u : 0u);
@@ -329,7 +347,7 @@ void scalars(const Num & n, Set set, Out out, Lt lt, Gt gt, Red reduce) {
       EXPECT_EQ(gt(&t), less(half, a) ? 1u : 0u);
     }
     Num want = a;
-    if (!less(want, n)) {
+    while (!less(want, n)) {
       sub_in(want, n);
     }
     reduce(&t, bytes.data());
@@ -343,10 +361,10 @@ void scalars(const Num & n, Set set, Out out, Lt lt, Gt gt, Red reduce) {
  * interface cannot choose: with R = 2^(32 limbs), z = x y R^-1 means
  * z R = x y. */
 template <typename T, typename Mul, typename Sqr>
-void on_the_limbs(const Num & m, Mul mul, Sqr sqr) {
+void on_the_limbs(const Num & m, Mul mul, Sqr sqr, size_t r_bits) {
   Num r(m.size(), 0);
   r[0] = 1;
-  for (size_t i = 0; i < m.size() * 32; i++) {
+  for (size_t i = 0; i < r_bits; i++) {
     r = add_mod(r, r, m);
   }
   auto set = [](const Num & a) {
@@ -423,26 +441,36 @@ TEST(Field, ThePortableLimbsAgreeWithTheWideOnes) {
 }
 
 TEST(Field, P256Limbs) {
-  on_the_limbs<fe_p256>(kP256, fe_p256_mul, fe_p256_sqr);
+  on_the_limbs<fe_p256>(kP256, fe_p256_mul, fe_p256_sqr, 256);
 }
 
 TEST(Field, P384Limbs) {
-  on_the_limbs<fe_p384>(kP384, fe_p384_mul, fe_p384_sqr);
+  on_the_limbs<fe_p384>(kP384, fe_p384_mul, fe_p384_sqr, 384);
+}
+
+TEST(Field, P521Limbs) {
+  /* No Montgomery form: R is 1. */
+  on_the_limbs<fe_p521>(kP521, fe_p521_mul, fe_p521_sqr, 0);
 }
 
 TEST(Field, P256) { arithmetic<Fe256>(kP256); }
 TEST(Field, P384) { arithmetic<Fe384>(kP384); }
+TEST(Field, P521) { arithmetic<Fe521>(kP521); }
 TEST(Field, P256Scalar) { arithmetic<Sc256>(kN256); }
 TEST(Field, P384Scalar) { arithmetic<Sc384>(kN384); }
+TEST(Field, P521Scalar) { arithmetic<Sc521>(kN521); }
 
 TEST(Field, P256Inverse) { inversion<Fe256>(kP256); }
 TEST(Field, P384Inverse) { inversion<Fe384>(kP384); }
+TEST(Field, P521Inverse) { inversion<Fe521>(kP521); }
 TEST(Field, P256ScalarInverse) { inversion<Sc256>(kN256); }
 TEST(Field, P384ScalarInverse) { inversion<Sc384>(kN384); }
+TEST(Field, P521ScalarInverse) { inversion<Sc521>(kN521); }
 
 TEST(Field, CoordinatesPastThePrimeAreRefused) {
   range<fe_p256>(kP256, fe_p256_from_bytes);
   range<fe_p384>(kP384, fe_p384_from_bytes);
+  range<fe_p521>(kP521, fe_p521_from_bytes);
 }
 
 TEST(Field, P256ScalarRange) {
@@ -453,6 +481,11 @@ TEST(Field, P256ScalarRange) {
 TEST(Field, P384ScalarRange) {
   scalars<sc_p384>(kN384, sc_p384_set_bytes, sc_p384_to_bytes, sc_p384_lt_n,
       sc_p384_gt_half, sc_p384_reduce_bytes);
+}
+
+TEST(Field, P521ScalarRange) {
+  scalars<sc_p521>(kN521, sc_p521_set_bytes, sc_p521_to_bytes, sc_p521_lt_n,
+      sc_p521_gt_half, sc_p521_reduce_bytes);
 }
 
 TEST(Field, TheReferenceCanSayNo) {

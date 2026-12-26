@@ -76,8 +76,8 @@ every one of them.
 | Prove a message came from someone who shares my key | [`hmac.h`](include/ghoti.io/security/hmac.h) |
 | Turn one strong secret into several keys | [`hkdf.h`](include/ghoti.io/security/hkdf.h) |
 | Turn a password into a key | [`pbkdf2.h`](include/ghoti.io/security/pbkdf2.h) |
-| Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS) |
-| Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h) |
+| Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`ecdsa_p521.h`](include/ghoti.io/security/ecdsa_p521.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS) |
+| Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h), [`ecdh_p521.h`](include/ghoti.io/security/ecdh_p521.h) |
 | Do that in a way meant to withstand quantum computers | [`mlkem512.h`](include/ghoti.io/security/mlkem512.h) (ML-KEM-512), [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) or [`mlkem1024.h`](include/ghoti.io/security/mlkem1024.h) (ML-KEM-1024) to agree on a secret, [`mldsa.h`](include/ghoti.io/security/mldsa.h) (ML-DSA) or [`slhdsa.h`](include/ghoti.io/security/slhdsa.h) (SLH-DSA) to sign |
 | Encrypt to an RSA key | [`rsa.h`](include/ghoti.io/security/rsa.h) (OAEP) |
 | Compare secrets, or erase them from memory | [`secret.h`](include/ghoti.io/security/secret.h) |

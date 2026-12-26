@@ -8,9 +8,11 @@
 # Ghoti.io Security is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3 as
 # published by the Free Software Foundation.
-"""Write src/p256/p256_table.c and src/p384/p384_table.c: multiples of G.
+"""Write src/p256/p256_table.c, src/p384/p384_table.c and
+src/p521/p521_table.c: multiples of G.
 
-The points are affine, in the Montgomery form of src/ec/mont.h. The group law
+The points are affine, in the field's own form: the Montgomery form of
+src/ec/mont.h for P-256 and P-384, and the integer itself for P-521. The group law
 is the one of tools/gen-ec-vectors.py, over Python's integers. `--check` only
 compares, and is what the build runs.
 """
@@ -52,8 +54,8 @@ LICENSE = """/*
 
 
 def element(c, v):
-    limbs = c.len // 8
-    m = v * 2**(64 * limbs) % c.p
+    limbs = (c.len + 7) // 8
+    m = v if getattr(c, "plain", False) else v * 2**(64 * limbs) % c.p
     words = ["UINT64_C(0x%016x)" % ((m >> (64 * i)) & (2**64 - 1))
              for i in range(limbs)]
     rows = [", ".join(words[i:i + 2]) for i in range(0, limbs, 2)]
@@ -77,11 +79,12 @@ def generate(name):
  * Written by tools/gen-ec-tables.py. Do not edit.
  *
  * %s_COMB[i][j] is (j + 1) 2^(%d i) G, and %s_ODD[j] is (2 j + 1) G. All
- * are public, and in Montgomery form.
+ * are public, and %s.
  */
 
 #include "%s_point.h"
-""" % (upper, WINDOW, upper, name)]
+""" % (upper, WINDOW, upper,
+       "plain integers" if name == "p521" else "in Montgomery form", name)]
     out.append("\nconst %s_affine %s_COMB[%d][%d] = {" %
                (name, upper, windows, 2**(WINDOW - 1)))
     base = c.g

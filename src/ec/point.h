@@ -22,14 +22,15 @@
  * @file
  *
  * Points of a short Weierstrass curve of prime order with a = -3, and the
- * multiplications by a secret scalar. p256_point.c and p384_point.c include
- * this once each, after saying which curve it is:
+ * multiplications by a secret scalar. p256_point.c, p384_point.c and
+ * p521_point.c include this once each, after saying which curve it is:
  *
  *   EC(name)      the curve's name in a function: p256_ ## name
  *   EF(name)      the field's: fe_p256_ ## name
  *   EC_UPPER(n)   P256_ ## n
  *   EC_FE, EC_POINT, EC_AFFINE   the types
  *   EC_BYTES      the length of a coordinate and of a scalar
+ *   EC_BITS       the length of the order in bits; a scalar is below 2^EC_BITS
  *
  * The formulas are the complete ones of Renes, Costello and Batina
  * ("Complete addition formulas for prime order elliptic curves", EUROCRYPT
@@ -59,7 +60,7 @@
 #include <string.h>
 
 /* (bits + window) / window, so that the recoding's last carry has a window. */
-#define EC_WINDOWS ((8u * EC_BYTES + EC_WINDOW) / EC_WINDOW)
+#define EC_WINDOWS ((EC_BITS + EC_WINDOW) / EC_WINDOW)
 
 static void point_set_identity(EC_POINT * p) {
   EF(set_u32)(&p->x, 0);

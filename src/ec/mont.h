@@ -24,7 +24,7 @@
  * Arithmetic modulo an odd number of n 64-bit limbs, least significant first,
  * in Montgomery form: with R = 2^(64 n), an element a is held as a R mod m,
  * and the product of two is a b R^-1 mod m. The P-256 and P-384 primes and
- * group orders all use these, with n a constant, so each gets its own
+ * the P-256, P-384 and P-521 group orders use these, with n a constant, so each gets its own
  * unrolled copy with its modulus folded in.
  *
  * Multiplication is the coarsely integrated operand scanning of Koc, Acar and
@@ -51,7 +51,7 @@
 #include <string.h>
 
 /** The longest modulus, in limbs. */
-#define GSEC_MONT_LIMBS 6u
+#define GSEC_MONT_LIMBS 9u
 
 #if defined(__GNUC__)
 #define GSEC_UNROLL _Pragma("GCC unroll 12")
@@ -276,6 +276,27 @@ GSEC_INLINE void gsec_limbs_store(unsigned char * out, const uint64_t * a,
     for (j = 0; j < 8; j++) {
       p[j] = (unsigned char)(a[i] >> (56 - 8 * j));
     }
+  }
+}
+
+/** Read len big-endian bytes into n limbs, with len at most 8 n. */
+GSEC_INLINE void gsec_bytes_load(uint64_t * o, const unsigned char * s,
+    unsigned len, unsigned n) {
+  unsigned i;
+
+  memset(o, 0, n * sizeof(uint64_t));
+  for (i = 0; i < len; i++) {
+    o[i / 8] |= (uint64_t)s[len - 1 - i] << (8 * (i % 8));
+  }
+}
+
+/** Write the low len bytes of the limbs, big-endian. */
+GSEC_INLINE void gsec_bytes_store(unsigned char * out, const uint64_t * a,
+    unsigned len) {
+  unsigned i;
+
+  for (i = 0; i < len; i++) {
+    out[len - 1 - i] = (unsigned char)(a[i / 8] >> (8 * (i % 8)));
   }
 }
 

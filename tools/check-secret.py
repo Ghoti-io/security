@@ -87,10 +87,12 @@ def hits(text):
 VARTIME = re.compile(r"\b\w*_vartime\b(?!\.h)")
 VARTIME_FILES = {"src/ec/point_vartime.h", "src/p256/p256_vartime.c",
                  "src/p256/p256_vartime.h", "src/p384/p384_vartime.c",
-                 "src/p384/p384_vartime.h", "src/core/internal_names.h"}
+                 "src/p384/p384_vartime.h", "src/p521/p521_vartime.c",
+                 "src/p521/p521_vartime.h", "src/core/internal_names.h"}
 VARTIME_CALLERS = {
     "src/ecdsa_p256/ecdsa_p256.c": "gsec_ecdsa_p256_verify_digest",
     "src/ecdsa_p384/ecdsa_p384.c": "gsec_ecdsa_p384_verify_digest",
+    "src/ecdsa_p521/ecdsa_p521.c": "gsec_ecdsa_p521_verify_digest",
 }
 
 

@@ -15,7 +15,8 @@
 kind is sha3_256, sha3_512, shake128, shake256, mlkem512, mlkem512_tr1,
 mlkem768, mlkem768_tr1,
 mlkem1024, mlkem1024_tr1,
-mldsa44, mldsa65, mldsa87, slhdsa, or slhdsa_all.
+mldsa44, mldsa65, mldsa87, slhdsa, slhdsa_all, ecdsa_p521_acvp or
+ecdh_p521_acvp.
 The JSON is gen-val/json-files/<set>/internalProjection.json from
 github.com/usnistgov/ACVP-Server at <commit>; its SHA-256 goes into the
 file's header beside the commit, so the file names exactly what it was made
@@ -47,6 +48,13 @@ takes every case, for a full run that is not committed. Both leave out the
 pre-hash functions this library does not have, and mark the ones FIPS 205
 section 10.2.2 does not allow for a set as refused.
 
+The two P-521 kinds take the P-521 groups of the ECDSA keyGen, keyVer,
+sigVer, DetECDSA sigGen and sigGen sets, and of the KAS-ECC 1.0 set, whose
+static unified Z is one ECDH and is judged by its hash. Left out, with the counts in the header: hashes
+this library cannot make (SHA2-224, SHA2-512/224, SHA-3 and SHAKE),
+SP 800-106 randomized hashing, the DetECDSA digests sign_digest does not take
+(SHA2-512/256).
+
 SHAKE outputs whose length is not a whole number of bytes are kept: the
 ACVP hex puts the last byte's remaining bits at its top, and the test
 compares them that way.
@@ -72,7 +80,13 @@ SETS = {
     "mldsa87": "ML-DSA-87",
     "slhdsa": "SLH-DSA",
     "slhdsa_all": "SLH-DSA",
+    "ecdsa_p521_acvp": "ECDSA",
+    "ecdh_p521_acvp": "KAS-ECC",
 }
+
+# The hash names of the ACVP sets, and this library's.
+EC_HASHES = {"SHA2-256": "sha256", "SHA2-384": "sha384",
+    "SHA2-512": "sha512", "SHA2-512/256": "sha512_256"}
 
 SLHDSA_SETS = ["SLH-DSA-%s-%s%s" % (family, bits, shape)
     for family in ("SHA2", "SHAKE") for bits in (128, 192, 256)
@@ -361,6 +375,100 @@ def slhdsa_cases(data, everything):
     return note + ".", out
 
 
+def p521(text):
+    """A P-521 integer as its 66 bytes."""
+    value = int(text, 16)
+    if value >= 2**528:
+        raise SystemExit("not a P-521 value")
+    return "%0132x" % value
+
+
+def ecdsa_p521_cases(data):
+    """The P-521 cases of one ECDSA set."""
+    mode = data["mode"]
+    deterministic = data["algorithm"] == "DetECDSA"
+    name = "det-sigGen" if deterministic else mode
+    out = []
+    kept = 0
+    left_out = 0
+    for group in data["testGroups"]:
+        if group["curve"] != "P-521":
+            continue
+        hash_name = EC_HASHES.get(group.get("hashAlg"))
+        unusable = "hashAlg" in group and (hash_name is None or
+            "conformance" in group or
+            (deterministic and hash_name == "sha512_256"))
+        for case in group["tests"]:
+            if unusable:
+                left_out += 1
+                continue
+            out += ["", "case %s-%d" % (name, case["tcId"])]
+            if mode == "keyGen":
+                out += ["kind keygen", "d %s" % p521(case["d"]),
+                        "q %s" % (p521(case["qx"]) + p521(case["qy"]))]
+            elif mode == "keyVer":
+                out += ["kind keyver",
+                        "q %s" % (p521(case["qx"]) + p521(case["qy"])),
+                        "expect %s" %
+                        ("ok" if case["testPassed"] else "refused"),
+                        "# %s" % case["reason"]]
+            elif deterministic:
+                out += ["kind sign", "hash %s" % hash_name,
+                        "d %s" % p521(group["d"]),
+                        "msg %s" % (hexs(case["message"]) or "-"),
+                        "sig %s" % (p521(case["r"]) + p521(case["s"]))]
+            else:
+                # sigVer has a key and an answer a case; sigGen one key a
+                # group, and every signature in it is valid.
+                key = case if mode == "sigVer" else group
+                out += ["kind verify", "hash %s" % hash_name,
+                        "q %s" % (p521(key["qx"]) + p521(key["qy"])),
+                        "msg %s" % (hexs(case["message"]) or "-"),
+                        "sig %s" % (p521(case["r"]) + p521(case["s"])),
+                        "expect %s" % ("ok" if case.get("testPassed", True)
+                                       else "refused")]
+                if "reason" in case:
+                    out.append("# %s" % case["reason"])
+            kept += 1
+    return "%s: %d P-521 cases; %d with a hash or conformance not offered." % (
+        name, kept, left_out), out
+
+
+def ecdh_p521_cases(data):
+    """The P-521 cases of the KAS-ECC static unified groups."""
+    out = []
+    kept = 0
+    for group in data["testGroups"]:
+        if group.get("curve") != "P-521":
+            continue
+        if group["hashAlg"] != "SHA2-512":
+            raise SystemExit("a P-521 group with another hash of Z")
+        for case in group["tests"]:
+            why = case["testCaseDisposition"]
+            # A changed Z or tag is a changed hashZIut in these cases: a
+            # NoKdfNoKc answer is the hash of Z.
+            if case["testPassed"]:
+                expect = "ok"
+            elif "static public key" in why:
+                expect = "refused"
+            elif "changed" in why:
+                expect = "differ"
+            else:
+                raise SystemExit("a disposition this does not know: " + why)
+            out += ["", "case kas-%d" % int(case["tcId"]), "kind agree",
+                    "d %s" % p521(case["staticPrivateIut"]),
+                    "q %s" % (p521(case["staticPublicIutX"]) +
+                              p521(case["staticPublicIutY"])),
+                    "peer_d %s" % p521(case["staticPrivateServer"]),
+                    "peer %s" % (p521(case["staticPublicServerX"]) +
+                                 p521(case["staticPublicServerY"])),
+                    "hash_z %s" % hexs(case["hashZIut"]),
+                    "expect %s" % expect,
+                    "# %s" % why]
+            kept += 1
+    return ["%d cases." % kept], out
+
+
 def main(argv):
     if len(argv) < 4 or argv[1] not in SETS:
         sys.stderr.write(__doc__)
@@ -410,6 +518,17 @@ def main(argv):
             body += b
         notes = ["%d cases; %d pre-hash and %d of the other parameter sets "
                  "left out." % (kept, prehash, other)]
+    elif kind == "ecdsa_p521_acvp":
+        body = []
+        notes = []
+        for data in datas:
+            note, b = ecdsa_p521_cases(data)
+            notes.append(note)
+            body += b
+    elif kind == "ecdh_p521_acvp":
+        if len(datas) != 1:
+            raise SystemExit("one file for KAS-ECC")
+        notes, body = ecdh_p521_cases(datas[0])
     else:
         if len(datas) != 1:
             raise SystemExit("one file for a hash set")

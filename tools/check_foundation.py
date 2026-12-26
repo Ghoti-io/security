@@ -281,6 +281,7 @@ def main():
         "gsec_ed25519_ph_sign", "gsec_ed25519_ph_verify",
         "gsec_ecdh_p256", "gsec_ecdh_p256_public",
         "gsec_ecdh_p384", "gsec_ecdh_p384_public",
+        "gsec_ecdh_p521", "gsec_ecdh_p521_public",
         "gsec_des_encrypt", "gsec_des_decrypt",
         "gsec_des_ede3_encrypt", "gsec_des_ede3_decrypt",
         "gsec_des_cbc_encrypt", "gsec_des_cbc_decrypt",
@@ -291,6 +292,8 @@ def main():
         "gsec_ecdsa_p256_verify",
         "gsec_ecdsa_p384_public", "gsec_ecdsa_p384_sign",
         "gsec_ecdsa_p384_verify",
+        "gsec_ecdsa_p521_public", "gsec_ecdsa_p521_sign",
+        "gsec_ecdsa_p521_verify",
         "gsec_rc2_encrypt", "gsec_rc2_decrypt",
         "gsec_rc2_cbc_encrypt", "gsec_rc2_cbc_decrypt",
         "gsec_rc4",
@@ -386,6 +389,8 @@ def main():
         fail("CORPUS does not name rsa_pss_2048_sha256_mgf1_32_test.json")
     for name in (
             "ecdh_secp384r1_ecpoint_test.json",
+            "ecdh_secp521r1_ecpoint_test.json",
+            "ecdsa_secp521r1_sha512_p1363_test.json",
             "rsa_oaep_2048_sha1_mgf1sha1_test.json",
             "rsa_oaep_2048_sha256_mgf1sha256_test.json",
             "rsa_oaep_2048_sha384_mgf1sha384_test.json",

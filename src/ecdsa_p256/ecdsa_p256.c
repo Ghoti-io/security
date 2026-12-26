@@ -24,8 +24,8 @@
  * ECDSA P-256. The nonce is RFC 6979, so signing does not read the
  * entropy source. The scalar arithmetic is src/p256/sc_p256.c.
  *
- * The P-384 file is this one with the names changed, and check-mirror fails
- * when it is not.
+ * The files of the three curves are one text with the names changed, and
+ * check-mirror fails when they are not.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -111,6 +111,8 @@ GSEC_Result gsec_ecdsa_p256_keygen(void * scalar, void * out) {
     if (result != GSEC_OK) {
       break;
     }
+    /* No draw has more bits than the order. */
+    draw[0] &= (unsigned char)(0xffu >> (8u * LEN - SC_P256_BITS));
     if (scalar_ok(draw, &d)) {
       result = gsec_ecdsa_p256_public(draw, out);
       break;
@@ -150,10 +152,10 @@ GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
     gsec_wipe(sig, GSEC_ECDSA_P256_SIG_LEN);
     return GSEC_ERR_INVALID;
   }
-  rfc6979_bits2int(bits, LEN, (const unsigned char *)digest, digest_len);
+  rfc6979_bits2int(bits, SC_P256_BITS, (const unsigned char *)digest, digest_len);
   sc_p256_reduce_bytes(&e, bits);
   sc_p256_to_bytes(bits, &e);
-  result = rfc6979_init(&nonce, hash, LEN, scalar_copy, bits);
+  result = rfc6979_init(&nonce, hash, SC_P256_BITS, scalar_copy, bits);
   for (attempt = 0; attempt < 8 && result == GSEC_OK && !done; attempt++) {
     unsigned char kb[LEN];
     unsigned char rb[LEN];
@@ -271,7 +273,7 @@ GSEC_Result gsec_ecdsa_p256_verify_digest(const void * pub,
       !p256_point_decode(&Q, pub)) {
     return GSEC_ERR_MISMATCH;
   }
-  rfc6979_bits2int(bits, LEN, (const unsigned char *)digest, digest_len);
+  rfc6979_bits2int(bits, SC_P256_BITS, (const unsigned char *)digest, digest_len);
   sc_p256_reduce_bytes(&e, bits);
   sc_p256_inv(&w, &s);
   sc_p256_mul(&u1, &e, &w);

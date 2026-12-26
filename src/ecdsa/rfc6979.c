@@ -44,10 +44,26 @@ size_t rfc6979_digest_len(uint32_t hash) {
   return 0;
 }
 
-void rfc6979_bits2int(unsigned char * out, size_t order_len,
+/* The bytes read as an integer, shifted right by shift, which is below 8. */
+static void shift_right(unsigned char * x, size_t len, unsigned shift) {
+  size_t i;
+
+  if (shift == 0) {
+    return;
+  }
+  for (i = len; i-- > 1;) {
+    x[i] = (unsigned char)((x[i] >> shift) | (x[i - 1] << (8u - shift)));
+  }
+  x[0] = (unsigned char)(x[0] >> shift);
+}
+
+void rfc6979_bits2int(unsigned char * out, unsigned order_bits,
     const unsigned char * digest, size_t digest_len) {
+  size_t order_len = (order_bits + 7u) / 8u;
+
   if (digest_len >= order_len) {
     memcpy(out, digest, order_len);
+    shift_right(out, order_len, (unsigned)(8u * order_len - order_bits));
     return;
   }
   memset(out, 0, order_len - digest_len);
@@ -83,15 +99,16 @@ static GSEC_Result stir(Rfc6979 * g, unsigned char tag,
   return result;
 }
 
-GSEC_Result rfc6979_init(Rfc6979 * g, uint32_t hash, size_t order_len,
+GSEC_Result rfc6979_init(Rfc6979 * g, uint32_t hash, unsigned order_bits,
     const unsigned char * key, const unsigned char * reduced) {
   GSEC_Result result;
 
   memset(g, 0, sizeof *g);
   g->hash = hash;
   g->hash_len = rfc6979_digest_len(hash);
-  g->order_len = order_len;
-  if (g->hash_len == 0 || order_len > RFC6979_ORDER_MAX) {
+  g->order_len = (order_bits + 7u) / 8u;
+  g->excess = (unsigned)(8u * g->order_len - order_bits);
+  if (g->hash_len == 0 || g->order_len > RFC6979_ORDER_MAX) {
     return GSEC_ERR_INVALID;
   }
   memset(g->v, 0x01, g->hash_len);
@@ -118,6 +135,7 @@ GSEC_Result rfc6979_next(Rfc6979 * g, unsigned char * out) {
     }
     memcpy(out + off, g->v, take);
   }
+  shift_right(out, g->order_len, g->excess);
   return GSEC_OK;
 }
 

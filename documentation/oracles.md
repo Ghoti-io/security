@@ -113,7 +113,15 @@ pinned Wycheproof P1363 file. A `valid` case must be accepted. An
 `invalid` case, including an r or s of zero, must be rejected. ECDSA
 P-384 is the same shape against
 `ecdsa_secp384r1_sha384_p1363_test.json`: a `valid` case must be accepted,
-and an `invalid` case must be rejected. RSA
+and an `invalid` case must be rejected. P-521
+runs the pinned `ecdsa_secp521r1_sha512_p1363_test.json` and
+`ecdh_secp521r1_ecpoint_test.json` the same way. OpenSSL and this library also
+exchange fresh P-256, P-384 and P-521 keys for 24 rounds each: public keys,
+shared secrets, and signatures made by each side and verified by the other.
+The P-521 unit tests run without a container against RFC 6979 appendix A.2.7,
+and against NIST's ACVP sets (`ecdsa_p521_acvp.vec`: key generation, key
+validation, verification and deterministic signing; `ecdh_p521_acvp.vec`: the
+KAS-ECC shared secret). RSA
 verification is judged by the pinned Wycheproof files. A `valid` case must
 be accepted. An `invalid` case must be rejected, and so must an
 `acceptable` one: that is a BER DigestInfo or a missing NULL, and this
@@ -215,7 +223,7 @@ The parser rejects a truncated hex string, an odd number of digits, an
 uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
-`ecdh_p256`, `ecdh_p384`, `ecdsa_p256`, `ecdsa_p384`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
+`ecdh_p256`, `ecdh_p384`, `ecdh_p521`, `ecdsa_p256`, `ecdsa_p384`, `ecdsa_p521`, `ecdh_p521_acvp`, `ecdsa_p521_acvp`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
 `rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
 have a file;
 `mlkem512_tr1`, `mlkem768_tr1` and `mlkem1024_tr1` are NIST's revised ML-KEM sets, run beside

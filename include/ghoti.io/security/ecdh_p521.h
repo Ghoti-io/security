@@ -1,0 +1,96 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file ecdh_p521.h
+ *
+ * ECDH on NIST P-521.
+ *
+ * The scalar, each coordinate, and the shared secret are 66 bytes,
+ * big-endian. The field and the group order are 521 bits, so the first byte of
+ * each is 0 or 1. The peer public key is x then y, 132 bytes, with no
+ * uncompressed-point prefix. A coordinate that is not strictly less than
+ * the field prime, a point that is not on the curve, and a product that
+ * is the point at infinity are rejected and the output is wiped. TLS 1.2
+ * and TLS 1.3 both name this curve for key agreement.
+ */
+
+#ifndef GHOTI_IO_GSEC_ECDH_P521_H
+#define GHOTI_IO_GSEC_ECDH_P521_H
+
+#include <ghoti.io/security/core.h>
+#include <ghoti.io/security/macros.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Scalar, coordinate, and shared-secret length. */
+#define GSEC_P521_LEN 66u
+
+/** Public key length: x coordinate, then y coordinate. */
+#define GSEC_P521_PUBLIC_LEN 132u
+
+/**
+ * @brief Multiply the scalar by the base point and write the public key.
+ *
+ * @param scalar Exactly ::GSEC_P521_LEN bytes, big-endian, in the range 1 to
+ *   n - 1, where n is the group order.
+ * @param out Exactly ::GSEC_P521_PUBLIC_LEN bytes. May alias @p scalar.
+ *   Wiped when the scalar is not in range.
+ * @return ::GSEC_OK, or ::GSEC_ERR_INVALID for a null argument or a scalar
+ *   that is not in range.
+ */
+GSEC_API GSEC_Result gsec_ecdh_p521_public(const void * scalar, void * out);
+
+/**
+ * @brief Draw a scalar from the kernel and write it and its public key.
+ *
+ * The seven bits above the 521 of the order are cleared from each draw. What
+ * is left is out of range about once in 2^260 draws, and is drawn again.
+ *
+ * @param scalar Receives the scalar, exactly ::GSEC_P521_LEN bytes. Must not
+ *   overlap @p out.
+ * @param out Receives the public key, exactly ::GSEC_P521_PUBLIC_LEN bytes.
+ *   Both are wiped on failure.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, ::GSEC_ERR_IO
+ *   when the kernel generator failed, or ::GSEC_ERR_INTERNAL.
+ */
+GSEC_API GSEC_Result gsec_ecdh_p521_keygen(void * scalar, void * out);
+
+/**
+ * @brief Multiply the scalar by the peer point and write the shared x.
+ *
+ * @param scalar Exactly ::GSEC_P521_LEN bytes, big-endian, in the range 1 to
+ *   n - 1.
+ * @param peer Exactly ::GSEC_P521_PUBLIC_LEN bytes, x then y.
+ * @param out Exactly ::GSEC_P521_LEN bytes. May alias @p scalar or @p peer.
+ *   Wiped when the scalar is not in range, the peer is not a curve point, or
+ *   the product is the point at infinity.
+ * @return ::GSEC_OK, or ::GSEC_ERR_INVALID.
+ */
+GSEC_API GSEC_Result gsec_ecdh_p521(const void * scalar, const void * peer,
+    void * out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GHOTI_IO_GSEC_ECDH_P521_H */

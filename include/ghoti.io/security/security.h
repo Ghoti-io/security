@@ -26,8 +26,8 @@
  * Primitives only: comparison, wiping, the entropy call, SHA-256, SHA-512,
  * SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA hashes other than
  * SHA-512/256, HKDF, PBKDF2, AES, AES-CTR, AES-CBC, AES-GCM,
- * ChaCha20-Poly1305, X25519, Ed25519 (pure, context, and prehash), P-256 and
- * P-384 ECDH, ECDSA P-256, ECDSA P-384, RSA signatures and encryption, scrypt,
+ * ChaCha20-Poly1305, X25519, Ed25519 (pure, context, and prehash), P-256,
+ * P-384 and P-521 ECDH and ECDSA, RSA signatures and encryption, scrypt,
  * bcrypt, and Argon2 (version 0x13 and version 0x10). DES, two-key and
  * three-key Triple DES, RC2, and RC4 are included because old file formats
  * still name them. The certificate encodings (DER, PEM, PKCS#8, PKCS#12,
@@ -52,8 +52,10 @@
 #include <ghoti.io/security/des.h>
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
+#include <ghoti.io/security/ecdsa_p521.h>
 #include <ghoti.io/security/ecdh_p256.h>
 #include <ghoti.io/security/ecdh_p384.h>
+#include <ghoti.io/security/ecdh_p521.h>
 #include <ghoti.io/security/ed25519.h>
 #include <ghoti.io/security/macros.h>
 #include <ghoti.io/security/md5.h>
