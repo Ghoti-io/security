@@ -37,6 +37,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/overlap.h"
+#include "../core/registers.h"
 #include "aes_batch.h"
 #include "aes_impl.h"
 #include "ghash.h"
@@ -156,8 +157,8 @@ static GSEC_Result check(const void * iv, size_t iv_len, const void * aad,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_gcm_init(GSEC_Aes_Gcm * ctx, const void * key,
-    size_t key_len) {
+GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_init_body(
+    GSEC_Aes_Gcm * ctx, const void * key, size_t key_len) {
   unsigned char h[16];
   GSEC_Result result;
 
@@ -181,9 +182,14 @@ GSEC_Result gsec_aes_gcm_init(GSEC_Aes_Gcm * ctx, const void * key,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
-    size_t iv_len, const void * aad, size_t aad_len, const void * pt,
-    size_t pt_len, void * ct, void * tag, size_t tag_len) {
+GSEC_Result gsec_aes_gcm_init(
+    GSEC_Aes_Gcm * ctx, const void * key, size_t key_len) {
+  return registers_clear_then(aes_gcm_init_body(ctx, key, key_len));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_seal_body(const GSEC_Aes_Gcm * ctx,
+    const void * iv, size_t iv_len, const void * aad, size_t aad_len,
+    const void * pt, size_t pt_len, void * ct, void * tag, size_t tag_len) {
   unsigned char counter[16];
   unsigned char mask[16];
   unsigned char full[16];
@@ -213,9 +219,17 @@ GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
-    size_t iv_len, const void * aad, size_t aad_len, const void * ct,
-    size_t ct_len, void * pt, const void * tag, size_t tag_len) {
+GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
+    size_t iv_len, const void * aad, size_t aad_len, const void * pt,
+    size_t pt_len, void * ct, void * tag, size_t tag_len) {
+  return registers_clear_then(aes_gcm_seal_body(
+      ctx, iv, iv_len, aad, aad_len, pt, pt_len, ct, tag, tag_len));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_open_body(const GSEC_Aes_Gcm * ctx,
+    const void * iv, size_t iv_len, const void * aad, size_t aad_len,
+    const void * ct, size_t ct_len, void * pt, const void * tag,
+    size_t tag_len) {
   unsigned char counter[16];
   unsigned char j0[16];
   unsigned char mask[16];
@@ -253,6 +267,13 @@ GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
   return result;
 }
 
+GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
+    size_t iv_len, const void * aad, size_t aad_len, const void * ct,
+    size_t ct_len, void * pt, const void * tag, size_t tag_len) {
+  return registers_clear_then(aes_gcm_open_body(
+      ctx, iv, iv_len, aad, aad_len, ct, ct_len, pt, tag, tag_len));
+}
+
 GSEC_Result gsec_aes_gcm_wipe(GSEC_Aes_Gcm * ctx) {
   if (ctx == NULL) {
     return GSEC_ERR_INVALID;
@@ -260,9 +281,10 @@ GSEC_Result gsec_aes_gcm_wipe(GSEC_Aes_Gcm * ctx) {
   return gsec_wipe(ctx, sizeof *ctx);
 }
 
-GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
-    const void * iv, size_t iv_len, const void * aad, size_t aad_len,
-    const void * pt, size_t pt_len, void * ct, void * tag, size_t tag_len) {
+GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_encrypt_body(const void * key,
+    size_t key_len, const void * iv, size_t iv_len, const void * aad,
+    size_t aad_len, const void * pt, size_t pt_len, void * ct, void * tag,
+    size_t tag_len) {
   GSEC_Aes_Gcm ctx;
   GSEC_Result result;
 
@@ -275,9 +297,16 @@ GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
   return result;
 }
 
-GSEC_Result gsec_aes_gcm_decrypt(const void * key, size_t key_len,
+GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
     const void * iv, size_t iv_len, const void * aad, size_t aad_len,
-    const void * ct, size_t ct_len, void * pt, const void * tag,
+    const void * pt, size_t pt_len, void * ct, void * tag, size_t tag_len) {
+  return registers_clear_then(aes_gcm_encrypt_body(
+      key, key_len, iv, iv_len, aad, aad_len, pt, pt_len, ct, tag, tag_len));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_decrypt_body(const void * key,
+    size_t key_len, const void * iv, size_t iv_len, const void * aad,
+    size_t aad_len, const void * ct, size_t ct_len, void * pt, const void * tag,
     size_t tag_len) {
   GSEC_Aes_Gcm ctx;
   GSEC_Result result;
@@ -289,4 +318,12 @@ GSEC_Result gsec_aes_gcm_decrypt(const void * key, size_t key_len,
   }
   gsec_wipe(&ctx, sizeof ctx);
   return result;
+}
+
+GSEC_Result gsec_aes_gcm_decrypt(const void * key, size_t key_len,
+    const void * iv, size_t iv_len, const void * aad, size_t aad_len,
+    const void * ct, size_t ct_len, void * pt, const void * tag,
+    size_t tag_len) {
+  return registers_clear_then(aes_gcm_decrypt_body(
+      key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, pt, tag, tag_len));
 }

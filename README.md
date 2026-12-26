@@ -225,6 +225,9 @@ There is a small program for each algorithm in [`examples/`](examples).
   About 26 KB for RSA, 13 KB for SLH-DSA, 11 KB for ML-KEM, 11 KB for P-256,
   P-384 and P-521, 9 KB for X25519 and Ed25519, and 7 KB for ML-DSA. Of these,
   only ML-DSA fits a thread with an 8 KB stack, and only just.
+- **Registers are cleared when a call that handles a secret returns.** A signal,
+  debugger or core dump while the call is running still sees them;
+  [the design document](documentation/design.md) says what else is not covered.
 - **Linking the static archive? Bind at load time.** Use `-Wl,-z,now`, or run
   with `LD_BIND_NOW=1`. With lazy binding, the dynamic loader can copy
   registers that still hold pieces of a secret onto your stack, where the

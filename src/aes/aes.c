@@ -46,6 +46,7 @@
 #include <ghoti.io/security/aes.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/registers.h"
 #include "aes_batch.h"
 #include "aes_impl.h"
 #include "aes_sbox.h"
@@ -566,8 +567,8 @@ static int key_shape(size_t key_len, unsigned * nk, unsigned * nrounds) {
   return 0;
 }
 
-GSEC_Result gsec_aes_encrypt_init(GSEC_Aes * ctx, const void * key,
-    size_t key_len) {
+GSEC_OUT_OF_LINE static GSEC_Result aes_encrypt_init_body(
+    GSEC_Aes * ctx, const void * key, size_t key_len) {
   unsigned nk;
   unsigned nrounds;
 
@@ -583,8 +584,13 @@ GSEC_Result gsec_aes_encrypt_init(GSEC_Aes * ctx, const void * key,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_encrypt_block(const GSEC_Aes * ctx, const void * in,
-    void * out) {
+GSEC_Result gsec_aes_encrypt_init(
+    GSEC_Aes * ctx, const void * key, size_t key_len) {
+  return registers_clear_then(aes_encrypt_init_body(ctx, key, key_len));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_encrypt_block_body(
+    const GSEC_Aes * ctx, const void * in, void * out) {
   if (ctx == NULL || !aes_live(ctx) || in == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
@@ -593,8 +599,13 @@ GSEC_Result gsec_aes_encrypt_block(const GSEC_Aes * ctx, const void * in,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_decrypt_block(const GSEC_Aes * ctx, const void * in,
-    void * out) {
+GSEC_Result gsec_aes_encrypt_block(
+    const GSEC_Aes * ctx, const void * in, void * out) {
+  return registers_clear_then(aes_encrypt_block_body(ctx, in, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_decrypt_block_body(
+    const GSEC_Aes * ctx, const void * in, void * out) {
   if (ctx == NULL || !aes_live(ctx) || in == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
@@ -603,8 +614,13 @@ GSEC_Result gsec_aes_decrypt_block(const GSEC_Aes * ctx, const void * in,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_encrypt(const void * key, size_t key_len, const void * in,
-    void * out) {
+GSEC_Result gsec_aes_decrypt_block(
+    const GSEC_Aes * ctx, const void * in, void * out) {
+  return registers_clear_then(aes_decrypt_block_body(ctx, in, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_encrypt_body(
+    const void * key, size_t key_len, const void * in, void * out) {
   GSEC_Aes ctx;
   GSEC_Result result;
 
@@ -617,8 +633,13 @@ GSEC_Result gsec_aes_encrypt(const void * key, size_t key_len, const void * in,
   return result;
 }
 
-GSEC_Result gsec_aes_decrypt(const void * key, size_t key_len, const void * in,
-    void * out) {
+GSEC_Result gsec_aes_encrypt(
+    const void * key, size_t key_len, const void * in, void * out) {
+  return registers_clear_then(aes_encrypt_body(key, key_len, in, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_decrypt_body(
+    const void * key, size_t key_len, const void * in, void * out) {
   GSEC_Aes ctx;
   GSEC_Result result;
 
@@ -629,6 +650,11 @@ GSEC_Result gsec_aes_decrypt(const void * key, size_t key_len, const void * in,
   result = gsec_aes_decrypt_block(&ctx, in, out);
   gsec_wipe(&ctx, sizeof ctx);
   return result;
+}
+
+GSEC_Result gsec_aes_decrypt(
+    const void * key, size_t key_len, const void * in, void * out) {
+  return registers_clear_then(aes_decrypt_body(key, key_len, in, out));
 }
 
 GSEC_Result gsec_aes_encrypt_wipe(GSEC_Aes * ctx) {

@@ -41,7 +41,10 @@
 #include <valgrind/memcheck.h>
 #endif
 
-GSEC_Result gsec_equal(const void * a, const void * b, size_t n) {
+#include "../core/registers.h"
+
+GSEC_OUT_OF_LINE static GSEC_Result equal_body(
+    const void * a, const void * b, size_t n) {
   const volatile unsigned char * x;
   const volatile unsigned char * y;
   volatile unsigned char diff;
@@ -72,6 +75,10 @@ GSEC_Result gsec_equal(const void * a, const void * b, size_t n) {
     return GSEC_OK;
   }
   return GSEC_ERR_MISMATCH;
+}
+
+GSEC_Result gsec_equal(const void * a, const void * b, size_t n) {
+  return registers_clear_then(equal_body(a, b, n));
 }
 
 GSEC_Result gsec_wipe(void * p, size_t n) {

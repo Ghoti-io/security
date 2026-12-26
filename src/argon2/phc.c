@@ -32,6 +32,8 @@
 
 #include <string.h>
 
+#include "../core/registers.h"
+
 static const char B64[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -148,12 +150,12 @@ static GSEC_Result append_u32(char * out, size_t cap, size_t * used, uint32_t va
   return GSEC_OK;
 }
 
-GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
-    const void * password, size_t password_len, const void * salt,
-    size_t salt_len, const void * secret, size_t secret_len, const void * ad,
-    size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
-    size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len,
-    const GSEC_Limits * limits) {
+GSEC_OUT_OF_LINE static GSEC_Result argon2_phc_body(uint32_t version,
+    uint32_t type, const void * password, size_t password_len,
+    const void * salt, size_t salt_len, const void * secret, size_t secret_len,
+    const void * ad, size_t ad_len, uint32_t memory_kib, uint32_t passes,
+    uint32_t lanes, size_t tag_len, void * encoded, size_t encoded_cap,
+    size_t * encoded_len, const GSEC_Limits * limits) {
   unsigned char tag[GSEC_ARGON2_TAG_MAX];
   char * out;
   size_t used = 0;
@@ -233,6 +235,17 @@ GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
   return GSEC_OK;
 }
 
+GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
+    const void * password, size_t password_len, const void * salt,
+    size_t salt_len, const void * secret, size_t secret_len, const void * ad,
+    size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
+    size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len,
+    const GSEC_Limits * limits) {
+  return registers_clear_then(argon2_phc_body(version, type, password,
+      password_len, salt, salt_len, secret, secret_len, ad, ad_len, memory_kib,
+      passes, lanes, tag_len, encoded, encoded_cap, encoded_len, limits));
+}
+
 static int take(const char ** p, size_t * left, const char * literal) {
   size_t n = strlen(literal);
   size_t i;
@@ -273,9 +286,9 @@ static int take_u32(const char ** p, size_t * left, uint32_t * out) {
   return 1;
 }
 
-GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
-    const void * password, size_t password_len, const void * secret,
-    size_t secret_len, const void * ad, size_t ad_len,
+GSEC_OUT_OF_LINE static GSEC_Result argon2_phc_verify_body(const void * encoded,
+    size_t encoded_len, const void * password, size_t password_len,
+    const void * secret, size_t secret_len, const void * ad, size_t ad_len,
     const GSEC_Limits * limits) {
   const char * p;
   size_t left;
@@ -367,4 +380,12 @@ GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
   gsec_wipe(want, sizeof want);
   gsec_wipe(got, sizeof got);
   return result;
+}
+
+GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
+    const void * password, size_t password_len, const void * secret,
+    size_t secret_len, const void * ad, size_t ad_len,
+    const GSEC_Limits * limits) {
+  return registers_clear_then(argon2_phc_verify_body(encoded, encoded_len,
+      password, password_len, secret, secret_len, ad, ad_len, limits));
 }

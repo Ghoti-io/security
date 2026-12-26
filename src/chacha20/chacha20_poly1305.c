@@ -40,6 +40,7 @@
 
 #include "../core/mask.h"
 #include "../core/overlap.h"
+#include "../core/registers.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -411,9 +412,9 @@ static void load_params(struct params * p, const void * key,
   memcpy(p->nonce, nonce, sizeof p->nonce);
 }
 
-GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
-    const void * aad, size_t aad_len, const void * pt, size_t pt_len, void * ct,
-    void * tag) {
+GSEC_OUT_OF_LINE static GSEC_Result chacha20_poly1305_encrypt_body(
+    const void * key, const void * nonce, const void * aad, size_t aad_len,
+    const void * pt, size_t pt_len, void * ct, void * tag) {
   const unsigned char * src;
   unsigned char * dst;
   unsigned char * tag_out;
@@ -448,9 +449,16 @@ GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
-    const void * aad, size_t aad_len, const void * ct, size_t ct_len, void * pt,
-    const void * tag) {
+GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
+    const void * aad, size_t aad_len, const void * pt, size_t pt_len, void * ct,
+    void * tag) {
+  return registers_clear_then(chacha20_poly1305_encrypt_body(
+      key, nonce, aad, aad_len, pt, pt_len, ct, tag));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result chacha20_poly1305_decrypt_body(
+    const void * key, const void * nonce, const void * aad, size_t aad_len,
+    const void * ct, size_t ct_len, void * pt, const void * tag) {
   const unsigned char * src;
   unsigned char * dst;
   unsigned char full[16];
@@ -485,4 +493,11 @@ GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
   gsec_wipe(&p, sizeof p);
   gsec_wipe(full, sizeof full);
   return result;
+}
+
+GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
+    const void * aad, size_t aad_len, const void * ct, size_t ct_len, void * pt,
+    const void * tag) {
+  return registers_clear_then(chacha20_poly1305_decrypt_body(
+      key, nonce, aad, aad_len, ct, ct_len, pt, tag));
 }

@@ -32,6 +32,7 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha256.h>
 
+#include "../core/registers.h"
 #include "sha256_rounds.h"
 
 #define GSEC_SHA256_MAGIC 0x53484132u
@@ -162,7 +163,8 @@ GSEC_Result gsec_sha256_init(GSEC_Sha256 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
+GSEC_OUT_OF_LINE static GSEC_Result sha256_update_body(
+    GSEC_Sha256 * ctx, const void * data, size_t n) {
   const unsigned char * p;
   uint64_t add;
 
@@ -211,7 +213,12 @@ GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha256_final(GSEC_Sha256 * ctx, unsigned char * out) {
+GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
+  return registers_clear_then(sha256_update_body(ctx, data, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha256_final_body(
+    GSEC_Sha256 * ctx, unsigned char * out) {
   unsigned i;
 
   if (ctx == NULL || !live(ctx)) {
@@ -242,7 +249,12 @@ GSEC_Result gsec_sha256_final(GSEC_Sha256 * ctx, unsigned char * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha256(const void * data, size_t n, unsigned char * out) {
+GSEC_Result gsec_sha256_final(GSEC_Sha256 * ctx, unsigned char * out) {
+  return registers_clear_then(sha256_final_body(ctx, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha256_body(
+    const void * data, size_t n, unsigned char * out) {
   GSEC_Sha256 ctx;
   GSEC_Result result;
 
@@ -260,4 +272,8 @@ GSEC_Result gsec_sha256(const void * data, size_t n, unsigned char * out) {
     gsec_wipe(&ctx, sizeof ctx);
   }
   return result;
+}
+
+GSEC_Result gsec_sha256(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(sha256_body(data, n, out));
 }

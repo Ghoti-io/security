@@ -38,6 +38,7 @@
 #include "../core/burn_probe.h"
 #include "../core/mask.h"
 
+#include "../core/registers.h"
 #include "../curve25519/fe25519.h"
 #include "../ec/burn.h"
 
@@ -578,11 +579,16 @@ static GSEC_Result public_body(const void * seed, void * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_ed25519_public(const void * seed, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ed25519_public_body(
+    const void * seed, void * out) {
   GSEC_Result result = public_body(seed, out);
 
   curve25519_burn();
   return result;
+}
+
+GSEC_Result gsec_ed25519_public(const void * seed, void * out) {
+  return registers_clear_then(ed25519_public_body(seed, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -607,11 +613,16 @@ static GSEC_Result keygen_body(void * seed, void * out) {
   return result;
 }
 
-GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ed25519_keygen_body(
+    void * seed, void * out) {
   GSEC_Result result = keygen_body(seed, out);
 
   curve25519_burn();
   return result;
+}
+
+GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
+  return registers_clear_then(ed25519_keygen_body(seed, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -725,19 +736,36 @@ static GSEC_Result sign_variant(const void * seed, const void * data, size_t n,
   return result;
 }
 
-GSEC_Result gsec_ed25519_sign(const void * seed, const void * data, size_t n,
-    void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ed25519_sign_body(
+    const void * seed, const void * data, size_t n, void * out) {
   return sign_variant(seed, data, n, out, -1, NULL, 0);
+}
+
+GSEC_Result gsec_ed25519_sign(
+    const void * seed, const void * data, size_t n, void * out) {
+  return registers_clear_then(ed25519_sign_body(seed, data, n, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result ed25519_ctx_sign_body(const void * seed,
+    const void * data, size_t n, const void * ctx, size_t ctx_len, void * out) {
+  return sign_variant(seed, data, n, out, 0, ctx, ctx_len);
 }
 
 GSEC_Result gsec_ed25519_ctx_sign(const void * seed, const void * data,
     size_t n, const void * ctx, size_t ctx_len, void * out) {
-  return sign_variant(seed, data, n, out, 0, ctx, ctx_len);
+  return registers_clear_then(
+      ed25519_ctx_sign_body(seed, data, n, ctx, ctx_len, out));
 }
 
-GSEC_Result gsec_ed25519_ph_sign(const void * seed, const void * data,
-    size_t n, const void * ctx, size_t ctx_len, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ed25519_ph_sign_body(const void * seed,
+    const void * data, size_t n, const void * ctx, size_t ctx_len, void * out) {
   return sign_variant(seed, data, n, out, 1, ctx, ctx_len);
+}
+
+GSEC_Result gsec_ed25519_ph_sign(const void * seed, const void * data, size_t n,
+    const void * ctx, size_t ctx_len, void * out) {
+  return registers_clear_then(
+      ed25519_ph_sign_body(seed, data, n, ctx, ctx_len, out));
 }
 
 static GSEC_Result verify_variant(const void * public_key, const void * data,

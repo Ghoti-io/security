@@ -32,6 +32,8 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha1.h>
 
+#include "../core/registers.h"
+
 #define GSEC_SHA1_MAGIC 0x53484131u
 
 static uint32_t rotl(uint32_t x, unsigned n) {
@@ -135,7 +137,8 @@ GSEC_Result gsec_sha1_init(GSEC_Sha1 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha1_update(GSEC_Sha1 * ctx, const void * data, size_t n) {
+GSEC_OUT_OF_LINE static GSEC_Result sha1_update_body(
+    GSEC_Sha1 * ctx, const void * data, size_t n) {
   const unsigned char * p;
   uint64_t add;
 
@@ -184,7 +187,12 @@ GSEC_Result gsec_sha1_update(GSEC_Sha1 * ctx, const void * data, size_t n) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha1_final(GSEC_Sha1 * ctx, unsigned char * out) {
+GSEC_Result gsec_sha1_update(GSEC_Sha1 * ctx, const void * data, size_t n) {
+  return registers_clear_then(sha1_update_body(ctx, data, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha1_final_body(
+    GSEC_Sha1 * ctx, unsigned char * out) {
   unsigned i;
 
   if (ctx == NULL || !live(ctx)) {
@@ -215,7 +223,12 @@ GSEC_Result gsec_sha1_final(GSEC_Sha1 * ctx, unsigned char * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha1(const void * data, size_t n, unsigned char * out) {
+GSEC_Result gsec_sha1_final(GSEC_Sha1 * ctx, unsigned char * out) {
+  return registers_clear_then(sha1_final_body(ctx, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha1_body(
+    const void * data, size_t n, unsigned char * out) {
   GSEC_Sha1 ctx;
   GSEC_Result result;
 
@@ -233,4 +246,8 @@ GSEC_Result gsec_sha1(const void * data, size_t n, unsigned char * out) {
     gsec_wipe(&ctx, sizeof ctx);
   }
   return result;
+}
+
+GSEC_Result gsec_sha1(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(sha1_body(data, n, out));
 }

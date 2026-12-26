@@ -1,0 +1,56 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Security.
+ *
+ * Ghoti.io Security is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Security is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * Clearing the registers after a call that handled a secret.
+ */
+
+#ifndef GHOTI_IO_GSEC_CORE_REGISTERS_H
+#define GHOTI_IO_GSEC_CORE_REGISTERS_H
+
+#include <ghoti.io/security/core.h>
+#include <ghoti.io/security/macros.h>
+
+#include "internal_names.h"
+
+#if defined(__GNUC__) || defined(__clang__)
+#define GSEC_OUT_OF_LINE __attribute__((noinline))
+#else
+#define GSEC_OUT_OF_LINE
+#endif
+
+/** Zero every register that a function may destroy: what a callee must
+ *  preserve holds its caller's value again by the time it returns, and every
+ *  other register may still hold what the call computed. In a file of its own,
+ *  so that no caller can see into it: a compiler must then assume that every
+ *  register a call may destroy is destroyed. documentation/design.md says what
+ *  this does not reach. */
+void registers_clear(void);
+
+/** registers_clear(), then @p result. A public function that only forwards to
+ *  its body ends `return registers_clear_then(body(...));`. The compiler makes
+ *  that a jump, after its own epilogue, which at -Os pops stale stack words
+ *  into scratch registers. The body is GSEC_OUT_OF_LINE, so that its frame is
+ *  gone before the clear and does not stop the jump. */
+GSEC_Result registers_clear_then(GSEC_Result result);
+
+#endif /* GHOTI_IO_GSEC_CORE_REGISTERS_H */

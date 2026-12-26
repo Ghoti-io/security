@@ -43,6 +43,7 @@
 #include "../core/burn_probe.h"
 #include "../core/mask.h"
 #include "../core/overlap.h"
+#include "../core/registers.h"
 #include "../sha3/sha3.h"
 #include "mldsa.h"
 
@@ -833,29 +834,56 @@ static GSEC_Result verify(const MldsaParams * p, const void * pk,
       (const unsigned char *)sig);
 }
 
-GSEC_Result gsec_mldsa44_keygen(void * seed, void * pk, void * sk) {
+GSEC_OUT_OF_LINE static GSEC_Result mldsa44_keygen_body(
+    void * seed, void * pk, void * sk) {
   return keygen_random(&mldsa44_params, seed, pk, sk);
 }
 
-GSEC_Result gsec_mldsa44_keygen_from_seed(const void * seed, void * pk,
-    void * sk) {
+GSEC_Result gsec_mldsa44_keygen(void * seed, void * pk, void * sk) {
+  return registers_clear_then(mldsa44_keygen_body(seed, pk, sk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa44_keygen_from_seed_body(
+    const void * seed, void * pk, void * sk) {
   return keygen_from_seed(&mldsa44_params, seed, pk, sk);
 }
 
-GSEC_Result gsec_mldsa44_public(const void * sk, size_t sk_len, void * pk) {
+GSEC_Result gsec_mldsa44_keygen_from_seed(
+    const void * seed, void * pk, void * sk) {
+  return registers_clear_then(mldsa44_keygen_from_seed_body(seed, pk, sk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa44_public_body(
+    const void * sk, size_t sk_len, void * pk) {
   return public_key(&mldsa44_params, sk, sk_len, pk);
 }
 
-GSEC_Result gsec_mldsa44_sign(const void * sk, size_t sk_len,
-    const void * data, size_t n, const void * ctx, size_t ctx_len,
-    void * sig) {
+GSEC_Result gsec_mldsa44_public(const void * sk, size_t sk_len, void * pk) {
+  return registers_clear_then(mldsa44_public_body(sk, sk_len, pk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa44_sign_body(const void * sk,
+    size_t sk_len, const void * data, size_t n, const void * ctx,
+    size_t ctx_len, void * sig) {
   return sign(&mldsa44_params, sk, sk_len, data, n, ctx, ctx_len, sig, 1);
 }
 
-GSEC_Result gsec_mldsa44_sign_deterministic(const void * sk, size_t sk_len,
-    const void * data, size_t n, const void * ctx, size_t ctx_len,
-    void * sig) {
+GSEC_Result gsec_mldsa44_sign(const void * sk, size_t sk_len, const void * data,
+    size_t n, const void * ctx, size_t ctx_len, void * sig) {
+  return registers_clear_then(
+      mldsa44_sign_body(sk, sk_len, data, n, ctx, ctx_len, sig));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa44_sign_deterministic_body(
+    const void * sk, size_t sk_len, const void * data, size_t n,
+    const void * ctx, size_t ctx_len, void * sig) {
   return sign(&mldsa44_params, sk, sk_len, data, n, ctx, ctx_len, sig, 0);
+}
+
+GSEC_Result gsec_mldsa44_sign_deterministic(const void * sk, size_t sk_len,
+    const void * data, size_t n, const void * ctx, size_t ctx_len, void * sig) {
+  return registers_clear_then(
+      mldsa44_sign_deterministic_body(sk, sk_len, data, n, ctx, ctx_len, sig));
 }
 
 GSEC_Result gsec_mldsa44_verify(const void * pk, size_t pk_len,
@@ -865,29 +893,56 @@ GSEC_Result gsec_mldsa44_verify(const void * pk, size_t pk_len,
       ctx_len);
 }
 
-GSEC_Result gsec_mldsa65_keygen(void * seed, void * pk, void * sk) {
+GSEC_OUT_OF_LINE static GSEC_Result mldsa65_keygen_body(
+    void * seed, void * pk, void * sk) {
   return keygen_random(&mldsa65_params, seed, pk, sk);
 }
 
-GSEC_Result gsec_mldsa65_keygen_from_seed(const void * seed, void * pk,
-    void * sk) {
+GSEC_Result gsec_mldsa65_keygen(void * seed, void * pk, void * sk) {
+  return registers_clear_then(mldsa65_keygen_body(seed, pk, sk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa65_keygen_from_seed_body(
+    const void * seed, void * pk, void * sk) {
   return keygen_from_seed(&mldsa65_params, seed, pk, sk);
 }
 
-GSEC_Result gsec_mldsa65_public(const void * sk, size_t sk_len, void * pk) {
+GSEC_Result gsec_mldsa65_keygen_from_seed(
+    const void * seed, void * pk, void * sk) {
+  return registers_clear_then(mldsa65_keygen_from_seed_body(seed, pk, sk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa65_public_body(
+    const void * sk, size_t sk_len, void * pk) {
   return public_key(&mldsa65_params, sk, sk_len, pk);
 }
 
-GSEC_Result gsec_mldsa65_sign(const void * sk, size_t sk_len,
-    const void * data, size_t n, const void * ctx, size_t ctx_len,
-    void * sig) {
+GSEC_Result gsec_mldsa65_public(const void * sk, size_t sk_len, void * pk) {
+  return registers_clear_then(mldsa65_public_body(sk, sk_len, pk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa65_sign_body(const void * sk,
+    size_t sk_len, const void * data, size_t n, const void * ctx,
+    size_t ctx_len, void * sig) {
   return sign(&mldsa65_params, sk, sk_len, data, n, ctx, ctx_len, sig, 1);
 }
 
-GSEC_Result gsec_mldsa65_sign_deterministic(const void * sk, size_t sk_len,
-    const void * data, size_t n, const void * ctx, size_t ctx_len,
-    void * sig) {
+GSEC_Result gsec_mldsa65_sign(const void * sk, size_t sk_len, const void * data,
+    size_t n, const void * ctx, size_t ctx_len, void * sig) {
+  return registers_clear_then(
+      mldsa65_sign_body(sk, sk_len, data, n, ctx, ctx_len, sig));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa65_sign_deterministic_body(
+    const void * sk, size_t sk_len, const void * data, size_t n,
+    const void * ctx, size_t ctx_len, void * sig) {
   return sign(&mldsa65_params, sk, sk_len, data, n, ctx, ctx_len, sig, 0);
+}
+
+GSEC_Result gsec_mldsa65_sign_deterministic(const void * sk, size_t sk_len,
+    const void * data, size_t n, const void * ctx, size_t ctx_len, void * sig) {
+  return registers_clear_then(
+      mldsa65_sign_deterministic_body(sk, sk_len, data, n, ctx, ctx_len, sig));
 }
 
 GSEC_Result gsec_mldsa65_verify(const void * pk, size_t pk_len,
@@ -897,29 +952,56 @@ GSEC_Result gsec_mldsa65_verify(const void * pk, size_t pk_len,
       ctx_len);
 }
 
-GSEC_Result gsec_mldsa87_keygen(void * seed, void * pk, void * sk) {
+GSEC_OUT_OF_LINE static GSEC_Result mldsa87_keygen_body(
+    void * seed, void * pk, void * sk) {
   return keygen_random(&mldsa87_params, seed, pk, sk);
 }
 
-GSEC_Result gsec_mldsa87_keygen_from_seed(const void * seed, void * pk,
-    void * sk) {
+GSEC_Result gsec_mldsa87_keygen(void * seed, void * pk, void * sk) {
+  return registers_clear_then(mldsa87_keygen_body(seed, pk, sk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa87_keygen_from_seed_body(
+    const void * seed, void * pk, void * sk) {
   return keygen_from_seed(&mldsa87_params, seed, pk, sk);
 }
 
-GSEC_Result gsec_mldsa87_public(const void * sk, size_t sk_len, void * pk) {
+GSEC_Result gsec_mldsa87_keygen_from_seed(
+    const void * seed, void * pk, void * sk) {
+  return registers_clear_then(mldsa87_keygen_from_seed_body(seed, pk, sk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa87_public_body(
+    const void * sk, size_t sk_len, void * pk) {
   return public_key(&mldsa87_params, sk, sk_len, pk);
 }
 
-GSEC_Result gsec_mldsa87_sign(const void * sk, size_t sk_len,
-    const void * data, size_t n, const void * ctx, size_t ctx_len,
-    void * sig) {
+GSEC_Result gsec_mldsa87_public(const void * sk, size_t sk_len, void * pk) {
+  return registers_clear_then(mldsa87_public_body(sk, sk_len, pk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa87_sign_body(const void * sk,
+    size_t sk_len, const void * data, size_t n, const void * ctx,
+    size_t ctx_len, void * sig) {
   return sign(&mldsa87_params, sk, sk_len, data, n, ctx, ctx_len, sig, 1);
 }
 
-GSEC_Result gsec_mldsa87_sign_deterministic(const void * sk, size_t sk_len,
-    const void * data, size_t n, const void * ctx, size_t ctx_len,
-    void * sig) {
+GSEC_Result gsec_mldsa87_sign(const void * sk, size_t sk_len, const void * data,
+    size_t n, const void * ctx, size_t ctx_len, void * sig) {
+  return registers_clear_then(
+      mldsa87_sign_body(sk, sk_len, data, n, ctx, ctx_len, sig));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mldsa87_sign_deterministic_body(
+    const void * sk, size_t sk_len, const void * data, size_t n,
+    const void * ctx, size_t ctx_len, void * sig) {
   return sign(&mldsa87_params, sk, sk_len, data, n, ctx, ctx_len, sig, 0);
+}
+
+GSEC_Result gsec_mldsa87_sign_deterministic(const void * sk, size_t sk_len,
+    const void * data, size_t n, const void * ctx, size_t ctx_len, void * sig) {
+  return registers_clear_then(
+      mldsa87_sign_deterministic_body(sk, sk_len, data, n, ctx, ctx_len, sig));
 }
 
 GSEC_Result gsec_mldsa87_verify(const void * pk, size_t pk_len,

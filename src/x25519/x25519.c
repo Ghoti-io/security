@@ -32,6 +32,7 @@
 #include <ghoti.io/security/x25519.h>
 
 #include "../core/burn_probe.h"
+#include "../core/registers.h"
 #include "../curve25519/fe25519.h"
 #include "../ec/burn.h"
 
@@ -147,17 +148,27 @@ static GSEC_Result x25519_body(const void * scalar, const void * point, void * o
   return result;
 }
 
-GSEC_Result gsec_x25519(const void * scalar, const void * point, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result x25519_api_body(
+    const void * scalar, const void * point, void * out) {
   GSEC_Result result = x25519_body(scalar, point, out);
 
   curve25519_burn();
   return result;
 }
 
-GSEC_Result gsec_x25519_public(const void * scalar, void * out) {
+GSEC_Result gsec_x25519(const void * scalar, const void * point, void * out) {
+  return registers_clear_then(x25519_api_body(scalar, point, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result x25519_public_body(
+    const void * scalar, void * out) {
   static const unsigned char base[GSEC_X25519_LEN] = {9};
 
   return gsec_x25519(scalar, base, out);
+}
+
+GSEC_Result gsec_x25519_public(const void * scalar, void * out) {
+  return registers_clear_then(x25519_public_body(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -183,9 +194,14 @@ static GSEC_Result keygen_body(void * scalar, void * out) {
   return result;
 }
 
-GSEC_Result gsec_x25519_keygen(void * scalar, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result x25519_keygen_body(
+    void * scalar, void * out) {
   GSEC_Result result = keygen_body(scalar, out);
 
   curve25519_burn();
   return result;
+}
+
+GSEC_Result gsec_x25519_keygen(void * scalar, void * out) {
+  return registers_clear_then(x25519_keygen_body(scalar, out));
 }

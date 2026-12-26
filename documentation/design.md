@@ -197,6 +197,68 @@ objects cannot be seen into by an application's own `-flto`, so a program
 links what the gates ran, and `check-lto` holds that. A build of these sources
 by another build system must leave link-time optimization off for them.
 
+### The registers after a call
+
+A function returns with whatever it last computed still in the registers it is
+allowed to destroy, and there it stays until something else uses them. After a
+P-256 signature the nonce was still in one, on x86-64 and on arm64; with the
+signature, that is the private key. From a register a value reaches memory
+without anyone asking: a signal frame, a context switch, a core dump, or the
+dynamic loader saves the lot.
+
+So every public function that handles a secret is one statement,
+`return registers_clear_then(body(...));`, with the body out of line. Success
+and every refusal return through the body, and the compiler turns the last call
+into a jump made after the function's own epilogue, so nothing runs after the
+clear but the return of the result. The order matters: at `-Os` an epilogue
+pops stack words into scratch registers. `tools/check-registers.py` refuses a
+public function that is not of this shape. What is zeroed:
+
+| Target | Zeroed |
+| --- | --- |
+| x86-64 | The general registers a callee may destroy, xmm, ymm and zmm 0 to 31, and the mask registers k0 to k7, as far as the processor has them. CPUID and XCR0 are asked, so nothing runs that the processor or the operating system lacks. |
+| 32-bit x86 | The same, with the eight vector registers that mode has. |
+| x86-64 Windows | The same, except that rsi, rdi and xmm6 to xmm15 belong to the caller and are restored by the ordinary epilogue; the bits of ymm and zmm 6 to 15 above the low 128 are zeroed. |
+| AArch64 | x0 to x17, x18 on Linux, v0 to v7 and v16 to v31, and the upper halves of v8 to v15. The lower halves and x19 to x30 are the caller's. |
+| PowerPC | r0, r3 to r12, the count register, f0 to f13, and, on Linux where the processor has them, v0 to v19 and the VSX registers over f0 to f13. |
+| s390x | r0 to r5, f0 to f7, and, on Linux where the processor has the vector facility, v0 to v7, v16 to v31 and the unpreserved half of v8 to v15. |
+| SPARC V9 | g1, g4, g5, o0 to o5 and every floating-point register. Not the register windows below the caller's. |
+| 32-bit Arm and RISC-V, with GCC | What `__attribute__((zero_call_used_regs("all")))` reaches. |
+| Anything else | Nothing. |
+
+The attribute alone would not do on x86: it leaves zmm16 to zmm31, where the C
+library's copy routines work on a processor with AVX-512.
+
+**What this does not cover.**
+
+- A signal, a context switch, a debugger or a core dump **while the call is
+  running** sees the registers as they are, and a signal writes them to the
+  stack it runs on. A clear of that stack after the call reaches such a frame
+  only when it falls within the clear's depth.
+- x87 and MMX registers (the library does no floating point), SVE predicate
+  registers, the APX registers r16 to r31, and whatever a later processor adds.
+- Copies in memory. The stack is the business of the section above, and the
+  hash, MAC, KDF and cipher functions other than AES do not clear theirs below
+  what they wipe by name.
+- What the caller does: the key it passed and the result it was handed are its
+  own to wipe, and its own code may leave either in a register.
+- A function of an embedder's that the library calls, an allocator for one,
+  may save registers while a call is running.
+
+The cost is a few dozen instructions for each call that handles a secret,
+including the calls the library makes to its own hashes.
+
+`tests/unit/test_registers.cpp` fills every register with a pattern, calls each
+such function from assembly and reads every register the moment it returns:
+what may be destroyed must be zero, and what must be preserved must be as it
+was. It runs on x86-64, 32-bit x86 and AArch64, and skips, saying so, on other
+targets, whose clears are therefore held by no gate, and under a sanitizer,
+whose own code runs after the clear. Registers a processor lacks are not
+checked on it, and the test prints which it read.
+`make check-registers` runs it with GCC and Clang at `-O0` to `-O3`, `-Og` and
+`-Os`, holds the list of public functions to it, and builds the library without
+the clear to see every test fail.
+
 ## 2. What is implemented
 
 | Function | Contract |

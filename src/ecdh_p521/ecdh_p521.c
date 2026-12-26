@@ -35,6 +35,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/burn_probe.h"
+#include "../core/registers.h"
 #include "../ec/burn.h"
 #include "../p521/p521_point.h"
 #include "../p521/sc_p521.h"
@@ -65,12 +66,22 @@ static int scalar_ok(const unsigned char in[GSEC_P521_LEN]) {
   return ok;
 }
 
-GSEC_Result gsec_ecdh_p521_public(const void * scalar, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p521_public_body(
+    const void * scalar, void * out) {
   return gsec_ecdsa_p521_public(scalar, out);
 }
 
-GSEC_Result gsec_ecdh_p521_keygen(void * scalar, void * out) {
+GSEC_Result gsec_ecdh_p521_public(const void * scalar, void * out) {
+  return registers_clear_then(ecdh_p521_public_body(scalar, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p521_keygen_body(
+    void * scalar, void * out) {
   return gsec_ecdsa_p521_keygen(scalar, out);
+}
+
+GSEC_Result gsec_ecdh_p521_keygen(void * scalar, void * out) {
+  return registers_clear_then(ecdh_p521_keygen_body(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -108,9 +119,14 @@ static GSEC_Result ecdh_body(const void * scalar, const void * peer, void * out)
   return result;
 }
 
-GSEC_Result gsec_ecdh_p521(const void * scalar, const void * peer, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p521_body(
+    const void * scalar, const void * peer, void * out) {
   GSEC_Result result = ecdh_body(scalar, peer, out);
 
   p521_burn();
   return result;
+}
+
+GSEC_Result gsec_ecdh_p521(const void * scalar, const void * peer, void * out) {
+  return registers_clear_then(ecdh_p521_body(scalar, peer, out));
 }

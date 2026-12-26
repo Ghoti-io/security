@@ -36,6 +36,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../core/registers.h"
+
 static uint32_t rotl(uint32_t x, int n) {
   return (x << n) | (x >> (32 - n));
 }
@@ -156,9 +158,10 @@ static int power_of_two(uint64_t n) {
   return n >= 2u && (n & (n - 1u)) == 0u;
 }
 
-GSEC_Result gsec_scrypt(const void * password, size_t password_len,
-    const void * salt, size_t salt_len, uint64_t n, uint32_t r, uint32_t p,
-    void * dk, size_t dk_len, const GSEC_Limits * limits) {
+GSEC_OUT_OF_LINE static GSEC_Result scrypt_body(const void * password,
+    size_t password_len, const void * salt, size_t salt_len, uint64_t n,
+    uint32_t r, uint32_t p, void * dk, size_t dk_len,
+    const GSEC_Limits * limits) {
   GSEC_Limits local;
   const GSEC_Allocator * alloc;
   unsigned char * b;
@@ -221,4 +224,11 @@ done:
   alloc->free_fn(alloc->ctx, v);
   alloc->free_fn(alloc->ctx, xy);
   return result;
+}
+
+GSEC_Result gsec_scrypt(const void * password, size_t password_len,
+    const void * salt, size_t salt_len, uint64_t n, uint32_t r, uint32_t p,
+    void * dk, size_t dk_len, const GSEC_Limits * limits) {
+  return registers_clear_then(scrypt_body(
+      password, password_len, salt, salt_len, n, r, p, dk, dk_len, limits));
 }

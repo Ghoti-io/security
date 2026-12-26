@@ -51,6 +51,7 @@
 #include "../core/burn_probe.h"
 #include "../core/mask.h"
 #include "../core/overlap.h"
+#include "../core/registers.h"
 #include "../sha3/sha3.h"
 #include "mlkem.h"
 
@@ -764,44 +765,88 @@ static GSEC_Result mlkem_decaps(const MlkemParams * p, const void * dk,
   return result;
 }
 
-GSEC_Result gsec_mlkem512_keygen(void * ek, void * dk) {
+GSEC_OUT_OF_LINE static GSEC_Result mlkem512_keygen_body(void * ek, void * dk) {
   return mlkem_keygen(&mlkem512_params, ek, dk);
 }
 
-GSEC_Result gsec_mlkem512_encaps(const void * ek, size_t ek_len, void * ct,
-    void * ss) {
+GSEC_Result gsec_mlkem512_keygen(void * ek, void * dk) {
+  return registers_clear_then(mlkem512_keygen_body(ek, dk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem512_encaps_body(
+    const void * ek, size_t ek_len, void * ct, void * ss) {
   return mlkem_encaps(&mlkem512_params, ek, ek_len, ct, ss);
 }
 
-GSEC_Result gsec_mlkem512_decaps(const void * dk, size_t dk_len,
-    const void * ct, size_t ct_len, void * ss) {
+GSEC_Result gsec_mlkem512_encaps(
+    const void * ek, size_t ek_len, void * ct, void * ss) {
+  return registers_clear_then(mlkem512_encaps_body(ek, ek_len, ct, ss));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem512_decaps_body(
+    const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
   return mlkem_decaps(&mlkem512_params, dk, dk_len, ct, ct_len, ss);
 }
 
-GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
+GSEC_Result gsec_mlkem512_decaps(
+    const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
+  return registers_clear_then(mlkem512_decaps_body(dk, dk_len, ct, ct_len, ss));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem768_keygen_body(void * ek, void * dk) {
   return mlkem_keygen(&mlkem768_params, ek, dk);
 }
 
-GSEC_Result gsec_mlkem768_encaps(const void * ek, size_t ek_len, void * ct,
-    void * ss) {
+GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
+  return registers_clear_then(mlkem768_keygen_body(ek, dk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem768_encaps_body(
+    const void * ek, size_t ek_len, void * ct, void * ss) {
   return mlkem_encaps(&mlkem768_params, ek, ek_len, ct, ss);
 }
 
-GSEC_Result gsec_mlkem768_decaps(const void * dk, size_t dk_len,
-    const void * ct, size_t ct_len, void * ss) {
+GSEC_Result gsec_mlkem768_encaps(
+    const void * ek, size_t ek_len, void * ct, void * ss) {
+  return registers_clear_then(mlkem768_encaps_body(ek, ek_len, ct, ss));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem768_decaps_body(
+    const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
   return mlkem_decaps(&mlkem768_params, dk, dk_len, ct, ct_len, ss);
 }
 
-GSEC_Result gsec_mlkem1024_keygen(void * ek, void * dk) {
+GSEC_Result gsec_mlkem768_decaps(
+    const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
+  return registers_clear_then(mlkem768_decaps_body(dk, dk_len, ct, ct_len, ss));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_keygen_body(
+    void * ek, void * dk) {
   return mlkem_keygen(&mlkem1024_params, ek, dk);
 }
 
-GSEC_Result gsec_mlkem1024_encaps(const void * ek, size_t ek_len, void * ct,
-    void * ss) {
+GSEC_Result gsec_mlkem1024_keygen(void * ek, void * dk) {
+  return registers_clear_then(mlkem1024_keygen_body(ek, dk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_encaps_body(
+    const void * ek, size_t ek_len, void * ct, void * ss) {
   return mlkem_encaps(&mlkem1024_params, ek, ek_len, ct, ss);
 }
 
-GSEC_Result gsec_mlkem1024_decaps(const void * dk, size_t dk_len,
-    const void * ct, size_t ct_len, void * ss) {
+GSEC_Result gsec_mlkem1024_encaps(
+    const void * ek, size_t ek_len, void * ct, void * ss) {
+  return registers_clear_then(mlkem1024_encaps_body(ek, ek_len, ct, ss));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_decaps_body(
+    const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
   return mlkem_decaps(&mlkem1024_params, dk, dk_len, ct, ct_len, ss);
+}
+
+GSEC_Result gsec_mlkem1024_decaps(
+    const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
+  return registers_clear_then(
+      mlkem1024_decaps_body(dk, dk_len, ct, ct_len, ss));
 }

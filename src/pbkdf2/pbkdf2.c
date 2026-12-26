@@ -32,6 +32,8 @@
 #include <ghoti.io/security/pbkdf2.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/registers.h"
+
 static size_t digest_len(uint32_t hash) {
   if (hash == GSEC_PBKDF2_SHA1) {
     return GSEC_SHA1_DIGEST_LEN;
@@ -71,9 +73,10 @@ static void store_be32(unsigned char out[4], uint32_t value) {
   out[3] = (unsigned char)value;
 }
 
-GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password, size_t password_len,
-    const void * salt, size_t salt_len, uint32_t iterations, unsigned char * dk,
-    size_t dk_len, const GSEC_Limits * limits) {
+GSEC_OUT_OF_LINE static GSEC_Result pbkdf2_body(uint32_t hash,
+    const void * password, size_t password_len, const void * salt,
+    size_t salt_len, uint32_t iterations, unsigned char * dk, size_t dk_len,
+    const GSEC_Limits * limits) {
   unsigned char u[GSEC_SHA512_DIGEST_LEN];
   unsigned char t[GSEC_SHA512_DIGEST_LEN];
   unsigned char be[4];
@@ -166,4 +169,12 @@ done:
   gsec_wipe(t, sizeof t);
   gsec_wipe(be, sizeof be);
   return result;
+}
+
+GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password,
+    size_t password_len, const void * salt, size_t salt_len,
+    uint32_t iterations, unsigned char * dk, size_t dk_len,
+    const GSEC_Limits * limits) {
+  return registers_clear_then(pbkdf2_body(hash, password, password_len, salt,
+      salt_len, iterations, dk, dk_len, limits));
 }

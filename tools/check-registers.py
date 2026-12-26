@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-only
+# Copyright (C) 2026 Corey Pennycuff
+"""Every public function is either held to clearing the registers, by a call in
+tests/unit/test_registers.cpp, or listed here with why it holds no secret.
+
+A function added to a header and to neither fails this, so the register test
+cannot fall behind the library.
+"""
+
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+NO_SECRET = {
+    "takes no input": [
+        "gsec_sha1_init", "gsec_sha256_init", "gsec_sha384_init",
+        "gsec_sha512_init", "gsec_sha512_256_init", "gsec_md5_init",
+        "gsec_allocator_default", "gsec_limits_default",
+        "gsec_result_string", "gsec_version_string", "gsec_version_number",
+        "gsec_random_open",
+    ],
+    "writes zeros and reads nothing": [
+        "gsec_wipe", "gsec_aes_encrypt_wipe", "gsec_aes_ctr_wipe",
+        "gsec_aes_gcm_wipe", "gsec_rsa_private_key_free",
+        "gsec_rsa_public_key_free",
+    ],
+    "marks memory for a checker and reads none of it": [
+        "gsec_poison", "gsec_unpoison",
+    ],
+    "every input is public": [
+        "gsec_ecdsa_p256_verify", "gsec_ecdsa_p256_verify_digest",
+        "gsec_ecdsa_p384_verify", "gsec_ecdsa_p384_verify_digest",
+        "gsec_ecdsa_p521_verify", "gsec_ecdsa_p521_verify_digest",
+        "gsec_ed25519_verify", "gsec_ed25519_ctx_verify",
+        "gsec_ed25519_ph_verify",
+        "gsec_mldsa44_verify", "gsec_mldsa65_verify", "gsec_mldsa87_verify",
+        "gsec_slhdsa_verify", "gsec_slhdsa_verify_prehash",
+        "gsec_slhdsa_public_key_len", "gsec_slhdsa_private_key_len",
+        "gsec_slhdsa_seed_len", "gsec_slhdsa_signature_len",
+        "gsec_rsa_public_key_new", "gsec_rsa_public_key_size",
+        "gsec_rsa_private_key_size",
+        "gsec_rsa_pkcs1_v15_verify", "gsec_rsa_pss_verify",
+        "gsec_rsa_public_key_pkcs1_v15_verify",
+        "gsec_rsa_public_key_pss_verify",
+    ],
+    "known answers, which are published": [
+        "gsec_selftest",
+    ],
+}
+
+
+def declared():
+    names = set()
+    for header in sorted((ROOT / "include").rglob("*.h")):
+        text = re.sub(r"/\*.*?\*/", " ", header.read_text(), flags=re.S)
+        names.update(re.findall(
+            r"\bGSEC_API\b[^;(]*?\b(gsec_\w+)\s*\(", text))
+    return names
+
+
+def tested():
+    text = (ROOT / "tests/unit/test_registers.cpp").read_text()
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    names = set(re.findall(r"\b(?:CALL|REFUSE|NULLS)\((gsec_\w+)\s*[,)]", text))
+    # Names written with the parameter set or the curve pasted in.
+    for pattern in re.findall(r"\b(?:CALL|REFUSE|NULLS)\((gsec_\w+?##\w+?(?:##\w*)?)\s*[,)]", text):
+        head, _, tail = pattern.partition("##")
+        hole, _, rest = tail.partition("##")
+        values = {"C": ["256", "384", "521"]}.get(hole)
+        if head.endswith("mlkem"):
+            values = ["512", "768", "1024"]
+        elif head.endswith("mldsa"):
+            values = ["44", "65", "87"]
+        names.update(head + v + rest for v in values or [])
+    # STREAM(type, prefix) calls prefix_update and prefix_final.
+    for prefix in re.findall(r"\bSTREAM\(\w+,\s*(gsec_\w+)\)", text):
+        names.update((prefix + "_update", prefix + "_final"))
+    return names
+
+
+def unwrapped(names):
+    """The held functions whose definition is not one return through
+    registers_clear_then. The shape matters and not only the call: anything the
+    function does besides runs before or after the clear."""
+    sources = "".join(p.read_text() for p in sorted((ROOT / "src").rglob("*.c")))
+    bad = []
+    for name in sorted(names):
+        if not re.search(
+                r"^GSEC_Result %s\([^;{}]*\)\s*\{\s*return registers_clear_then\("
+                r"[^;{}]*\);\s*\}" % name, sources, flags=re.M):
+            bad.append(name)
+    return bad
+
+
+def main():
+    public = declared()
+    covered = tested()
+    exempt = {name for names in NO_SECRET.values() for name in names}
+    problems = []
+    if len(public) < 100:
+        problems.append("only %d public functions were read from include/"
+                        % len(public))
+    for name in sorted(public - covered - exempt):
+        problems.append("%s is public and is neither called by "
+                        "test_registers.cpp nor listed as holding no secret"
+                        % name)
+    for name in unwrapped(public - exempt):
+        problems.append("%s handles a secret and is not a single return "
+                        "through registers_clear_then" % name)
+    for name in sorted(covered & exempt):
+        problems.append("%s is both called and exempt" % name)
+    for name in sorted(exempt - public):
+        problems.append("%s is exempt and is not a public function" % name)
+    for problem in problems:
+        print("check-registers: " + problem, file=sys.stderr)
+    if not problems:
+        print("check-registers: %d public functions, %d held to clearing, "
+              "%d with no secret" % (len(public), len(public & covered),
+                                     len(exempt)))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

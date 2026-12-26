@@ -31,6 +31,8 @@
 #include <ghoti.io/security/hkdf.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/registers.h"
+
 static size_t digest_len(uint32_t hash) {
   if (hash == GSEC_HKDF_SHA1) {
     return GSEC_SHA1_DIGEST_LEN;
@@ -55,8 +57,9 @@ static void copy_bytes(unsigned char * dst, const unsigned char * src, size_t n)
   }
 }
 
-GSEC_Result gsec_hkdf_extract(uint32_t hash, const void * salt, size_t salt_len,
-    const void * ikm, size_t ikm_len, unsigned char * prk) {
+GSEC_OUT_OF_LINE static GSEC_Result hkdf_extract_body(uint32_t hash,
+    const void * salt, size_t salt_len, const void * ikm, size_t ikm_len,
+    unsigned char * prk) {
   unsigned char zeros[GSEC_SHA512_DIGEST_LEN];
   const void * salt_use;
   size_t salt_use_len;
@@ -84,8 +87,15 @@ GSEC_Result gsec_hkdf_extract(uint32_t hash, const void * salt, size_t salt_len,
   return result;
 }
 
-GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
-    const void * info, size_t info_len, unsigned char * okm, size_t okm_len) {
+GSEC_Result gsec_hkdf_extract(uint32_t hash, const void * salt, size_t salt_len,
+    const void * ikm, size_t ikm_len, unsigned char * prk) {
+  return registers_clear_then(
+      hkdf_extract_body(hash, salt, salt_len, ikm, ikm_len, prk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result hkdf_expand_body(uint32_t hash,
+    const void * prk, size_t prk_len, const void * info, size_t info_len,
+    unsigned char * okm, size_t okm_len) {
   unsigned char prev[GSEC_SHA512_DIGEST_LEN];
   unsigned char block[GSEC_SHA512_DIGEST_LEN];
   GSEC_Hmac keyed;
@@ -156,9 +166,15 @@ GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_hkdf(uint32_t hash, const void * salt, size_t salt_len,
-    const void * ikm, size_t ikm_len, const void * info, size_t info_len,
-    unsigned char * okm, size_t okm_len) {
+GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
+    const void * info, size_t info_len, unsigned char * okm, size_t okm_len) {
+  return registers_clear_then(
+      hkdf_expand_body(hash, prk, prk_len, info, info_len, okm, okm_len));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result hkdf_body(uint32_t hash, const void * salt,
+    size_t salt_len, const void * ikm, size_t ikm_len, const void * info,
+    size_t info_len, unsigned char * okm, size_t okm_len) {
   unsigned char prk[GSEC_SHA512_DIGEST_LEN];
   size_t dig;
   GSEC_Result result;
@@ -175,4 +191,11 @@ GSEC_Result gsec_hkdf(uint32_t hash, const void * salt, size_t salt_len,
   result = gsec_hkdf_expand(hash, prk, dig, info, info_len, okm, okm_len);
   gsec_wipe(prk, sizeof prk);
   return result;
+}
+
+GSEC_Result gsec_hkdf(uint32_t hash, const void * salt, size_t salt_len,
+    const void * ikm, size_t ikm_len, const void * info, size_t info_len,
+    unsigned char * okm, size_t okm_len) {
+  return registers_clear_then(hkdf_body(
+      hash, salt, salt_len, ikm, ikm_len, info, info_len, okm, okm_len));
 }

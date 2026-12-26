@@ -31,6 +31,8 @@
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/registers.h"
+
 #define GSEC_MD5_MAGIC 0x4d443501u
 
 /* T[i] = floor(2^32 * abs(sin(i + 1))), i from 0. RFC 1321 section 3.4. */
@@ -167,7 +169,8 @@ GSEC_Result gsec_md5_init(GSEC_Md5 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_md5_update(GSEC_Md5 * ctx, const void * data, size_t n) {
+GSEC_OUT_OF_LINE static GSEC_Result md5_update_body(
+    GSEC_Md5 * ctx, const void * data, size_t n) {
   const unsigned char * p;
   uint64_t add;
 
@@ -216,7 +219,12 @@ GSEC_Result gsec_md5_update(GSEC_Md5 * ctx, const void * data, size_t n) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_md5_final(GSEC_Md5 * ctx, unsigned char * out) {
+GSEC_Result gsec_md5_update(GSEC_Md5 * ctx, const void * data, size_t n) {
+  return registers_clear_then(md5_update_body(ctx, data, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result md5_final_body(
+    GSEC_Md5 * ctx, unsigned char * out) {
   unsigned i;
 
   if (ctx == NULL || !live(ctx)) {
@@ -247,7 +255,12 @@ GSEC_Result gsec_md5_final(GSEC_Md5 * ctx, unsigned char * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_md5(const void * data, size_t n, unsigned char * out) {
+GSEC_Result gsec_md5_final(GSEC_Md5 * ctx, unsigned char * out) {
+  return registers_clear_then(md5_final_body(ctx, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result md5_body(
+    const void * data, size_t n, unsigned char * out) {
   GSEC_Md5 ctx;
   GSEC_Result result;
 
@@ -265,4 +278,8 @@ GSEC_Result gsec_md5(const void * data, size_t n, unsigned char * out) {
     gsec_wipe(&ctx, sizeof ctx);
   }
   return result;
+}
+
+GSEC_Result gsec_md5(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(md5_body(data, n, out));
 }

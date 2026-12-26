@@ -32,9 +32,10 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/overlap.h"
+#include "../core/registers.h"
 
-GSEC_Result gsec_rc4(const void * key, size_t key_len, const void * in,
-    size_t len, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result rc4_body(
+    const void * key, size_t key_len, const void * in, size_t len, void * out) {
   unsigned char s[256];
   const unsigned char * k;
   const unsigned char * src;
@@ -86,4 +87,9 @@ GSEC_Result gsec_rc4(const void * key, size_t key_len, const void * in,
   }
   gsec_wipe(s, sizeof s);
   return GSEC_OK;
+}
+
+GSEC_Result gsec_rc4(
+    const void * key, size_t key_len, const void * in, size_t len, void * out) {
+  return registers_clear_then(rc4_body(key, key_len, in, len, out));
 }

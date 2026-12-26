@@ -31,6 +31,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/overlap.h"
+#include "../core/registers.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -197,8 +198,8 @@ static void decrypt_block(uint16_t R[4], const uint16_t * K) {
   }
 }
 
-GSEC_Result gsec_rc2_encrypt(const void * key, size_t key_len,
-    uint32_t effective_bits, const void * in, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result rc2_encrypt_body(const void * key,
+    size_t key_len, uint32_t effective_bits, const void * in, void * out) {
   uint16_t K[64];
   uint16_t R[4];
 
@@ -214,8 +215,14 @@ GSEC_Result gsec_rc2_encrypt(const void * key, size_t key_len,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_rc2_decrypt(const void * key, size_t key_len,
+GSEC_Result gsec_rc2_encrypt(const void * key, size_t key_len,
     uint32_t effective_bits, const void * in, void * out) {
+  return registers_clear_then(
+      rc2_encrypt_body(key, key_len, effective_bits, in, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result rc2_decrypt_body(const void * key,
+    size_t key_len, uint32_t effective_bits, const void * in, void * out) {
   uint16_t K[64];
   uint16_t R[4];
 
@@ -229,6 +236,12 @@ GSEC_Result gsec_rc2_decrypt(const void * key, size_t key_len,
   gsec_wipe(K, sizeof K);
   gsec_wipe(R, sizeof R);
   return GSEC_OK;
+}
+
+GSEC_Result gsec_rc2_decrypt(const void * key, size_t key_len,
+    uint32_t effective_bits, const void * in, void * out) {
+  return registers_clear_then(
+      rc2_decrypt_body(key, key_len, effective_bits, in, out));
 }
 
 static GSEC_Result cbc(const void * key, size_t key_len, uint32_t effective_bits,
@@ -285,14 +298,28 @@ static GSEC_Result cbc(const void * key, size_t key_len, uint32_t effective_bits
   return GSEC_OK;
 }
 
+GSEC_OUT_OF_LINE static GSEC_Result rc2_cbc_encrypt_body(const void * key,
+    size_t key_len, uint32_t effective_bits, const void * iv, const void * in,
+    size_t len, void * out) {
+  return cbc(key, key_len, effective_bits, iv, in, len, out, 0);
+}
+
 GSEC_Result gsec_rc2_cbc_encrypt(const void * key, size_t key_len,
     uint32_t effective_bits, const void * iv, const void * in, size_t len,
     void * out) {
-  return cbc(key, key_len, effective_bits, iv, in, len, out, 0);
+  return registers_clear_then(
+      rc2_cbc_encrypt_body(key, key_len, effective_bits, iv, in, len, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result rc2_cbc_decrypt_body(const void * key,
+    size_t key_len, uint32_t effective_bits, const void * iv, const void * in,
+    size_t len, void * out) {
+  return cbc(key, key_len, effective_bits, iv, in, len, out, 1);
 }
 
 GSEC_Result gsec_rc2_cbc_decrypt(const void * key, size_t key_len,
     uint32_t effective_bits, const void * iv, const void * in, size_t len,
     void * out) {
-  return cbc(key, key_len, effective_bits, iv, in, len, out, 1);
+  return registers_clear_then(
+      rc2_cbc_decrypt_body(key, key_len, effective_bits, iv, in, len, out));
 }

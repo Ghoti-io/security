@@ -35,6 +35,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../core/registers.h"
+
 #define BLOCK_QWORDS 128u
 #define BLOCK_BYTES 1024u
 #define SYNC_POINTS 4u
@@ -445,11 +447,11 @@ static int fits_u32(size_t n) {
   return n <= UINT32_MAX;
 }
 
-GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
-    const void * password, size_t password_len, const void * salt,
-    size_t salt_len, const void * secret, size_t secret_len, const void * ad,
-    size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
-    void * tag, size_t tag_len, const GSEC_Limits * limits) {
+GSEC_OUT_OF_LINE static GSEC_Result argon2_version_body(uint32_t version,
+    uint32_t type, const void * password, size_t password_len,
+    const void * salt, size_t salt_len, const void * secret, size_t secret_len,
+    const void * ad, size_t ad_len, uint32_t memory_kib, uint32_t passes,
+    uint32_t lanes, void * tag, size_t tag_len, const GSEC_Limits * limits) {
   GSEC_Limits local;
   const GSEC_Allocator * alloc;
   Block * memory = NULL;
@@ -571,12 +573,32 @@ GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
   return result;
 }
 
+GSEC_Result gsec_argon2_version(uint32_t version, uint32_t type,
+    const void * password, size_t password_len, const void * salt,
+    size_t salt_len, const void * secret, size_t secret_len, const void * ad,
+    size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
+    void * tag, size_t tag_len, const GSEC_Limits * limits) {
+  return registers_clear_then(argon2_version_body(version, type, password,
+      password_len, salt, salt_len, secret, secret_len, ad, ad_len, memory_kib,
+      passes, lanes, tag, tag_len, limits));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result argon2_body(uint32_t type,
+    const void * password, size_t password_len, const void * salt,
+    size_t salt_len, const void * secret, size_t secret_len, const void * ad,
+    size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
+    void * tag, size_t tag_len, const GSEC_Limits * limits) {
+  return gsec_argon2_version(VERSION_13, type, password, password_len, salt,
+      salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, tag,
+      tag_len, limits);
+}
+
 GSEC_Result gsec_argon2(uint32_t type, const void * password,
     size_t password_len, const void * salt, size_t salt_len,
     const void * secret, size_t secret_len, const void * ad, size_t ad_len,
     uint32_t memory_kib, uint32_t passes, uint32_t lanes, void * tag,
     size_t tag_len, const GSEC_Limits * limits) {
-  return gsec_argon2_version(VERSION_13, type, password, password_len, salt,
+  return registers_clear_then(argon2_body(type, password, password_len, salt,
       salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, tag,
-      tag_len, limits);
+      tag_len, limits));
 }

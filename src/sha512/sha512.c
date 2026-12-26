@@ -36,6 +36,7 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
 
+#include "../core/registers.h"
 #include "sha512_rounds.h"
 
 #define GSEC_SHA512_MAGIC 0x53484135u
@@ -321,7 +322,8 @@ GSEC_Result gsec_sha512_256_init(GSEC_Sha512_256 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha512_update(GSEC_Sha512 * ctx, const void * data, size_t n) {
+GSEC_OUT_OF_LINE static GSEC_Result sha512_update_body(
+    GSEC_Sha512 * ctx, const void * data, size_t n) {
   GSEC_Result result;
 
   if (ctx == NULL || ctx->magic != GSEC_SHA512_MAGIC) {
@@ -335,7 +337,12 @@ GSEC_Result gsec_sha512_update(GSEC_Sha512 * ctx, const void * data, size_t n) {
   return result;
 }
 
-GSEC_Result gsec_sha384_update(GSEC_Sha384 * ctx, const void * data, size_t n) {
+GSEC_Result gsec_sha512_update(GSEC_Sha512 * ctx, const void * data, size_t n) {
+  return registers_clear_then(sha512_update_body(ctx, data, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha384_update_body(
+    GSEC_Sha384 * ctx, const void * data, size_t n) {
   GSEC_Result result;
 
   if (ctx == NULL || ctx->magic != GSEC_SHA384_MAGIC) {
@@ -349,8 +356,12 @@ GSEC_Result gsec_sha384_update(GSEC_Sha384 * ctx, const void * data, size_t n) {
   return result;
 }
 
-GSEC_Result gsec_sha512_256_update(GSEC_Sha512_256 * ctx, const void * data,
-    size_t n) {
+GSEC_Result gsec_sha384_update(GSEC_Sha384 * ctx, const void * data, size_t n) {
+  return registers_clear_then(sha384_update_body(ctx, data, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha512_256_update_body(
+    GSEC_Sha512_256 * ctx, const void * data, size_t n) {
   GSEC_Result result;
 
   if (ctx == NULL || ctx->magic != GSEC_SHA512_256_MAGIC) {
@@ -364,7 +375,13 @@ GSEC_Result gsec_sha512_256_update(GSEC_Sha512_256 * ctx, const void * data,
   return result;
 }
 
-GSEC_Result gsec_sha512_final(GSEC_Sha512 * ctx, unsigned char * out) {
+GSEC_Result gsec_sha512_256_update(
+    GSEC_Sha512_256 * ctx, const void * data, size_t n) {
+  return registers_clear_then(sha512_256_update_body(ctx, data, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha512_final_body(
+    GSEC_Sha512 * ctx, unsigned char * out) {
   if (ctx == NULL || ctx->magic != GSEC_SHA512_MAGIC) {
     return GSEC_ERR_INVALID;
   }
@@ -377,7 +394,12 @@ GSEC_Result gsec_sha512_final(GSEC_Sha512 * ctx, unsigned char * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha384_final(GSEC_Sha384 * ctx, unsigned char * out) {
+GSEC_Result gsec_sha512_final(GSEC_Sha512 * ctx, unsigned char * out) {
+  return registers_clear_then(sha512_final_body(ctx, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha384_final_body(
+    GSEC_Sha384 * ctx, unsigned char * out) {
   if (ctx == NULL || ctx->magic != GSEC_SHA384_MAGIC) {
     return GSEC_ERR_INVALID;
   }
@@ -390,7 +412,12 @@ GSEC_Result gsec_sha384_final(GSEC_Sha384 * ctx, unsigned char * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha512_256_final(GSEC_Sha512_256 * ctx, unsigned char * out) {
+GSEC_Result gsec_sha384_final(GSEC_Sha384 * ctx, unsigned char * out) {
+  return registers_clear_then(sha384_final_body(ctx, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha512_256_final_body(
+    GSEC_Sha512_256 * ctx, unsigned char * out) {
   if (ctx == NULL || ctx->magic != GSEC_SHA512_256_MAGIC) {
     return GSEC_ERR_INVALID;
   }
@@ -403,7 +430,12 @@ GSEC_Result gsec_sha512_256_final(GSEC_Sha512_256 * ctx, unsigned char * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_sha512(const void * data, size_t n, unsigned char * out) {
+GSEC_Result gsec_sha512_256_final(GSEC_Sha512_256 * ctx, unsigned char * out) {
+  return registers_clear_then(sha512_256_final_body(ctx, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha512_body(
+    const void * data, size_t n, unsigned char * out) {
   GSEC_Sha512 ctx;
   GSEC_Result result;
 
@@ -423,7 +455,12 @@ GSEC_Result gsec_sha512(const void * data, size_t n, unsigned char * out) {
   return result;
 }
 
-GSEC_Result gsec_sha384(const void * data, size_t n, unsigned char * out) {
+GSEC_Result gsec_sha512(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(sha512_body(data, n, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha384_body(
+    const void * data, size_t n, unsigned char * out) {
   GSEC_Sha384 ctx;
   GSEC_Result result;
 
@@ -443,7 +480,12 @@ GSEC_Result gsec_sha384(const void * data, size_t n, unsigned char * out) {
   return result;
 }
 
-GSEC_Result gsec_sha512_256(const void * data, size_t n, unsigned char * out) {
+GSEC_Result gsec_sha384(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(sha384_body(data, n, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result sha512_256_body(
+    const void * data, size_t n, unsigned char * out) {
   GSEC_Sha512_256 ctx;
   GSEC_Result result;
 
@@ -461,4 +503,8 @@ GSEC_Result gsec_sha512_256(const void * data, size_t n, unsigned char * out) {
     gsec_wipe(&ctx, sizeof ctx);
   }
   return result;
+}
+
+GSEC_Result gsec_sha512_256(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(sha512_256_body(data, n, out));
 }

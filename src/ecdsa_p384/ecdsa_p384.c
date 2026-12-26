@@ -35,9 +35,10 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha384.h>
 
-#include "../ecdsa/rfc6979.h"
 #include "../core/burn_probe.h"
+#include "../core/registers.h"
 #include "../ec/burn.h"
+#include "../ecdsa/rfc6979.h"
 #include "../p384/p384_point.h"
 #include "../p384/p384_vartime.h"
 #include "../p384/sc_p384.h"
@@ -97,11 +98,16 @@ static GSEC_Result public_body(const void * scalar, void * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p384_public_body(
+    const void * scalar, void * out) {
   GSEC_Result result = public_body(scalar, out);
 
   p384_burn();
   return result;
+}
+
+GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
+  return registers_clear_then(ecdsa_p384_public_body(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -140,11 +146,16 @@ static GSEC_Result keygen_body(void * scalar, void * out) {
   return result;
 }
 
-GSEC_Result gsec_ecdsa_p384_keygen(void * scalar, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p384_keygen_body(
+    void * scalar, void * out) {
   GSEC_Result result = keygen_body(scalar, out);
 
   p384_burn();
   return result;
+}
+
+GSEC_Result gsec_ecdsa_p384_keygen(void * scalar, void * out) {
+  return registers_clear_then(ecdsa_p384_keygen_body(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -247,16 +258,23 @@ static GSEC_Result sign_digest_body(const void * scalar, uint32_t hash,
   return result;
 }
 
-GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
-    const void * digest, size_t digest_len, void * sig) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p384_sign_digest_body(
+    const void * scalar, uint32_t hash, const void * digest, size_t digest_len,
+    void * sig) {
   GSEC_Result result = sign_digest_body(scalar, hash, digest, digest_len, sig);
 
   p384_burn();
   return result;
 }
 
-GSEC_Result gsec_ecdsa_p384_sign(const void * scalar, const void * msg,
-    size_t msg_len, void * sig) {
+GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
+    const void * digest, size_t digest_len, void * sig) {
+  return registers_clear_then(
+      ecdsa_p384_sign_digest_body(scalar, hash, digest, digest_len, sig));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p384_sign_body(
+    const void * scalar, const void * msg, size_t msg_len, void * sig) {
   unsigned char digest[GSEC_SHA384_DIGEST_LEN];
   GSEC_Result result;
 
@@ -272,6 +290,11 @@ GSEC_Result gsec_ecdsa_p384_sign(const void * scalar, const void * msg,
   }
   gsec_wipe(digest, sizeof digest);
   return result;
+}
+
+GSEC_Result gsec_ecdsa_p384_sign(
+    const void * scalar, const void * msg, size_t msg_len, void * sig) {
+  return registers_clear_then(ecdsa_p384_sign_body(scalar, msg, msg_len, sig));
 }
 
 /* Everything here is public. */

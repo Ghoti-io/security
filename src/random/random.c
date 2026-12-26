@@ -55,6 +55,8 @@
 #include <sys/random.h>
 #endif
 
+#include "../core/registers.h"
+
 static GSEC_Result wipe_out(void * out, size_t n) {
   if (out == NULL || n == 0) {
     return GSEC_OK;
@@ -62,8 +64,8 @@ static GSEC_Result wipe_out(void * out, size_t n) {
   return gsec_wipe(out, n);
 }
 
-GSEC_Result gsec_random_bytes(void * out, size_t n,
-    const GSEC_Limits * limits) {
+GSEC_OUT_OF_LINE static GSEC_Result random_bytes_body(
+    void * out, size_t n, const GSEC_Limits * limits) {
   GSEC_Limits local;
   const GSEC_Limits * caps;
   unsigned char * p;
@@ -146,6 +148,11 @@ GSEC_Result gsec_random_bytes(void * out, size_t n,
   }
 #endif
   return GSEC_OK;
+}
+
+GSEC_Result gsec_random_bytes(
+    void * out, size_t n, const GSEC_Limits * limits) {
+  return registers_clear_then(random_bytes_body(out, n, limits));
 }
 
 

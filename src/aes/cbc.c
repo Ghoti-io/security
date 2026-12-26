@@ -32,6 +32,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/overlap.h"
+#include "../core/registers.h"
 #include "aes_batch.h"
 #include "aes_impl.h"
 
@@ -69,8 +70,8 @@ static GSEC_Result check(const void * key, size_t key_len, const void * iv,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_cbc_encrypt(const void * key, size_t key_len,
-    const void * iv, const void * in, size_t len, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_encrypt_body(const void * key,
+    size_t key_len, const void * iv, const void * in, size_t len, void * out) {
   GSEC_Aes ctx;
   const unsigned char * src;
   unsigned char * dst;
@@ -107,8 +108,14 @@ GSEC_Result gsec_aes_cbc_encrypt(const void * key, size_t key_len,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_cbc_decrypt(const void * key, size_t key_len,
+GSEC_Result gsec_aes_cbc_encrypt(const void * key, size_t key_len,
     const void * iv, const void * in, size_t len, void * out) {
+  return registers_clear_then(
+      aes_cbc_encrypt_body(key, key_len, iv, in, len, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_decrypt_body(const void * key,
+    size_t key_len, const void * iv, const void * in, size_t len, void * out) {
   GSEC_Aes ctx;
   const unsigned char * src;
   unsigned char * dst;
@@ -162,4 +169,10 @@ GSEC_Result gsec_aes_cbc_decrypt(const void * key, size_t key_len,
   gsec_wipe(plain, sizeof plain);
   aes_scrub_stack();
   return GSEC_OK;
+}
+
+GSEC_Result gsec_aes_cbc_decrypt(const void * key, size_t key_len,
+    const void * iv, const void * in, size_t len, void * out) {
+  return registers_clear_then(
+      aes_cbc_decrypt_body(key, key_len, iv, in, len, out));
 }

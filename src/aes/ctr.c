@@ -33,6 +33,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/overlap.h"
+#include "../core/registers.h"
 #include "aes_batch.h"
 #include "aes_impl.h"
 
@@ -106,8 +107,9 @@ static GSEC_Result run(GSEC_Aes_Ctr * ctx, const unsigned char * src,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_ctr_init(GSEC_Aes_Ctr * ctx, const void * key,
-    size_t key_len, const void * counter, uint32_t direction) {
+GSEC_OUT_OF_LINE static GSEC_Result aes_ctr_init_body(GSEC_Aes_Ctr * ctx,
+    const void * key, size_t key_len, const void * counter,
+    uint32_t direction) {
   GSEC_Result result;
 
   if (ctx == NULL) {
@@ -130,8 +132,14 @@ GSEC_Result gsec_aes_ctr_init(GSEC_Aes_Ctr * ctx, const void * key,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_ctr_update(GSEC_Aes_Ctr * ctx, const void * in, void * out,
-    size_t n) {
+GSEC_Result gsec_aes_ctr_init(GSEC_Aes_Ctr * ctx, const void * key,
+    size_t key_len, const void * counter, uint32_t direction) {
+  return registers_clear_then(
+      aes_ctr_init_body(ctx, key, key_len, counter, direction));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_ctr_update_body(
+    GSEC_Aes_Ctr * ctx, const void * in, void * out, size_t n) {
   const unsigned char * src;
   unsigned char * dst;
 
@@ -186,8 +194,14 @@ GSEC_Result gsec_aes_ctr_update(GSEC_Aes_Ctr * ctx, const void * in, void * out,
   return GSEC_OK;
 }
 
-GSEC_Result gsec_aes_ctr(const void * key, size_t key_len, const void * counter,
-    uint32_t direction, const void * in, void * out, size_t n) {
+GSEC_Result gsec_aes_ctr_update(
+    GSEC_Aes_Ctr * ctx, const void * in, void * out, size_t n) {
+  return registers_clear_then(aes_ctr_update_body(ctx, in, out, n));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result aes_ctr_body(const void * key,
+    size_t key_len, const void * counter, uint32_t direction, const void * in,
+    void * out, size_t n) {
   GSEC_Aes_Ctr ctx;
   GSEC_Result result;
 
@@ -198,6 +212,12 @@ GSEC_Result gsec_aes_ctr(const void * key, size_t key_len, const void * counter,
   result = gsec_aes_ctr_update(&ctx, in, out, n);
   gsec_wipe(&ctx, sizeof ctx);
   return result;
+}
+
+GSEC_Result gsec_aes_ctr(const void * key, size_t key_len, const void * counter,
+    uint32_t direction, const void * in, void * out, size_t n) {
+  return registers_clear_then(
+      aes_ctr_body(key, key_len, counter, direction, in, out, n));
 }
 
 GSEC_Result gsec_aes_ctr_wipe(GSEC_Aes_Ctr * ctx) {

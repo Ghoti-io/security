@@ -35,6 +35,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/burn_probe.h"
+#include "../core/registers.h"
 #include "../ec/burn.h"
 #include "../p256/p256_point.h"
 #include "../p256/sc_p256.h"
@@ -65,12 +66,22 @@ static int scalar_ok(const unsigned char in[GSEC_P256_LEN]) {
   return ok;
 }
 
-GSEC_Result gsec_ecdh_p256_public(const void * scalar, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p256_public_body(
+    const void * scalar, void * out) {
   return gsec_ecdsa_p256_public(scalar, out);
 }
 
-GSEC_Result gsec_ecdh_p256_keygen(void * scalar, void * out) {
+GSEC_Result gsec_ecdh_p256_public(const void * scalar, void * out) {
+  return registers_clear_then(ecdh_p256_public_body(scalar, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p256_keygen_body(
+    void * scalar, void * out) {
   return gsec_ecdsa_p256_keygen(scalar, out);
+}
+
+GSEC_Result gsec_ecdh_p256_keygen(void * scalar, void * out) {
+  return registers_clear_then(ecdh_p256_keygen_body(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -108,9 +119,14 @@ static GSEC_Result ecdh_body(const void * scalar, const void * peer, void * out)
   return result;
 }
 
-GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p256_body(
+    const void * scalar, const void * peer, void * out) {
   GSEC_Result result = ecdh_body(scalar, peer, out);
 
   p256_burn();
   return result;
+}
+
+GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer, void * out) {
+  return registers_clear_then(ecdh_p256_body(scalar, peer, out));
 }

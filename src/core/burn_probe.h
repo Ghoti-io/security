@@ -42,11 +42,7 @@
 #include <ghoti.io/security/macros.h>
 #include <ghoti.io/security/secret.h>
 
-#if defined(__GNUC__) || defined(__clang__)
-#define GSEC_OUT_OF_LINE __attribute__((noinline))
-#else
-#define GSEC_OUT_OF_LINE
-#endif
+#include "registers.h"
 
 #ifdef GSEC_BURN_PROBE
 

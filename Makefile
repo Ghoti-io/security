@@ -278,7 +278,8 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
-	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth
+	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
+	check-registers
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -397,7 +398,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -628,7 +629,7 @@ check-analyzer: ## Fail if cppcheck reports anything, or stops reporting a plant
 		exit 1; \
 	fi; \
 	out=$$(cppcheck --enable=warning,portability --inline-suppr --std=c17 \
-		--quiet -I include -I $(BUILD_DIR)/generated src/ 2>&1 \
+		--max-configs=64 --quiet -I include -I $(BUILD_DIR)/generated src/ 2>&1 \
 		| grep -vE 'normalCheckLevelMaxBranches|^\^$$|^$$'); \
 	if [ -n "$$out" ]; then \
 		printf 'check-analyzer: cppcheck reports:\n%s\n' "$$out" >&2; \
@@ -1161,6 +1162,53 @@ ifeq ($(OS_NAME), Linux)
 	fi
 else
 	@printf 'check-burn-depth: skipped (Linux only)\n'
+endif
+
+# No register may still hold anything when a function that handles a secret
+# returns. tests/unit/test_registers.cpp asks it of every such function in the
+# build `make test` runs; this asks each compiler at each level, holds the list
+# of public functions to that test, and builds the library with the clear left
+# out to require that every test then fails.
+REGISTER_LEVELS := O0 O1 O2 O3 Og Os
+# The tests in test_registers.cpp that call the library.
+REGISTER_TESTS := 10
+
+# Build the register test in a tree of its own with one compiler and level and
+# run it, leaving its exit status in $$status. $(1) names the build and $(2)
+# adds to EXTRA_CFLAGS.
+define registers_run
+dir=./build/$(BUILD)-registers-$$name-$$level$(1); \
+$(MAKE) --no-print-directory BUILD_DIR=$$dir CC="$$cc" CXX="$$cxx" \
+	EXTRA_CFLAGS="-$$level -g0 $(2)" TEST_GATES= \
+	$$dir/apps/testRegisters$(EXE_EXTENSION) > /dev/null || exit 1; \
+status=0; LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
+	$$dir/apps/testRegisters$(EXE_EXTENSION) > $$dir/registers.log 2>&1 || status=$$?
+endef
+
+check-registers: ## Fail when a function that handles a secret leaves a register uncleared
+	@python3 tools/check-registers.py
+ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-registers)
+	@for cc in $(GATE_COMPILERS); do \
+	$(call need_compiler,check-registers,$$cc); \
+	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+	name=$$(basename $$cc); \
+	for level in $(REGISTER_LEVELS); do \
+		$(call registers_run,,); \
+		[ $$status -eq 0 ] && ! grep -q SKIPPED $$dir/registers.log \
+			|| { cat $$dir/registers.log; printf 'check-registers: registers not cleared, or not checked, with %s at -%s\n' $$cc $$level >&2; exit 1; }; \
+		printf 'check-registers: cleared with %s at -%s: %s\n' $$cc $$level \
+			"$$(sed -n 's/^registers: //p' $$dir/registers.log)"; \
+	done; \
+	level=O2; \
+	$(call registers_run,-unclear,-DGSEC_NO_REGISTER_CLEAR); \
+	failed=$$(grep -c '^\[  FAILED  \] Registers\.[A-Za-z0-9]* ([0-9]* ms)' $$dir/registers.log); \
+	[ $$status -ne 0 ] && [ $$failed -eq $(REGISTER_TESTS) ] \
+		|| { cat $$dir/registers.log; printf 'check-registers: with the clear left out, %s of $(REGISTER_TESTS) tests failed with %s, so the test cannot see that it is missing\n' $$failed $$cc >&2; exit 1; }; \
+	printf 'check-registers: with the clear left out, all $(REGISTER_TESTS) tests fail with %s\n' $$cc; \
+	done
+else
+	@printf 'check-registers: SKIPPED the other compilers, levels and the control (Linux only); make test runs the register test in this build\n'
 endif
 
 # A caller who asks for -flto still gets an archive of plain machine code, and

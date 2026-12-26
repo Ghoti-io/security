@@ -35,6 +35,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/burn_probe.h"
+#include "../core/registers.h"
 #include "../ec/burn.h"
 #include "../p384/p384_point.h"
 #include "../p384/sc_p384.h"
@@ -65,12 +66,22 @@ static int scalar_ok(const unsigned char in[GSEC_P384_LEN]) {
   return ok;
 }
 
-GSEC_Result gsec_ecdh_p384_public(const void * scalar, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p384_public_body(
+    const void * scalar, void * out) {
   return gsec_ecdsa_p384_public(scalar, out);
 }
 
-GSEC_Result gsec_ecdh_p384_keygen(void * scalar, void * out) {
+GSEC_Result gsec_ecdh_p384_public(const void * scalar, void * out) {
+  return registers_clear_then(ecdh_p384_public_body(scalar, out));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p384_keygen_body(
+    void * scalar, void * out) {
   return gsec_ecdsa_p384_keygen(scalar, out);
+}
+
+GSEC_Result gsec_ecdh_p384_keygen(void * scalar, void * out) {
+  return registers_clear_then(ecdh_p384_keygen_body(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -108,9 +119,14 @@ static GSEC_Result ecdh_body(const void * scalar, const void * peer, void * out)
   return result;
 }
 
-GSEC_Result gsec_ecdh_p384(const void * scalar, const void * peer, void * out) {
+GSEC_OUT_OF_LINE static GSEC_Result ecdh_p384_body(
+    const void * scalar, const void * peer, void * out) {
   GSEC_Result result = ecdh_body(scalar, peer, out);
 
   p384_burn();
   return result;
+}
+
+GSEC_Result gsec_ecdh_p384(const void * scalar, const void * peer, void * out) {
+  return registers_clear_then(ecdh_p384_body(scalar, peer, out));
 }
