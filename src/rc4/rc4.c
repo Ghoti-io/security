@@ -33,6 +33,7 @@
 
 #include "../core/overlap.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 GSEC_OUT_OF_LINE static GSEC_Result rc4_body(
     const void * key, size_t key_len, const void * in, size_t len, void * out) {
@@ -91,5 +92,6 @@ GSEC_OUT_OF_LINE static GSEC_Result rc4_body(
 
 GSEC_Result gsec_rc4(
     const void * key, size_t key_len, const void * in, size_t len, void * out) {
-  return registers_clear_then(rc4_body(key, key_len, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(rc4_body(key, key_len, in, len, out)));
 }

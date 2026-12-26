@@ -36,6 +36,7 @@
 #if defined(__linux__)
 
 #include "stack_scan.h"
+#include "symmetric_calls.h"
 #include "../vec_reader.h"
 
 namespace {
@@ -399,6 +400,23 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
   gsec_rsa_private_key_free(key);
 }
 
+/* Every call of the symmetric table clears once. */
+void symmetric(gsectest::ScanStack & stack) {
+  static gsectest::SymmetricState state;
+  const auto calls = gsectest::symmetric_calls(state);
+  ASSERT_GT(calls.size(), 150u);
+  for (const gsectest::SymmetricCall & call : calls) {
+    call.setup(0);
+    measure(stack, call.name, call.call,
+        call.expect == gsectest::Expect::ok ? Expect::ok : Expect::refused,
+        call.clears);
+    if (::testing::Test::HasFatalFailure()) {
+      break;
+    }
+  }
+  aes_impl_force(AES_IMPL_AUTO);
+}
+
 }  // namespace
 
 #define DEPTH_TEST(name, body)                                                \
@@ -417,6 +435,7 @@ DEPTH_TEST(Mlkem, mlkem_512(stack); mlkem_768(stack); mlkem_1024(stack))
 DEPTH_TEST(Mldsa, mldsa_44(stack); mldsa_65(stack); mldsa_87(stack))
 DEPTH_TEST(Slhdsa, slhdsa(stack))
 DEPTH_TEST(Rsa, rsa(stack, "balanced-2048"); rsa(stack, "p-shorter"))
+DEPTH_TEST(Symmetric, symmetric(stack))
 
 #else
 

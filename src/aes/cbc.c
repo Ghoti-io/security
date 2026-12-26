@@ -31,8 +31,10 @@
 #include <ghoti.io/security/aes_cbc.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
 #include "../core/overlap.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 #include "aes_batch.h"
 #include "aes_impl.h"
 
@@ -85,7 +87,7 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_encrypt_body(const void * key,
   if (result != GSEC_OK || len == 0) {
     return result;
   }
-  result = gsec_aes_encrypt_init(&ctx, key, key_len);
+  result = aes_encrypt_init_body(&ctx, key, key_len);
   if (result != GSEC_OK) {
     return result;
   }
@@ -104,14 +106,14 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_encrypt_body(const void * key,
   gsec_wipe(&ctx, sizeof ctx);
   gsec_wipe(prev, sizeof prev);
   gsec_wipe(block, sizeof block);
-  aes_scrub_stack();
   return GSEC_OK;
 }
 
 GSEC_Result gsec_aes_cbc_encrypt(const void * key, size_t key_len,
     const void * iv, const void * in, size_t len, void * out) {
   return registers_clear_then(
-      aes_cbc_encrypt_body(key, key_len, iv, in, len, out));
+      stack_clear_aes_then(
+          aes_cbc_encrypt_body(key, key_len, iv, in, len, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_decrypt_body(const void * key,
@@ -130,7 +132,7 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_decrypt_body(const void * key,
   if (result != GSEC_OK || len == 0) {
     return result;
   }
-  result = gsec_aes_encrypt_init(&ctx, key, key_len);
+  result = aes_encrypt_init_body(&ctx, key, key_len);
   if (result != GSEC_OK) {
     return result;
   }
@@ -167,12 +169,12 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_cbc_decrypt_body(const void * key,
   gsec_wipe(prev, sizeof prev);
   gsec_wipe(cipher, sizeof cipher);
   gsec_wipe(plain, sizeof plain);
-  aes_scrub_stack();
   return GSEC_OK;
 }
 
 GSEC_Result gsec_aes_cbc_decrypt(const void * key, size_t key_len,
     const void * iv, const void * in, size_t len, void * out) {
   return registers_clear_then(
-      aes_cbc_decrypt_body(key, key_len, iv, in, len, out));
+      stack_clear_aes_then(
+          aes_cbc_decrypt_body(key, key_len, iv, in, len, out)));
 }

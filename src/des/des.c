@@ -33,6 +33,7 @@
 
 #include "../core/overlap.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 #include <stdint.h>
 
@@ -239,7 +240,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_encrypt_body(
 }
 
 GSEC_Result gsec_des_encrypt(const void * key, const void * in, void * out) {
-  return registers_clear_then(des_encrypt_body(key, in, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_encrypt_body(key, in, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_decrypt_body(
@@ -253,7 +255,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_decrypt_body(
 }
 
 GSEC_Result gsec_des_decrypt(const void * key, const void * in, void * out) {
-  return registers_clear_then(des_decrypt_body(key, in, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_decrypt_body(key, in, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede2_encrypt_body(
@@ -274,7 +277,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede2_encrypt_body(
 
 GSEC_Result gsec_des_ede2_encrypt(
     const void * key, const void * in, void * out) {
-  return registers_clear_then(des_ede2_encrypt_body(key, in, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_ede2_encrypt_body(key, in, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede2_decrypt_body(
@@ -295,7 +299,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede2_decrypt_body(
 
 GSEC_Result gsec_des_ede2_decrypt(
     const void * key, const void * in, void * out) {
-  return registers_clear_then(des_ede2_decrypt_body(key, in, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_ede2_decrypt_body(key, in, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede3_encrypt_body(
@@ -316,7 +321,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede3_encrypt_body(
 
 GSEC_Result gsec_des_ede3_encrypt(
     const void * key, const void * in, void * out) {
-  return registers_clear_then(des_ede3_encrypt_body(key, in, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_ede3_encrypt_body(key, in, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede3_decrypt_body(
@@ -337,21 +343,22 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede3_decrypt_body(
 
 GSEC_Result gsec_des_ede3_decrypt(
     const void * key, const void * in, void * out) {
-  return registers_clear_then(des_ede3_decrypt_body(key, in, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_ede3_decrypt_body(key, in, out)));
 }
 
 static GSEC_Result cipher_block(const void * key, const unsigned char * in,
     unsigned char * out, int keys, int decrypt) {
   if (keys == 3) {
-    return decrypt ? gsec_des_ede3_decrypt(key, in, out)
-        : gsec_des_ede3_encrypt(key, in, out);
+    return decrypt ? des_ede3_decrypt_body(key, in, out)
+        : des_ede3_encrypt_body(key, in, out);
   }
   if (keys == 2) {
-    return decrypt ? gsec_des_ede2_decrypt(key, in, out)
-        : gsec_des_ede2_encrypt(key, in, out);
+    return decrypt ? des_ede2_decrypt_body(key, in, out)
+        : des_ede2_encrypt_body(key, in, out);
   }
-  return decrypt ? gsec_des_decrypt(key, in, out)
-      : gsec_des_encrypt(key, in, out);
+  return decrypt ? des_decrypt_body(key, in, out)
+      : des_encrypt_body(key, in, out);
 }
 
 static GSEC_Result cbc(const void * key, size_t key_len, const void * iv,
@@ -418,7 +425,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_cbc_encrypt_body(const void * key,
 
 GSEC_Result gsec_des_cbc_encrypt(const void * key, const void * iv,
     const void * in, size_t len, void * out) {
-  return registers_clear_then(des_cbc_encrypt_body(key, iv, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_cbc_encrypt_body(key, iv, in, len, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_cbc_decrypt_body(const void * key,
@@ -428,7 +436,8 @@ GSEC_OUT_OF_LINE static GSEC_Result des_cbc_decrypt_body(const void * key,
 
 GSEC_Result gsec_des_cbc_decrypt(const void * key, const void * iv,
     const void * in, size_t len, void * out) {
-  return registers_clear_then(des_cbc_decrypt_body(key, iv, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(des_cbc_decrypt_body(key, iv, in, len, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede2_cbc_encrypt_body(const void * key,
@@ -438,7 +447,9 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede2_cbc_encrypt_body(const void * key,
 
 GSEC_Result gsec_des_ede2_cbc_encrypt(const void * key, const void * iv,
     const void * in, size_t len, void * out) {
-  return registers_clear_then(des_ede2_cbc_encrypt_body(key, iv, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(
+          des_ede2_cbc_encrypt_body(key, iv, in, len, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede2_cbc_decrypt_body(const void * key,
@@ -448,7 +459,9 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede2_cbc_decrypt_body(const void * key,
 
 GSEC_Result gsec_des_ede2_cbc_decrypt(const void * key, const void * iv,
     const void * in, size_t len, void * out) {
-  return registers_clear_then(des_ede2_cbc_decrypt_body(key, iv, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(
+          des_ede2_cbc_decrypt_body(key, iv, in, len, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede3_cbc_encrypt_body(const void * key,
@@ -458,7 +471,9 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede3_cbc_encrypt_body(const void * key,
 
 GSEC_Result gsec_des_ede3_cbc_encrypt(const void * key, const void * iv,
     const void * in, size_t len, void * out) {
-  return registers_clear_then(des_ede3_cbc_encrypt_body(key, iv, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(
+          des_ede3_cbc_encrypt_body(key, iv, in, len, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result des_ede3_cbc_decrypt_body(const void * key,
@@ -468,5 +483,7 @@ GSEC_OUT_OF_LINE static GSEC_Result des_ede3_cbc_decrypt_body(const void * key,
 
 GSEC_Result gsec_des_ede3_cbc_decrypt(const void * key, const void * iv,
     const void * in, size_t len, void * out) {
-  return registers_clear_then(des_ede3_cbc_decrypt_body(key, iv, in, len, out));
+  return registers_clear_then(
+      stack_clear_cipher_then(
+          des_ede3_cbc_decrypt_body(key, iv, in, len, out)));
 }

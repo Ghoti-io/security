@@ -279,7 +279,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
-	check-registers
+	check-registers check-stack-clear
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -398,7 +398,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers check-stack-clear
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1075,7 +1075,8 @@ need_gate_compilers = [ -n "$(strip $(GATE_COMPILERS))" ] || { \
 # runs the scans there.
 STACK_LEVELS := O0 O1 O3 Og Os
 STACK_SCAN_FILTER := *LeftOnTheStack*
-STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack testCurve25519_stack
+STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack testCurve25519_stack \
+	testSymmetric_stack
 
 check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)
@@ -1102,17 +1103,17 @@ else
 	@printf 'check-stack-levels: skipped (Linux only)\n'
 endif
 
-# Each clear of the stack reaches past everything the private-key call used.
+# Each clear of the stack reaches past everything its call used.
 # The scans above look for secrets they can name; this asks whether there was
 # anywhere left for one to be. In a build with GSEC_BURN_PROBE a clear reports
 # how far it would have written instead, and tests/unit/test_burn_depth.cpp
-# holds every private-key call to it, with a kilobyte to spare. Which compiler
+# holds every call that handles a secret to it, with a kilobyte to spare. Which compiler
 # and level builds the deepest frames differs from function to function, so
 # all of them are asked.
 BURN_LEVELS := O0 O1 O2 O3 Og Os
 # The calls whose code differs without a 128-bit product: the other arm of the
-# curves' field arithmetic, and RSA on 32-bit limbs.
-BURN_PORTABLE_FILTER := BurnDepth.Curves:BurnDepth.Rsa
+# curves' field arithmetic, and RSA, encryption included, on 32-bit limbs.
+BURN_PORTABLE_FILTER := BurnDepth.Curves:BurnDepth.Rsa:BurnDepth.Symmetric
 
 # Build the depth test in a tree of its own with one compiler and level, run
 # it, and require that every test in it ran. $(1) names the build, $(2) adds to
@@ -1129,11 +1130,11 @@ GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
 	|| { grep -v '^depth ' $$dir/burn.log; exit 1; }; \
 grep -q '\[  PASSED  \] $(4) tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
 	|| { cat $$dir/burn.log; printf 'check-burn-depth: the calls were not all measured with %s at -%s $(2)\n' $$cc $$level >&2; exit 1; }; \
-printf 'check-burn-depth: %s private-key calls within their clears with %s at -%s $(2)\n' \
+printf 'check-burn-depth: %s calls within their clears with %s at -%s $(2)\n' \
 	$$(grep -c '^depth ' $$dir/burn.log) $$cc $$level
 endef
 
-check-burn-depth: ## Fail when a private-key call goes deeper than it clears
+check-burn-depth: ## Fail when a call that handles a secret goes deeper than it clears
 ifeq ($(OS_NAME), Linux)
 	@$(call need_gate_compilers,check-burn-depth)
 	@for cc in $(GATE_COMPILERS); do \
@@ -1141,8 +1142,8 @@ ifeq ($(OS_NAME), Linux)
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
 	name=$$(basename $$cc); \
 	for level in $(BURN_LEVELS); do \
-		$(call burn_depth_run,,,*,7); \
-		$(call burn_depth_run,-portable,-DGSEC_NO_INT128,$(BURN_PORTABLE_FILTER),2); \
+		$(call burn_depth_run,,,*,8); \
+		$(call burn_depth_run,-portable,-DGSEC_NO_INT128,$(BURN_PORTABLE_FILTER),3); \
 	done; \
 	done
 # A 32-bit build needs compilers that take -m32, and a 32-bit cutil and gtest
@@ -1155,13 +1156,39 @@ ifeq ($(OS_NAME), Linux)
 		&& $(CXX) -m32 $(CXXFLAGS) $(BUILD_DIR)/m32-probe.cpp -o $(BUILD_DIR)/m32-probe-gtest $(LDFLAGS) $(TESTFLAGS) $(CUTIL_LIBS) >> $(BUILD_DIR)/m32-probe.log 2>&1; then \
 		cc='$(CC) -m32'; cxx='$(CXX) -m32'; name=m32; \
 		for level in $(BURN_LEVELS); do \
-			$(call burn_depth_run,,,*,7); \
+			$(call burn_depth_run,,,*,8); \
 		done; \
 	else \
 		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build a gtest program against cutil here, so 32-bit frames are NOT measured\n' '$(CC)'; \
 	fi
 else
 	@printf 'check-burn-depth: skipped (Linux only)\n'
+endif
+
+# The scan of what the symmetric calls leave has to fail against a library that
+# clears no stack, or its passing means nothing. `make test` runs it against
+# the library that does, and check-stack-levels at each level.
+check-stack-clear: ## Fail if the symmetric stack scan passes a library that clears nothing
+ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-stack-clear)
+	@for cc in $(GATE_COMPILERS); do \
+	$(call need_compiler,check-stack-clear,$$cc); \
+	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+	dir=./build/$(BUILD)-unclear-$$(basename $$cc); \
+	$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
+		EXTRA_CFLAGS=-DGSEC_NO_STACK_CLEAR TEST_GATES= \
+		$$dir/apps/testSymmetric_stack$(EXE_EXTENSION) > /dev/null || exit 1; \
+	if LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/testSymmetric_stack$(EXE_EXTENSION) \
+		> $$dir/unclear.log 2>&1; then \
+		printf 'check-stack-clear: the scan passed a library built by %s that clears nothing\n' $$cc >&2; exit 1; \
+	fi; \
+	grep -q '^left ' $$dir/unclear.log \
+		|| { cat $$dir/unclear.log; printf 'check-stack-clear: the scan failed for another reason with %s\n' $$cc >&2; exit 1; }; \
+	printf 'check-stack-clear: without the clears the scan finds what %s calls leave, built by %s\n' \
+		$$(grep -c '^left ' $$dir/unclear.log) $$cc; \
+	done
+else
+	@printf 'check-stack-clear: skipped (Linux only)\n'
 endif
 
 # No register may still hold anything when a function that handles a secret

@@ -32,7 +32,9 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha1.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 #define GSEC_SHA1_MAGIC 0x53484131u
 
@@ -137,7 +139,7 @@ GSEC_Result gsec_sha1_init(GSEC_Sha1 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result sha1_update_body(
+GSEC_OUT_OF_LINE GSEC_Result sha1_update_body(
     GSEC_Sha1 * ctx, const void * data, size_t n) {
   const unsigned char * p;
   uint64_t add;
@@ -188,10 +190,11 @@ GSEC_OUT_OF_LINE static GSEC_Result sha1_update_body(
 }
 
 GSEC_Result gsec_sha1_update(GSEC_Sha1 * ctx, const void * data, size_t n) {
-  return registers_clear_then(sha1_update_body(ctx, data, n));
+  return registers_clear_then(
+      stack_clear_hash_then(sha1_update_body(ctx, data, n)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result sha1_final_body(
+GSEC_OUT_OF_LINE GSEC_Result sha1_final_body(
     GSEC_Sha1 * ctx, unsigned char * out) {
   unsigned i;
 
@@ -224,10 +227,11 @@ GSEC_OUT_OF_LINE static GSEC_Result sha1_final_body(
 }
 
 GSEC_Result gsec_sha1_final(GSEC_Sha1 * ctx, unsigned char * out) {
-  return registers_clear_then(sha1_final_body(ctx, out));
+  return registers_clear_then(
+      stack_clear_hash_then(sha1_final_body(ctx, out)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result sha1_body(
+GSEC_OUT_OF_LINE GSEC_Result sha1_body(
     const void * data, size_t n, unsigned char * out) {
   GSEC_Sha1 ctx;
   GSEC_Result result;
@@ -236,12 +240,12 @@ GSEC_OUT_OF_LINE static GSEC_Result sha1_body(
   if (result != GSEC_OK) {
     return result;
   }
-  result = gsec_sha1_update(&ctx, data, n);
+  result = sha1_update_body(&ctx, data, n);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
     return result;
   }
-  result = gsec_sha1_final(&ctx, out);
+  result = sha1_final_body(&ctx, out);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
   }
@@ -249,5 +253,6 @@ GSEC_OUT_OF_LINE static GSEC_Result sha1_body(
 }
 
 GSEC_Result gsec_sha1(const void * data, size_t n, unsigned char * out) {
-  return registers_clear_then(sha1_body(data, n, out));
+  return registers_clear_then(
+      stack_clear_hash_then(sha1_body(data, n, out)));
 }

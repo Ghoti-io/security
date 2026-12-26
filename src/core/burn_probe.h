@@ -26,7 +26,8 @@
  * A build with GSEC_BURN_PROBE wipes nothing and records instead how far down
  * the clear would have reached. tests/unit/test_burn_depth.cpp is linked with
  * it and compares that with how deep the call went; check-burn-depth builds it
- * with each compiler at each optimization level.
+ * with each compiler at each optimization level. A build with
+ * GSEC_NO_STACK_CLEAR wipes and records nothing.
  *
  * A clear reaches only below the function that makes it. So a public function
  * that handles a secret holds nothing secret itself: it calls a body marked
@@ -44,7 +45,13 @@
 
 #include "registers.h"
 
-#ifdef GSEC_BURN_PROBE
+#if defined(GSEC_NO_STACK_CLEAR)
+
+/* Nothing is cleared. Only check-stack-clear builds this, to see the scan of
+ * what the symmetric calls leave fail. */
+#define GSEC_BURN_STACK(bytes) ((void)0)
+
+#elif defined(GSEC_BURN_PROBE)
 
 #include <stdint.h>
 

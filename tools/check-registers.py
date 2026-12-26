@@ -95,6 +95,36 @@ def unwrapped(names):
     return bad
 
 
+# The public-key sources, whose functions clear below a body of their own
+# (src/ec/burn.h, src/rsa/rsa_key.h) and are held to it by name in
+# tests/unit/test_burn_depth.cpp.
+PUBLIC_KEY = ("ecdh_", "ecdsa_", "ed25519", "x25519", "mlkem", "mldsa",
+    "slhdsa", "rsa/rsa_key.c", "rsa/rsa_sign.c")
+
+# Held to clearing registers, with nothing on the stack to clear: it compares
+# in place, and the kernel writes the random bytes into the caller's buffer.
+NO_STACK_COPY = {"gsec_equal", "gsec_random_bytes"}
+
+
+def uncleared():
+    """The symmetric functions, and RSA encryption, that do not clear the stack
+    on their way out."""
+    bad = []
+    for path in sorted((ROOT / "src").rglob("*.c")):
+        where = path.relative_to(ROOT / "src").as_posix()
+        if where.startswith(PUBLIC_KEY):
+            continue
+        for name, returned in re.findall(
+                r"^GSEC_Result (gsec_\w+)\([^;{}]*\)\s*\{\s*return "
+                r"registers_clear_then\(([^;{}]*)\);", path.read_text(),
+                flags=re.M):
+            private = where == "rsa/rsa_crypt.c" and "decrypt" in name
+            if (name not in NO_STACK_COPY and not private
+                    and not re.match(r"\s*stack_clear_\w+_then\(", returned)):
+                bad.append(name)
+    return bad
+
+
 def main():
     public = declared()
     covered = tested()
@@ -110,6 +140,8 @@ def main():
     for name in unwrapped(public - exempt):
         problems.append("%s handles a secret and is not a single return "
                         "through registers_clear_then" % name)
+    for name in uncleared():
+        problems.append("%s handles a secret and does not clear the stack" % name)
     for name in sorted(covered & exempt):
         problems.append("%s is both called and exempt" % name)
     for name in sorted(exempt - public):

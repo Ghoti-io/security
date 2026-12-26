@@ -44,6 +44,8 @@
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha512.h>
 
+#include "../core/unwrapped.h"
+
 #include "../sha256/sha256_rounds.h"
 #include "../sha3/sha3.h"
 #include "../sha512/sha512_rounds.h"
@@ -343,17 +345,17 @@ GSEC_Result slhdsa_prf_msg(const SlhdsaParams * p,
   {
     GSEC_Hmac hmac;
     unsigned char mac[64];
-    GSEC_Result result = gsec_hmac_init(&hmac,
+    GSEC_Result result = hmac_init_body(&hmac,
         p->n == 16 ? GSEC_HMAC_SHA256 : GSEC_HMAC_SHA512, sk_prf, p->n);
 
     if (result == GSEC_OK) {
-      result = gsec_hmac_update(&hmac, opt_rand, p->n);
+      result = hmac_update_body(&hmac, opt_rand, p->n);
     }
     for (i = 0; i < count && result == GSEC_OK; i++) {
-      result = gsec_hmac_update(&hmac, parts[i].data, parts[i].n);
+      result = hmac_update_body(&hmac, parts[i].data, parts[i].n);
     }
     if (result == GSEC_OK) {
-      result = gsec_hmac_final(&hmac, mac);
+      result = hmac_final_body(&hmac, mac);
     }
     if (result == GSEC_OK) {
       memcpy(out, mac, p->n);
@@ -375,12 +377,12 @@ static GSEC_Result sha2_all(int wide, const SlhdsaPart * parts, size_t count,
   result = wide ? gsec_sha512_init(&wide_ctx) : gsec_sha256_init(&narrow_ctx);
   for (i = 0; i < count && result == GSEC_OK; i++) {
     result = wide
-        ? gsec_sha512_update(&wide_ctx, parts[i].data, parts[i].n)
-        : gsec_sha256_update(&narrow_ctx, parts[i].data, parts[i].n);
+        ? sha512_update_body(&wide_ctx, parts[i].data, parts[i].n)
+        : sha256_update_body(&narrow_ctx, parts[i].data, parts[i].n);
   }
   if (result == GSEC_OK) {
-    result = wide ? gsec_sha512_final(&wide_ctx, out)
-        : gsec_sha256_final(&narrow_ctx, out);
+    result = wide ? sha512_final_body(&wide_ctx, out)
+        : sha256_final_body(&narrow_ctx, out);
   }
   if (wide) {
     gsec_wipe(&wide_ctx, sizeof wide_ctx);

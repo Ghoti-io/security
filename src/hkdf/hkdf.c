@@ -31,7 +31,9 @@
 #include <ghoti.io/security/hkdf.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 static size_t digest_len(uint32_t hash) {
   if (hash == GSEC_HKDF_SHA1) {
@@ -79,7 +81,7 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_extract_body(uint32_t hash,
     salt_use = salt;
     salt_use_len = salt_len;
   }
-  result = gsec_hmac(hash, salt_use, salt_use_len, ikm, ikm_len, prk);
+  result = hmac_body(hash, salt_use, salt_use_len, ikm, ikm_len, prk);
   gsec_wipe(zeros, sizeof zeros);
   if (result != GSEC_OK) {
     gsec_wipe(prk, dig);
@@ -90,7 +92,8 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_extract_body(uint32_t hash,
 GSEC_Result gsec_hkdf_extract(uint32_t hash, const void * salt, size_t salt_len,
     const void * ikm, size_t ikm_len, unsigned char * prk) {
   return registers_clear_then(
-      hkdf_extract_body(hash, salt, salt_len, ikm, ikm_len, prk));
+      stack_clear_mac_then(
+          hkdf_extract_body(hash, salt, salt_len, ikm, ikm_len, prk)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result hkdf_expand_body(uint32_t hash,
@@ -118,7 +121,7 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_expand_body(uint32_t hash,
     return GSEC_ERR_LIMIT;
   }
   nblocks = (okm_len + dig - 1u) / dig;
-  result = gsec_hmac_init(&keyed, hash, prk, prk_len);
+  result = hmac_init_body(&keyed, hash, prk, prk_len);
   if (result != GSEC_OK) {
     gsec_wipe(okm, okm_len);
     return result;
@@ -132,17 +135,17 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_expand_body(uint32_t hash,
     ctx = keyed;
     result = GSEC_OK;
     if (i > 1) {
-      result = gsec_hmac_update(&ctx, prev, dig);
+      result = hmac_update_body(&ctx, prev, dig);
     }
     if (result == GSEC_OK && info_len > 0) {
-      result = gsec_hmac_update(&ctx, info, info_len);
+      result = hmac_update_body(&ctx, info, info_len);
     }
     counter = (unsigned char)i;
     if (result == GSEC_OK) {
-      result = gsec_hmac_update(&ctx, &counter, 1);
+      result = hmac_update_body(&ctx, &counter, 1);
     }
     if (result == GSEC_OK) {
-      result = gsec_hmac_final(&ctx, block);
+      result = hmac_final_body(&ctx, block);
     }
     if (result != GSEC_OK) {
       gsec_wipe(&keyed, sizeof keyed);
@@ -169,7 +172,8 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_expand_body(uint32_t hash,
 GSEC_Result gsec_hkdf_expand(uint32_t hash, const void * prk, size_t prk_len,
     const void * info, size_t info_len, unsigned char * okm, size_t okm_len) {
   return registers_clear_then(
-      hkdf_expand_body(hash, prk, prk_len, info, info_len, okm, okm_len));
+      stack_clear_mac_then(
+          hkdf_expand_body(hash, prk, prk_len, info, info_len, okm, okm_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result hkdf_body(uint32_t hash, const void * salt,
@@ -183,12 +187,12 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_body(uint32_t hash, const void * salt,
   if (dig == 0) {
     return GSEC_ERR_INVALID;
   }
-  result = gsec_hkdf_extract(hash, salt, salt_len, ikm, ikm_len, prk);
+  result = hkdf_extract_body(hash, salt, salt_len, ikm, ikm_len, prk);
   if (result != GSEC_OK) {
     gsec_wipe(prk, sizeof prk);
     return result;
   }
-  result = gsec_hkdf_expand(hash, prk, dig, info, info_len, okm, okm_len);
+  result = hkdf_expand_body(hash, prk, dig, info, info_len, okm, okm_len);
   gsec_wipe(prk, sizeof prk);
   return result;
 }
@@ -196,6 +200,7 @@ GSEC_OUT_OF_LINE static GSEC_Result hkdf_body(uint32_t hash, const void * salt,
 GSEC_Result gsec_hkdf(uint32_t hash, const void * salt, size_t salt_len,
     const void * ikm, size_t ikm_len, const void * info, size_t info_len,
     unsigned char * okm, size_t okm_len) {
-  return registers_clear_then(hkdf_body(
-      hash, salt, salt_len, ikm, ikm_len, info, info_len, okm, okm_len));
+  return registers_clear_then(
+      stack_clear_mac_then(hkdf_body(
+          hash, salt, salt_len, ikm, ikm_len, info, info_len, okm, okm_len)));
 }

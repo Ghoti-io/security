@@ -49,6 +49,7 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/slhdsa.h>
 
+#include "../core/unwrapped.h"
 #include "../core/burn_probe.h"
 #include "../core/overlap.h"
 #include "../core/registers.h"
@@ -768,9 +769,9 @@ static GSEC_Result make_message(uint32_t prehash, const void * data, size_t n,
   *count = 1;
   switch (prehash) {
   case GSEC_SLHDSA_PREHASH_SHA256:
-    return gsec_sha256(data, n, at);
+    return sha256_body(data, n, at);
   case GSEC_SLHDSA_PREHASH_SHA512:
-    return gsec_sha512(data, n, at);
+    return sha512_body(data, n, at);
   case GSEC_SLHDSA_PREHASH_SHAKE128:
     shake128((const unsigned char *)data, n, at, ph->digest_len);
     return GSEC_OK;

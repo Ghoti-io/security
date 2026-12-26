@@ -29,6 +29,8 @@
 
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
+
 #include <string.h>
 
 size_t rfc6979_digest_len(uint32_t hash) {
@@ -76,25 +78,25 @@ static GSEC_Result stir(Rfc6979 * g, unsigned char tag,
   GSEC_Hmac ctx;
   GSEC_Result result;
 
-  result = gsec_hmac_init(&ctx, g->hash, g->k, g->hash_len);
+  result = hmac_init_body(&ctx, g->hash, g->k, g->hash_len);
   if (result == GSEC_OK) {
-    result = gsec_hmac_update(&ctx, g->v, g->hash_len);
+    result = hmac_update_body(&ctx, g->v, g->hash_len);
   }
   if (result == GSEC_OK) {
-    result = gsec_hmac_update(&ctx, &tag, 1);
+    result = hmac_update_body(&ctx, &tag, 1);
   }
   if (result == GSEC_OK && a != NULL) {
-    result = gsec_hmac_update(&ctx, a, g->order_len);
+    result = hmac_update_body(&ctx, a, g->order_len);
   }
   if (result == GSEC_OK && b != NULL) {
-    result = gsec_hmac_update(&ctx, b, g->order_len);
+    result = hmac_update_body(&ctx, b, g->order_len);
   }
   if (result == GSEC_OK) {
-    result = gsec_hmac_final(&ctx, g->k);
+    result = hmac_final_body(&ctx, g->k);
   }
   gsec_wipe(&ctx, sizeof ctx);
   if (result == GSEC_OK) {
-    result = gsec_hmac(g->hash, g->k, g->hash_len, g->v, g->hash_len, g->v);
+    result = hmac_body(g->hash, g->k, g->hash_len, g->v, g->hash_len, g->v);
   }
   return result;
 }
@@ -124,7 +126,7 @@ GSEC_Result rfc6979_next(Rfc6979 * g, unsigned char * out) {
 
   for (off = 0; off < g->order_len; off += g->hash_len) {
     size_t take = g->order_len - off;
-    GSEC_Result result = gsec_hmac(g->hash, g->k, g->hash_len, g->v,
+    GSEC_Result result = hmac_body(g->hash, g->k, g->hash_len, g->v,
         g->hash_len, g->v);
 
     if (result != GSEC_OK) {

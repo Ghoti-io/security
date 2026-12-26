@@ -41,6 +41,7 @@
 #include "../core/mask.h"
 #include "../core/overlap.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -452,8 +453,9 @@ GSEC_OUT_OF_LINE static GSEC_Result chacha20_poly1305_encrypt_body(
 GSEC_Result gsec_chacha20_poly1305_encrypt(const void * key, const void * nonce,
     const void * aad, size_t aad_len, const void * pt, size_t pt_len, void * ct,
     void * tag) {
-  return registers_clear_then(chacha20_poly1305_encrypt_body(
-      key, nonce, aad, aad_len, pt, pt_len, ct, tag));
+  return registers_clear_then(
+      stack_clear_chacha_then(chacha20_poly1305_encrypt_body(
+          key, nonce, aad, aad_len, pt, pt_len, ct, tag)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result chacha20_poly1305_decrypt_body(
@@ -498,6 +500,7 @@ GSEC_OUT_OF_LINE static GSEC_Result chacha20_poly1305_decrypt_body(
 GSEC_Result gsec_chacha20_poly1305_decrypt(const void * key, const void * nonce,
     const void * aad, size_t aad_len, const void * ct, size_t ct_len, void * pt,
     const void * tag) {
-  return registers_clear_then(chacha20_poly1305_decrypt_body(
-      key, nonce, aad, aad_len, ct, ct_len, pt, tag));
+  return registers_clear_then(
+      stack_clear_chacha_then(chacha20_poly1305_decrypt_body(
+          key, nonce, aad, aad_len, ct, ct_len, pt, tag)));
 }

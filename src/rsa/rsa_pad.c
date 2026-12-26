@@ -34,6 +34,8 @@
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 
+#include "../core/unwrapped.h"
+
 #include <string.h>
 
 static const unsigned char DI_MD5[] = {
@@ -66,27 +68,27 @@ GSEC_Result rsa_hash_one(uint32_t id, const void * data, size_t n,
     *hlen = GSEC_MD5_DIGEST_LEN;
     *prefix = DI_MD5;
     *prefix_len = sizeof DI_MD5;
-    result = gsec_md5(data, n, out);
+    result = md5_body(data, n, out);
   } else if (id == GSEC_RSA_SHA1) {
     *hlen = GSEC_SHA1_DIGEST_LEN;
     *prefix = DI_SHA1;
     *prefix_len = sizeof DI_SHA1;
-    result = gsec_sha1(data, n, out);
+    result = sha1_body(data, n, out);
   } else if (id == GSEC_RSA_SHA256) {
     *hlen = GSEC_SHA256_DIGEST_LEN;
     *prefix = DI_SHA256;
     *prefix_len = sizeof DI_SHA256;
-    result = gsec_sha256(data, n, out);
+    result = sha256_body(data, n, out);
   } else if (id == GSEC_RSA_SHA384) {
     *hlen = GSEC_SHA384_DIGEST_LEN;
     *prefix = DI_SHA384;
     *prefix_len = sizeof DI_SHA384;
-    result = gsec_sha384(data, n, out);
+    result = sha384_body(data, n, out);
   } else if (id == GSEC_RSA_SHA512) {
     *hlen = GSEC_SHA512_DIGEST_LEN;
     *prefix = DI_SHA512;
     *prefix_len = sizeof DI_SHA512;
-    result = gsec_sha512(data, n, out);
+    result = sha512_body(data, n, out);
   } else {
     return GSEC_ERR_INVALID;
   }

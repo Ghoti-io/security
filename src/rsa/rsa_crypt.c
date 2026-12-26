@@ -41,8 +41,10 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha256.h>
 
+#include "../core/unwrapped.h"
 #include "../core/mask.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 #include "bn.h"
 #include "rsa_key.h"
@@ -310,8 +312,9 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_pkcs1_v15_encrypt_body(const void * n,
 GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
     const void * e, size_t e_len, const void * msg, size_t msg_len, void * out,
     size_t out_len) {
-  return registers_clear_then(rsa_pkcs1_v15_encrypt_body(
-      n, n_len, e, e_len, msg, msg_len, out, out_len));
+  return registers_clear_then(
+      stack_clear_rsa_encrypt_then(rsa_pkcs1_v15_encrypt_body(
+          n, n_len, e, e_len, msg, msg_len, out, out_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result rsa_public_key_pkcs1_v15_encrypt_body(
@@ -326,7 +329,8 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_public_key_pkcs1_v15_encrypt_body(
 GSEC_Result gsec_rsa_public_key_pkcs1_v15_encrypt(const GSEC_RsaPublicKey * key,
     const void * msg, size_t msg_len, void * out, size_t out_len) {
   return registers_clear_then(
-      rsa_public_key_pkcs1_v15_encrypt_body(key, msg, msg_len, out, out_len));
+      stack_clear_rsa_encrypt_then(rsa_public_key_pkcs1_v15_encrypt_body(
+          key, msg, msg_len, out, out_len)));
 }
 
 /* HMAC(key, counter || label || bits) for as many blocks as it takes. */
@@ -342,7 +346,7 @@ static GSEC_Result expand(unsigned char * out, size_t n,
   unsigned counter = 0;
   GSEC_Result result;
 
-  result = gsec_hmac_init(&keyed, GSEC_HMAC_SHA256, key,
+  result = hmac_init_body(&keyed, GSEC_HMAC_SHA256, key,
       GSEC_SHA256_DIGEST_LEN);
   for (off = 0; off < n && result == GSEC_OK; counter++) {
     size_t take = n - off;
@@ -353,17 +357,17 @@ static GSEC_Result expand(unsigned char * out, size_t n,
     ctx = keyed;
     be[0] = (unsigned char)(counter >> 8);
     be[1] = (unsigned char)counter;
-    result = gsec_hmac_update(&ctx, be, sizeof be);
+    result = hmac_update_body(&ctx, be, sizeof be);
     if (result == GSEC_OK) {
-      result = gsec_hmac_update(&ctx, label, label_len);
+      result = hmac_update_body(&ctx, label, label_len);
     }
     be[0] = (unsigned char)(bits >> 8);
     be[1] = (unsigned char)bits;
     if (result == GSEC_OK) {
-      result = gsec_hmac_update(&ctx, be, sizeof be);
+      result = hmac_update_body(&ctx, be, sizeof be);
     }
     if (result == GSEC_OK) {
-      result = gsec_hmac_final(&ctx, block);
+      result = hmac_final_body(&ctx, block);
     }
     if (result == GSEC_OK) {
       memcpy(out + off, block, take);
@@ -395,10 +399,10 @@ static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
   GSEC_Result result;
 
   bn_to_be(d, k, exponent);
-  result = gsec_sha256(d, k, hash);
+  result = sha256_body(d, k, hash);
   gsec_wipe(d, sizeof d);
   if (result == GSEC_OK) {
-    result = gsec_hmac(GSEC_HMAC_SHA256, hash, sizeof hash, cipher, k, kdk);
+    result = hmac_body(GSEC_HMAC_SHA256, hash, sizeof hash, cipher, k, kdk);
   }
   if (result == GSEC_OK) {
     result = expand(lengths, sizeof lengths, kdk, "length", 6);
@@ -822,8 +826,10 @@ GSEC_Result gsec_rsa_oaep_mgf_encrypt(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len,
     const void * label, size_t label_len, const void * msg, size_t msg_len,
     void * out, size_t out_len) {
-  return registers_clear_then(rsa_oaep_mgf_encrypt_body(hash, mgf_hash, n,
-      n_len, e, e_len, label, label_len, msg, msg_len, out, out_len));
+  return registers_clear_then(
+      stack_clear_rsa_encrypt_then(rsa_oaep_mgf_encrypt_body(
+          hash, mgf_hash, n, n_len, e, e_len, label, label_len, msg, msg_len,
+          out, out_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result rsa_public_key_oaep_encrypt_body(
@@ -848,8 +854,9 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_public_key_oaep_encrypt_body(
 GSEC_Result gsec_rsa_public_key_oaep_encrypt(const GSEC_RsaPublicKey * key,
     uint32_t hash, uint32_t mgf_hash, const void * label, size_t label_len,
     const void * msg, size_t msg_len, void * out, size_t out_len) {
-  return registers_clear_then(rsa_public_key_oaep_encrypt_body(
-      key, hash, mgf_hash, label, label_len, msg, msg_len, out, out_len));
+  return registers_clear_then(
+      stack_clear_rsa_encrypt_then(rsa_public_key_oaep_encrypt_body(
+          key, hash, mgf_hash, label, label_len, msg, msg_len, out, out_len)));
 }
 
 static GSEC_Result decrypt_oaep(const rsa_private * priv, uint32_t hash,
@@ -1032,15 +1039,17 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_oaep_encrypt_body(uint32_t hash,
     const void * n, size_t n_len, const void * e, size_t e_len,
     const void * label, size_t label_len, const void * msg, size_t msg_len,
     void * out, size_t out_len) {
-  return gsec_rsa_oaep_mgf_encrypt(hash, hash, n, n_len, e, e_len, label,
+  return rsa_oaep_mgf_encrypt_body(hash, hash, n, n_len, e, e_len, label,
       label_len, msg, msg_len, out, out_len);
 }
 
 GSEC_Result gsec_rsa_oaep_encrypt(uint32_t hash, const void * n, size_t n_len,
     const void * e, size_t e_len, const void * label, size_t label_len,
     const void * msg, size_t msg_len, void * out, size_t out_len) {
-  return registers_clear_then(rsa_oaep_encrypt_body(
-      hash, n, n_len, e, e_len, label, label_len, msg, msg_len, out, out_len));
+  return registers_clear_then(
+      stack_clear_rsa_encrypt_then(rsa_oaep_encrypt_body(
+          hash, n, n_len, e, e_len, label, label_len, msg, msg_len, out,
+          out_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result rsa_oaep_decrypt_body(uint32_t hash,

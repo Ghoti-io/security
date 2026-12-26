@@ -32,7 +32,9 @@
 #include <ghoti.io/security/pbkdf2.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 static size_t digest_len(uint32_t hash) {
   if (hash == GSEC_PBKDF2_SHA1) {
@@ -73,7 +75,7 @@ static void store_be32(unsigned char out[4], uint32_t value) {
   out[3] = (unsigned char)value;
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result pbkdf2_body(uint32_t hash,
+GSEC_OUT_OF_LINE GSEC_Result pbkdf2_body(uint32_t hash,
     const void * password, size_t password_len, const void * salt,
     size_t salt_len, uint32_t iterations, unsigned char * dk, size_t dk_len,
     const GSEC_Limits * limits) {
@@ -116,7 +118,7 @@ GSEC_OUT_OF_LINE static GSEC_Result pbkdf2_body(uint32_t hash,
   /* The password is absorbed once, and every iteration starts from a copy.
    * Keying each HMAC again is four compressions where two suffice, and it
    * hashes a password longer than the block on every iteration. */
-  result = gsec_hmac_init(&keyed, hash, password, password_len);
+  result = hmac_init_body(&keyed, hash, password, password_len);
   if (result != GSEC_OK) {
     gsec_wipe(dk, dk_len);
     return result;
@@ -129,13 +131,13 @@ GSEC_OUT_OF_LINE static GSEC_Result pbkdf2_body(uint32_t hash,
     store_be32(be, (uint32_t)(block + 1u));
     ctx = keyed;
     if (salt_len > 0) {
-      result = gsec_hmac_update(&ctx, salt, salt_len);
+      result = hmac_update_body(&ctx, salt, salt_len);
     }
     if (result == GSEC_OK) {
-      result = gsec_hmac_update(&ctx, be, sizeof be);
+      result = hmac_update_body(&ctx, be, sizeof be);
     }
     if (result == GSEC_OK) {
-      result = gsec_hmac_final(&ctx, u);
+      result = hmac_final_body(&ctx, u);
     }
     if (result != GSEC_OK) {
       goto done;
@@ -143,9 +145,9 @@ GSEC_OUT_OF_LINE static GSEC_Result pbkdf2_body(uint32_t hash,
     copy_bytes(t, u, dig);
     for (round = 1; round < iterations; round++) {
       ctx = keyed;
-      result = gsec_hmac_update(&ctx, u, dig);
+      result = hmac_update_body(&ctx, u, dig);
       if (result == GSEC_OK) {
-        result = gsec_hmac_final(&ctx, u);
+        result = hmac_final_body(&ctx, u);
       }
       if (result != GSEC_OK) {
         goto done;
@@ -175,6 +177,8 @@ GSEC_Result gsec_pbkdf2(uint32_t hash, const void * password,
     size_t password_len, const void * salt, size_t salt_len,
     uint32_t iterations, unsigned char * dk, size_t dk_len,
     const GSEC_Limits * limits) {
-  return registers_clear_then(pbkdf2_body(hash, password, password_len, salt,
-      salt_len, iterations, dk, dk_len, limits));
+  return registers_clear_then(
+      stack_clear_mac_then(pbkdf2_body(
+          hash, password, password_len, salt, salt_len, iterations, dk, dk_len,
+          limits)));
 }

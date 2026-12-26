@@ -31,7 +31,9 @@
 #include <ghoti.io/security/hmac.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 #define GSEC_HMAC_MAGIC 0x484d4143u
 
@@ -56,11 +58,11 @@ static GSEC_Result sha1_init(void * ctx) {
 }
 
 static GSEC_Result sha1_update(void * ctx, const void * data, size_t n) {
-  return gsec_sha1_update((GSEC_Sha1 *)ctx, data, n);
+  return sha1_update_body((GSEC_Sha1 *)ctx, data, n);
 }
 
 static GSEC_Result sha1_final(void * ctx, unsigned char * out) {
-  return gsec_sha1_final((GSEC_Sha1 *)ctx, out);
+  return sha1_final_body((GSEC_Sha1 *)ctx, out);
 }
 
 static GSEC_Result sha256_init(void * ctx) {
@@ -68,11 +70,11 @@ static GSEC_Result sha256_init(void * ctx) {
 }
 
 static GSEC_Result sha256_update(void * ctx, const void * data, size_t n) {
-  return gsec_sha256_update((GSEC_Sha256 *)ctx, data, n);
+  return sha256_update_body((GSEC_Sha256 *)ctx, data, n);
 }
 
 static GSEC_Result sha256_final(void * ctx, unsigned char * out) {
-  return gsec_sha256_final((GSEC_Sha256 *)ctx, out);
+  return sha256_final_body((GSEC_Sha256 *)ctx, out);
 }
 
 static GSEC_Result sha384_init(void * ctx) {
@@ -80,11 +82,11 @@ static GSEC_Result sha384_init(void * ctx) {
 }
 
 static GSEC_Result sha384_update(void * ctx, const void * data, size_t n) {
-  return gsec_sha384_update((GSEC_Sha384 *)ctx, data, n);
+  return sha384_update_body((GSEC_Sha384 *)ctx, data, n);
 }
 
 static GSEC_Result sha384_final(void * ctx, unsigned char * out) {
-  return gsec_sha384_final((GSEC_Sha384 *)ctx, out);
+  return sha384_final_body((GSEC_Sha384 *)ctx, out);
 }
 
 static GSEC_Result sha512_init(void * ctx) {
@@ -92,23 +94,23 @@ static GSEC_Result sha512_init(void * ctx) {
 }
 
 static GSEC_Result sha512_update(void * ctx, const void * data, size_t n) {
-  return gsec_sha512_update((GSEC_Sha512 *)ctx, data, n);
+  return sha512_update_body((GSEC_Sha512 *)ctx, data, n);
 }
 
 static GSEC_Result sha512_final(void * ctx, unsigned char * out) {
-  return gsec_sha512_final((GSEC_Sha512 *)ctx, out);
+  return sha512_final_body((GSEC_Sha512 *)ctx, out);
 }
 
 static const struct alg * find_alg(uint32_t hash) {
   static const struct alg algs[] = {
     { GSEC_HMAC_SHA1, GSEC_SHA1_DIGEST_LEN, GSEC_SHA1_BLOCK_LEN,
-      sha1_init, sha1_update, sha1_final, gsec_sha1 },
+      sha1_init, sha1_update, sha1_final, sha1_body },
     { GSEC_HMAC_SHA256, GSEC_SHA256_DIGEST_LEN, GSEC_SHA256_BLOCK_LEN,
-      sha256_init, sha256_update, sha256_final, gsec_sha256 },
+      sha256_init, sha256_update, sha256_final, sha256_body },
     { GSEC_HMAC_SHA384, GSEC_SHA384_DIGEST_LEN, GSEC_SHA384_BLOCK_LEN,
-      sha384_init, sha384_update, sha384_final, gsec_sha384 },
+      sha384_init, sha384_update, sha384_final, sha384_body },
     { GSEC_HMAC_SHA512, GSEC_SHA512_DIGEST_LEN, GSEC_SHA512_BLOCK_LEN,
-      sha512_init, sha512_update, sha512_final, gsec_sha512 }
+      sha512_init, sha512_update, sha512_final, sha512_body }
   };
   size_t i;
 
@@ -150,7 +152,7 @@ static int live(const GSEC_Hmac * ctx) {
   return ctx->magic == GSEC_HMAC_MAGIC;
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result hmac_init_body(
+GSEC_OUT_OF_LINE GSEC_Result hmac_init_body(
     GSEC_Hmac * ctx, uint32_t hash, const void * key, size_t key_len) {
   const struct alg * alg;
   unsigned char ipad[GSEC_SHA512_BLOCK_LEN];
@@ -222,10 +224,11 @@ GSEC_OUT_OF_LINE static GSEC_Result hmac_init_body(
 
 GSEC_Result gsec_hmac_init(
     GSEC_Hmac * ctx, uint32_t hash, const void * key, size_t key_len) {
-  return registers_clear_then(hmac_init_body(ctx, hash, key, key_len));
+  return registers_clear_then(
+      stack_clear_mac_then(hmac_init_body(ctx, hash, key, key_len)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result hmac_update_body(
+GSEC_OUT_OF_LINE GSEC_Result hmac_update_body(
     GSEC_Hmac * ctx, const void * data, size_t n) {
   const struct alg * alg;
 
@@ -240,10 +243,11 @@ GSEC_OUT_OF_LINE static GSEC_Result hmac_update_body(
 }
 
 GSEC_Result gsec_hmac_update(GSEC_Hmac * ctx, const void * data, size_t n) {
-  return registers_clear_then(hmac_update_body(ctx, data, n));
+  return registers_clear_then(
+      stack_clear_mac_then(hmac_update_body(ctx, data, n)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result hmac_final_body(
+GSEC_OUT_OF_LINE GSEC_Result hmac_final_body(
     GSEC_Hmac * ctx, unsigned char * out) {
   const struct alg * alg;
   unsigned char digest[GSEC_SHA512_DIGEST_LEN];
@@ -273,25 +277,26 @@ GSEC_OUT_OF_LINE static GSEC_Result hmac_final_body(
 }
 
 GSEC_Result gsec_hmac_final(GSEC_Hmac * ctx, unsigned char * out) {
-  return registers_clear_then(hmac_final_body(ctx, out));
+  return registers_clear_then(
+      stack_clear_mac_then(hmac_final_body(ctx, out)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result hmac_body(uint32_t hash, const void * key,
+GSEC_OUT_OF_LINE GSEC_Result hmac_body(uint32_t hash, const void * key,
     size_t key_len, const void * data, size_t n, unsigned char * out) {
   GSEC_Hmac ctx;
   GSEC_Result result;
 
-  result = gsec_hmac_init(&ctx, hash, key, key_len);
+  result = hmac_init_body(&ctx, hash, key, key_len);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
     return result;
   }
-  result = gsec_hmac_update(&ctx, data, n);
+  result = hmac_update_body(&ctx, data, n);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
     return result;
   }
-  result = gsec_hmac_final(&ctx, out);
+  result = hmac_final_body(&ctx, out);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
   }
@@ -300,7 +305,8 @@ GSEC_OUT_OF_LINE static GSEC_Result hmac_body(uint32_t hash, const void * key,
 
 GSEC_Result gsec_hmac(uint32_t hash, const void * key, size_t key_len,
     const void * data, size_t n, unsigned char * out) {
-  return registers_clear_then(hmac_body(hash, key, key_len, data, n, out));
+  return registers_clear_then(
+      stack_clear_mac_then(hmac_body(hash, key, key_len, data, n, out)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result hmac_verify_body(uint32_t hash,
@@ -314,7 +320,7 @@ GSEC_OUT_OF_LINE static GSEC_Result hmac_verify_body(uint32_t hash,
   if (alg == NULL || mac == NULL || mac_len != alg->digest_len) {
     return GSEC_ERR_INVALID;
   }
-  result = gsec_hmac(hash, key, key_len, data, n, got);
+  result = hmac_body(hash, key, key_len, data, n, got);
   if (result != GSEC_OK) {
     gsec_wipe(got, sizeof got);
     return result;
@@ -327,5 +333,6 @@ GSEC_OUT_OF_LINE static GSEC_Result hmac_verify_body(uint32_t hash,
 GSEC_Result gsec_hmac_verify(uint32_t hash, const void * key, size_t key_len,
     const void * data, size_t n, const void * mac, size_t mac_len) {
   return registers_clear_then(
-      hmac_verify_body(hash, key, key_len, data, n, mac, mac_len));
+      stack_clear_mac_then(
+          hmac_verify_body(hash, key, key_len, data, n, mac, mac_len)));
 }

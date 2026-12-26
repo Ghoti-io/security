@@ -160,7 +160,47 @@ notice the outer one going missing, with its function's own frame left behind.
 A 32-bit build is measured only where the compilers take `-m32` and a 32-bit
 cutil and gtest are installed; elsewhere the gate prints that it was skipped.
 A figure read from one compiler's `-fstack-usage` went stale without anything
-saying so. The AES, hash and MAC functions are not under this gate.
+saying so.
+
+The other calls that handle a secret (the hashes, HMAC, HKDF, PBKDF2,
+scrypt, Argon2, bcrypt, AES in every mode, ChaCha20-Poly1305, DES, RC2, RC4)
+and RSA encryption, whose message is the secret, each clear once, below the
+public function's frame, after its body has returned, on success and on every
+refusal (`src/core/stack_clear.h`):
+
+| Calls | Cleared | A caller needs about |
+| --- | --- | --- |
+| SHA-1, SHA-2, MD5 | 3 KiB | 4 KB |
+| HMAC, HKDF, PBKDF2 | 5 KiB | 6 KB |
+| AES | 5 KiB | 6 KB |
+| ChaCha20-Poly1305, DES, RC2, RC4 | 2 KiB | 3 KB |
+| scrypt, Argon2 | 13 KiB | 14 KB |
+| bcrypt | 7 KiB | 8 KB |
+| RSA encryption | 12 KiB | 13 KB |
+
+A compiler leaves chaining values, message words, round keys and padded keys
+where no name reaches them: a register saved across a call, a value spilled
+for want of a register, at `-O0` every argument a helper was given. Before the
+clear, as many as 111 of 180 such calls left something made from their secret
+on the stack, up to a few hundred bytes of it and as far as 11 KB down.
+
+`check-burn-depth` holds each of these to exactly one clear, reaching at least
+1,024 bytes past everything the call used. So that it is one and not one for
+each block or iteration, the code in the library that hashes, keys or encrypts
+calls the bodies (`src/core/unwrapped.h`), which clear nothing; the public
+function above all of them clears for all of them.
+
+`tests/unit/test_symmetric_stack.cpp` finds what is left without being told
+what to look for. It runs each call on a painted stack with one secret, with
+another, and with the first again, and counts the bytes that are the same in
+the runs with the same secret and differ in the other. There may be none.
+`check-stack-levels` repeats it with each compiler at each level, and
+`check-stack-clear` builds the library with the clears left out and requires
+the scan to fail. A value that does not differ between the two secrets is
+not seen, and neither is a copy of a random number made afresh in each run,
+such as the padding of an RSA encryption; the depth gate covers the space
+either would be in. `gsec_equal` compares in place and `gsec_random_bytes` has
+the kernel write into the caller's buffer, so neither clears.
 
 `gsec_selftest` needs the most: about **50 KB** with GCC at every level from
 `-O0` to `-O3`, and about **60 KB** with Clang at `-O0`. It holds a 17 KB SLH-DSA signature above the calls that make and check
@@ -168,7 +208,8 @@ it. A small-stack program that runs the self-test first needs that much for it,
 whatever it goes on to call.
 
 A thread with a 16 KB stack cannot sign with RSA, and one with 8 KB cannot use
-RSA, the curves, ML-KEM or SLH-DSA; ML-DSA's 7 KB leaves it very little. That
+RSA, the curves, ML-KEM, SLH-DSA, scrypt or Argon2; ML-DSA's 7 KB leaves it very
+little, and bcrypt's 8 KB nothing. That
 is a real configuration - a small embedded RTOS task, or a deliberately small
 pthread stack - so the number is recorded here rather than left to be
 discovered. The build carries `-fstack-clash-protection` and
@@ -237,16 +278,13 @@ library's copy routines work on a processor with AVX-512.
   only when it falls within the clear's depth.
 - x87 and MMX registers (the library does no floating point), SVE predicate
   registers, the APX registers r16 to r31, and whatever a later processor adds.
-- Copies in memory. The stack is the business of the section above, and the
-  hash, MAC, KDF and cipher functions other than AES do not clear theirs below
-  what they wipe by name.
+- Copies in memory. The stack is the business of the section above.
 - What the caller does: the key it passed and the result it was handed are its
   own to wipe, and its own code may leave either in a register.
 - A function of an embedder's that the library calls, an allocator for one,
   may save registers while a call is running.
 
-The cost is a few dozen instructions for each call that handles a secret,
-including the calls the library makes to its own hashes.
+The cost is a few dozen instructions for each call that handles a secret.
 
 `tests/unit/test_registers.cpp` fills every register with a pattern, calls each
 such function from assembly and reads every register the moment it returns:
@@ -452,12 +490,11 @@ code names - blocks, counter blocks, the portable code's bit planes - are
 wiped where they are declared. What the compiler keeps without a name cannot
 be: in an unoptimized build every helper keeps its arguments in its own frame,
 and those arguments are round keys and powers of H, and an intrinsic's operands
-are copied there too. So each public function that ran the cipher or GHASH
-overwrites the 4 KiB below its own frame before it returns, which is more than
-twice the deepest call chain under one, measured with `-fstack-usage` at
-`-O0`. Wiping the named locals alone was tried first and left round key 0,
-the last round key and H on the stack at `-O0`. The stack test runs each
-one-shot call alone on a stack it painted and looks for the schedules as
+are copied there too. So each public function overwrites the 5 KiB below its
+own frame after its body returns, once, as the section on the stack above
+says. Wiping the named locals alone was tried first and left round key 0,
+the last round key and H on the stack at `-O0`. The stack test of AES runs
+each one-shot call alone on a stack it painted and looks for the schedules as
 stored, FIPS 197's round keys and their InvMixColumns, H in both byte orders,
 and J0; `make test` runs it at `-O2` and `make test-debug` at `-O0`.
 
@@ -484,7 +521,7 @@ with AES-NI, shared with other work (load average 2 to 6), in megabytes per
 second, the median of three runs. The "prepared" rows seal under a key
 initialized once, as TLS does; the one-shot rows include the key schedule, and
 for GCM the powers of H, on every call, which is most of the cost at 64 bytes.
-Every call also clears 4 KiB of stack, as described above, which is a few
+Every call also clears 5 KiB of stack, as described above, which is a few
 percent of the 64-byte rows. CBC encryption is one block after another by
 definition. CTR is slower than GCM's counter mode because its 128-bit counter
 is stepped and XORed a byte at a time around the eight blocks the instructions

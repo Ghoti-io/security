@@ -35,6 +35,7 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha512.h>
 
+#include "../core/unwrapped.h"
 #include "../core/burn_probe.h"
 #include "../core/mask.h"
 
@@ -493,7 +494,7 @@ static GSEC_Result hash_update(GSEC_Sha512 * ctx, const void * data, size_t n) {
   if (n == 0) {
     return GSEC_OK;
   }
-  return gsec_sha512_update(ctx, data, n);
+  return sha512_update_body(ctx, data, n);
 }
 
 static GSEC_Result hash_dom(const unsigned char * dom, size_t dom_n,
@@ -522,7 +523,7 @@ static GSEC_Result hash_dom(const unsigned char * dom, size_t dom_n,
   if (result != GSEC_OK) {
     return result;
   }
-  return gsec_sha512_final(&ctx, out);
+  return sha512_final_body(&ctx, out);
 }
 
 static size_t domain(unsigned char * out, int phflag, const void * ctx,
@@ -564,7 +565,7 @@ static GSEC_Result public_body(const void * seed, void * out) {
     return GSEC_ERR_INVALID;
   }
   memcpy(seed_copy, seed, GSEC_ED25519_LEN);
-  result = gsec_sha512(seed_copy, GSEC_ED25519_LEN, hash);
+  result = sha512_body(seed_copy, GSEC_ED25519_LEN, hash);
   gsec_wipe(seed_copy, sizeof seed_copy);
   if (result != GSEC_OK) {
     gsec_wipe(hash, sizeof hash);
@@ -656,7 +657,7 @@ static GSEC_Result sign_body(const void * seed, const void * data, size_t n,
     return GSEC_ERR_INVALID;
   }
   memcpy(seed_copy, seed, GSEC_ED25519_LEN);
-  result = gsec_sha512(seed_copy, GSEC_ED25519_LEN, hash);
+  result = sha512_body(seed_copy, GSEC_ED25519_LEN, hash);
   gsec_wipe(seed_copy, sizeof seed_copy);
   if (result != GSEC_OK) {
     gsec_wipe(hash, sizeof hash);
@@ -667,7 +668,7 @@ static GSEC_Result sign_body(const void * seed, const void * data, size_t n,
   gsec_wipe(hash, sizeof hash);
   public_from_scalar(pub, scalar);
   if (phflag > 0) {
-    result = gsec_sha512(message, n, ph);
+    result = sha512_body(message, n, ph);
     if (result != GSEC_OK) {
       gsec_wipe(prefix, sizeof prefix);
       gsec_wipe(scalar, sizeof scalar);
@@ -811,7 +812,7 @@ static GSEC_Result verify_variant(const void * public_key, const void * data,
     return GSEC_ERR_INVALID;
   }
   if (phflag > 0) {
-    result = gsec_sha512(message, n, ph);
+    result = sha512_body(message, n, ph);
     if (result != GSEC_OK) {
       return result;
     }

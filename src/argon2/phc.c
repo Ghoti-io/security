@@ -32,7 +32,9 @@
 
 #include <string.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 static const char B64[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -180,7 +182,7 @@ GSEC_OUT_OF_LINE static GSEC_Result argon2_phc_body(uint32_t version,
   if (salt_len > GSEC_ARGON2_PHC_SALT_MAX) {
     return GSEC_ERR_LIMIT;
   }
-  result = gsec_argon2_version(version, type, password, password_len, salt,
+  result = argon2_version_body(version, type, password, password_len, salt,
       salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, tag,
       tag_len, limits);
   if (result != GSEC_OK) {
@@ -241,9 +243,11 @@ GSEC_Result gsec_argon2_phc(uint32_t version, uint32_t type,
     size_t ad_len, uint32_t memory_kib, uint32_t passes, uint32_t lanes,
     size_t tag_len, void * encoded, size_t encoded_cap, size_t * encoded_len,
     const GSEC_Limits * limits) {
-  return registers_clear_then(argon2_phc_body(version, type, password,
-      password_len, salt, salt_len, secret, secret_len, ad, ad_len, memory_kib,
-      passes, lanes, tag_len, encoded, encoded_cap, encoded_len, limits));
+  return registers_clear_then(
+      stack_clear_kdf_then(argon2_phc_body(
+          version, type, password, password_len, salt, salt_len, secret,
+          secret_len, ad, ad_len, memory_kib, passes, lanes, tag_len, encoded,
+          encoded_cap, encoded_len, limits)));
 }
 
 static int take(const char ** p, size_t * left, const char * literal) {
@@ -367,7 +371,7 @@ GSEC_OUT_OF_LINE static GSEC_Result argon2_phc_verify_body(const void * encoded,
     gsec_wipe(want, sizeof want);
     return GSEC_ERR_CORRUPT;
   }
-  result = gsec_argon2_version(version, type, password, password_len, salt,
+  result = argon2_version_body(version, type, password, password_len, salt,
       salt_len, secret, secret_len, ad, ad_len, memory_kib, passes, lanes, got,
       want_len, limits);
   gsec_wipe(salt, sizeof salt);
@@ -386,6 +390,8 @@ GSEC_Result gsec_argon2_phc_verify(const void * encoded, size_t encoded_len,
     const void * password, size_t password_len, const void * secret,
     size_t secret_len, const void * ad, size_t ad_len,
     const GSEC_Limits * limits) {
-  return registers_clear_then(argon2_phc_verify_body(encoded, encoded_len,
-      password, password_len, secret, secret_len, ad, ad_len, limits));
+  return registers_clear_then(
+      stack_clear_kdf_then(argon2_phc_verify_body(
+          encoded, encoded_len, password, password_len, secret, secret_len, ad,
+          ad_len, limits)));
 }

@@ -36,7 +36,9 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 static uint32_t rotl(uint32_t x, int n) {
   return (x << n) | (x >> (32 - n));
@@ -206,7 +208,7 @@ GSEC_OUT_OF_LINE static GSEC_Result scrypt_body(const void * password,
     alloc->free_fn(alloc->ctx, xy);
     return GSEC_ERR_OOM;
   }
-  result = gsec_pbkdf2(GSEC_PBKDF2_SHA256, password, password_len, salt,
+  result = pbkdf2_body(GSEC_PBKDF2_SHA256, password, password_len, salt,
       salt_len, 1, b, blen * p, NULL);
   if (result != GSEC_OK) {
     goto done;
@@ -214,7 +216,7 @@ GSEC_OUT_OF_LINE static GSEC_Result scrypt_body(const void * password,
   for (i = 0; i < p; i++) {
     romix(b + i * blen, v, xy, n, r);
   }
-  result = gsec_pbkdf2(GSEC_PBKDF2_SHA256, password, password_len, b,
+  result = pbkdf2_body(GSEC_PBKDF2_SHA256, password, password_len, b,
       blen * p, 1, (unsigned char *)dk, dk_len, NULL);
 done:
   gsec_wipe(b, blen * p);
@@ -229,6 +231,8 @@ done:
 GSEC_Result gsec_scrypt(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint64_t n, uint32_t r, uint32_t p,
     void * dk, size_t dk_len, const GSEC_Limits * limits) {
-  return registers_clear_then(scrypt_body(
-      password, password_len, salt, salt_len, n, r, p, dk, dk_len, limits));
+  return registers_clear_then(
+      stack_clear_kdf_then(scrypt_body(
+          password, password_len, salt, salt_len, n, r, p, dk, dk_len,
+          limits)));
 }

@@ -123,18 +123,6 @@ const char * aes_impl_name(unsigned impl) {
   }
 }
 
-#define AES_SCRUB_BYTES 4096u
-
-/* Not inlined, so the array is below the caller's frame and not in it. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
-#endif
-void aes_scrub_stack(void) {
-  unsigned char below[AES_SCRUB_BYTES];
-
-  gsec_wipe(below, sizeof below);
-}
-
 int aes_impl_built(unsigned impl) {
   switch (impl) {
   case AES_IMPL_PORTABLE:

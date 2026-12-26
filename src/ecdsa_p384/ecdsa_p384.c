@@ -35,6 +35,7 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha384.h>
 
+#include "../core/unwrapped.h"
 #include "../core/burn_probe.h"
 #include "../core/registers.h"
 #include "../ec/burn.h"
@@ -281,7 +282,7 @@ GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p384_sign_body(
   if (scalar == NULL || sig == NULL || (msg == NULL && msg_len != 0)) {
     return GSEC_ERR_INVALID;
   }
-  result = gsec_sha384(msg, msg_len, digest);
+  result = sha384_body(msg, msg_len, digest);
   if (result == GSEC_OK) {
     result = gsec_ecdsa_p384_sign_digest(scalar, GSEC_HMAC_SHA384, digest,
         sizeof digest, sig);
@@ -338,7 +339,7 @@ GSEC_Result gsec_ecdsa_p384_verify(const void * pub, const void * msg,
   if (pub == NULL || sig == NULL || (msg == NULL && msg_len != 0)) {
     return GSEC_ERR_INVALID;
   }
-  result = gsec_sha384(msg, msg_len, digest);
+  result = sha384_body(msg, msg_len, digest);
   if (result == GSEC_OK) {
     result = gsec_ecdsa_p384_verify_digest(pub, digest, sizeof digest, sig);
   }

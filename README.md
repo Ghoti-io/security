@@ -225,6 +225,10 @@ There is a small program for each algorithm in [`examples/`](examples).
   About 26 KB for RSA, 13 KB for SLH-DSA, 11 KB for ML-KEM, 11 KB for P-256,
   P-384 and P-521, 9 KB for X25519 and Ed25519, and 7 KB for ML-DSA. Of these,
   only ML-DSA fits a thread with an 8 KB stack, and only just.
+- **So do the others, though less.** Each call that handles a secret clears the
+  stack it used before it returns: about 14 KB for scrypt and Argon2, 13 KB for
+  RSA encryption, 8 KB for bcrypt, 6 KB for HMAC, HKDF, PBKDF2 and AES, 4 KB
+  for the hashes, and 3 KB for ChaCha20-Poly1305, DES, RC2 and RC4.
 - **Registers are cleared when a call that handles a secret returns.** A signal,
   debugger or core dump while the call is running still sees them;
   [the design document](documentation/design.md) says what else is not covered.

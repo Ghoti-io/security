@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 static const uint32_t initial_p[18] = {
     0x243f6a88u, 0x85a308d3u, 0x13198a2eu, 0x03707344u,
@@ -569,8 +570,10 @@ GSEC_OUT_OF_LINE static GSEC_Result bcrypt_body(const void * password,
 GSEC_Result gsec_bcrypt(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t cost, void * hash,
     size_t hash_len, const GSEC_Limits * limits) {
-  return registers_clear_then(bcrypt_body(
-      password, password_len, salt, salt_len, cost, hash, hash_len, limits));
+  return registers_clear_then(
+      stack_clear_bcrypt_then(bcrypt_body(
+          password, password_len, salt, salt_len, cost, hash, hash_len,
+          limits)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result bcrypt_2a_body(const void * password,
@@ -583,8 +586,10 @@ GSEC_OUT_OF_LINE static GSEC_Result bcrypt_2a_body(const void * password,
 GSEC_Result gsec_bcrypt_2a(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t cost, void * hash,
     size_t hash_len, const GSEC_Limits * limits) {
-  return registers_clear_then(bcrypt_2a_body(
-      password, password_len, salt, salt_len, cost, hash, hash_len, limits));
+  return registers_clear_then(
+      stack_clear_bcrypt_then(bcrypt_2a_body(
+          password, password_len, salt, salt_len, cost, hash, hash_len,
+          limits)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result bcrypt_2x_body(const void * password,
@@ -597,6 +602,8 @@ GSEC_OUT_OF_LINE static GSEC_Result bcrypt_2x_body(const void * password,
 GSEC_Result gsec_bcrypt_2x(const void * password, size_t password_len,
     const void * salt, size_t salt_len, uint32_t cost, void * hash,
     size_t hash_len, const GSEC_Limits * limits) {
-  return registers_clear_then(bcrypt_2x_body(
-      password, password_len, salt, salt_len, cost, hash, hash_len, limits));
+  return registers_clear_then(
+      stack_clear_bcrypt_then(bcrypt_2x_body(
+          password, password_len, salt, salt_len, cost, hash, hash_len,
+          limits)));
 }

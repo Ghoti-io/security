@@ -36,8 +36,10 @@
 #include <ghoti.io/security/aes_gcm.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
 #include "../core/overlap.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 #include "aes_batch.h"
 #include "aes_impl.h"
 #include "ghash.h"
@@ -166,10 +168,10 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_init_body(
     return GSEC_ERR_INVALID;
   }
   gsec_wipe(ctx, sizeof *ctx);
-  result = gsec_aes_encrypt_init(&ctx->aes, key, key_len);
+  result = aes_encrypt_init_body(&ctx->aes, key, key_len);
   if (result == GSEC_OK) {
     memset(h, 0, sizeof h);
-    result = gsec_aes_encrypt_block(&ctx->aes, h, h);
+    result = aes_encrypt_block_body(&ctx->aes, h, h);
   }
   if (result != GSEC_OK) {
     gsec_wipe(ctx, sizeof *ctx);
@@ -177,14 +179,14 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_init_body(
   }
   ghash_key(ctx->h, h, ctx->aes.impl);
   gsec_wipe(h, sizeof h);
-  aes_scrub_stack();
   ctx->magic = GSEC_AES_GCM_MAGIC;
   return GSEC_OK;
 }
 
 GSEC_Result gsec_aes_gcm_init(
     GSEC_Aes_Gcm * ctx, const void * key, size_t key_len) {
-  return registers_clear_then(aes_gcm_init_body(ctx, key, key_len));
+  return registers_clear_then(
+      stack_clear_aes_then(aes_gcm_init_body(ctx, key, key_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_seal_body(const GSEC_Aes_Gcm * ctx,
@@ -215,15 +217,15 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_seal_body(const GSEC_Aes_Gcm * ctx,
   gsec_wipe(counter, sizeof counter);
   gsec_wipe(mask, sizeof mask);
   gsec_wipe(full, sizeof full);
-  aes_scrub_stack();
   return GSEC_OK;
 }
 
 GSEC_Result gsec_aes_gcm_seal(const GSEC_Aes_Gcm * ctx, const void * iv,
     size_t iv_len, const void * aad, size_t aad_len, const void * pt,
     size_t pt_len, void * ct, void * tag, size_t tag_len) {
-  return registers_clear_then(aes_gcm_seal_body(
-      ctx, iv, iv_len, aad, aad_len, pt, pt_len, ct, tag, tag_len));
+  return registers_clear_then(
+      stack_clear_aes_then(aes_gcm_seal_body(
+          ctx, iv, iv_len, aad, aad_len, pt, pt_len, ct, tag, tag_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_open_body(const GSEC_Aes_Gcm * ctx,
@@ -263,15 +265,15 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_open_body(const GSEC_Aes_Gcm * ctx,
   gsec_wipe(j0, sizeof j0);
   gsec_wipe(mask, sizeof mask);
   gsec_wipe(full, sizeof full);
-  aes_scrub_stack();
   return result;
 }
 
 GSEC_Result gsec_aes_gcm_open(const GSEC_Aes_Gcm * ctx, const void * iv,
     size_t iv_len, const void * aad, size_t aad_len, const void * ct,
     size_t ct_len, void * pt, const void * tag, size_t tag_len) {
-  return registers_clear_then(aes_gcm_open_body(
-      ctx, iv, iv_len, aad, aad_len, ct, ct_len, pt, tag, tag_len));
+  return registers_clear_then(
+      stack_clear_aes_then(aes_gcm_open_body(
+          ctx, iv, iv_len, aad, aad_len, ct, ct_len, pt, tag, tag_len)));
 }
 
 GSEC_Result gsec_aes_gcm_wipe(GSEC_Aes_Gcm * ctx) {
@@ -288,9 +290,9 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_encrypt_body(const void * key,
   GSEC_Aes_Gcm ctx;
   GSEC_Result result;
 
-  result = gsec_aes_gcm_init(&ctx, key, key_len);
+  result = aes_gcm_init_body(&ctx, key, key_len);
   if (result == GSEC_OK) {
-    result = gsec_aes_gcm_seal(&ctx, iv, iv_len, aad, aad_len, pt, pt_len, ct,
+    result = aes_gcm_seal_body(&ctx, iv, iv_len, aad, aad_len, pt, pt_len, ct,
         tag, tag_len);
   }
   gsec_wipe(&ctx, sizeof ctx);
@@ -300,8 +302,10 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_encrypt_body(const void * key,
 GSEC_Result gsec_aes_gcm_encrypt(const void * key, size_t key_len,
     const void * iv, size_t iv_len, const void * aad, size_t aad_len,
     const void * pt, size_t pt_len, void * ct, void * tag, size_t tag_len) {
-  return registers_clear_then(aes_gcm_encrypt_body(
-      key, key_len, iv, iv_len, aad, aad_len, pt, pt_len, ct, tag, tag_len));
+  return registers_clear_then(
+      stack_clear_aes_then(aes_gcm_encrypt_body(
+          key, key_len, iv, iv_len, aad, aad_len, pt, pt_len, ct, tag,
+          tag_len)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_decrypt_body(const void * key,
@@ -311,9 +315,9 @@ GSEC_OUT_OF_LINE static GSEC_Result aes_gcm_decrypt_body(const void * key,
   GSEC_Aes_Gcm ctx;
   GSEC_Result result;
 
-  result = gsec_aes_gcm_init(&ctx, key, key_len);
+  result = aes_gcm_init_body(&ctx, key, key_len);
   if (result == GSEC_OK) {
-    result = gsec_aes_gcm_open(&ctx, iv, iv_len, aad, aad_len, ct, ct_len, pt,
+    result = aes_gcm_open_body(&ctx, iv, iv_len, aad, aad_len, ct, ct_len, pt,
         tag, tag_len);
   }
   gsec_wipe(&ctx, sizeof ctx);
@@ -324,6 +328,8 @@ GSEC_Result gsec_aes_gcm_decrypt(const void * key, size_t key_len,
     const void * iv, size_t iv_len, const void * aad, size_t aad_len,
     const void * ct, size_t ct_len, void * pt, const void * tag,
     size_t tag_len) {
-  return registers_clear_then(aes_gcm_decrypt_body(
-      key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, pt, tag, tag_len));
+  return registers_clear_then(
+      stack_clear_aes_then(aes_gcm_decrypt_body(
+          key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, pt, tag,
+          tag_len)));
 }

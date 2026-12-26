@@ -31,7 +31,9 @@
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 
 #define GSEC_MD5_MAGIC 0x4d443501u
 
@@ -220,7 +222,8 @@ GSEC_OUT_OF_LINE static GSEC_Result md5_update_body(
 }
 
 GSEC_Result gsec_md5_update(GSEC_Md5 * ctx, const void * data, size_t n) {
-  return registers_clear_then(md5_update_body(ctx, data, n));
+  return registers_clear_then(
+      stack_clear_hash_then(md5_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result md5_final_body(
@@ -256,10 +259,11 @@ GSEC_OUT_OF_LINE static GSEC_Result md5_final_body(
 }
 
 GSEC_Result gsec_md5_final(GSEC_Md5 * ctx, unsigned char * out) {
-  return registers_clear_then(md5_final_body(ctx, out));
+  return registers_clear_then(
+      stack_clear_hash_then(md5_final_body(ctx, out)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result md5_body(
+GSEC_OUT_OF_LINE GSEC_Result md5_body(
     const void * data, size_t n, unsigned char * out) {
   GSEC_Md5 ctx;
   GSEC_Result result;
@@ -268,12 +272,12 @@ GSEC_OUT_OF_LINE static GSEC_Result md5_body(
   if (result != GSEC_OK) {
     return result;
   }
-  result = gsec_md5_update(&ctx, data, n);
+  result = md5_update_body(&ctx, data, n);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
     return result;
   }
-  result = gsec_md5_final(&ctx, out);
+  result = md5_final_body(&ctx, out);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
   }
@@ -281,5 +285,6 @@ GSEC_OUT_OF_LINE static GSEC_Result md5_body(
 }
 
 GSEC_Result gsec_md5(const void * data, size_t n, unsigned char * out) {
-  return registers_clear_then(md5_body(data, n, out));
+  return registers_clear_then(
+      stack_clear_hash_then(md5_body(data, n, out)));
 }

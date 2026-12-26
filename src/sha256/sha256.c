@@ -32,7 +32,9 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha256.h>
 
+#include "../core/unwrapped.h"
 #include "../core/registers.h"
+#include "../core/stack_clear.h"
 #include "sha256_rounds.h"
 
 #define GSEC_SHA256_MAGIC 0x53484132u
@@ -163,7 +165,7 @@ GSEC_Result gsec_sha256_init(GSEC_Sha256 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result sha256_update_body(
+GSEC_OUT_OF_LINE GSEC_Result sha256_update_body(
     GSEC_Sha256 * ctx, const void * data, size_t n) {
   const unsigned char * p;
   uint64_t add;
@@ -214,10 +216,11 @@ GSEC_OUT_OF_LINE static GSEC_Result sha256_update_body(
 }
 
 GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
-  return registers_clear_then(sha256_update_body(ctx, data, n));
+  return registers_clear_then(
+      stack_clear_hash_then(sha256_update_body(ctx, data, n)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result sha256_final_body(
+GSEC_OUT_OF_LINE GSEC_Result sha256_final_body(
     GSEC_Sha256 * ctx, unsigned char * out) {
   unsigned i;
 
@@ -250,10 +253,11 @@ GSEC_OUT_OF_LINE static GSEC_Result sha256_final_body(
 }
 
 GSEC_Result gsec_sha256_final(GSEC_Sha256 * ctx, unsigned char * out) {
-  return registers_clear_then(sha256_final_body(ctx, out));
+  return registers_clear_then(
+      stack_clear_hash_then(sha256_final_body(ctx, out)));
 }
 
-GSEC_OUT_OF_LINE static GSEC_Result sha256_body(
+GSEC_OUT_OF_LINE GSEC_Result sha256_body(
     const void * data, size_t n, unsigned char * out) {
   GSEC_Sha256 ctx;
   GSEC_Result result;
@@ -262,12 +266,12 @@ GSEC_OUT_OF_LINE static GSEC_Result sha256_body(
   if (result != GSEC_OK) {
     return result;
   }
-  result = gsec_sha256_update(&ctx, data, n);
+  result = sha256_update_body(&ctx, data, n);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
     return result;
   }
-  result = gsec_sha256_final(&ctx, out);
+  result = sha256_final_body(&ctx, out);
   if (result != GSEC_OK) {
     gsec_wipe(&ctx, sizeof ctx);
   }
@@ -275,5 +279,6 @@ GSEC_OUT_OF_LINE static GSEC_Result sha256_body(
 }
 
 GSEC_Result gsec_sha256(const void * data, size_t n, unsigned char * out) {
-  return registers_clear_then(sha256_body(data, n, out));
+  return registers_clear_then(
+      stack_clear_hash_then(sha256_body(data, n, out)));
 }
