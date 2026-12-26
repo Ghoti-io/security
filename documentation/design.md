@@ -151,6 +151,16 @@ it), so the calls it makes are bound when it is loaded. The library does not
 clear this itself: how much the loader saves, and how deep, belongs to the C
 library and the processor.
 
+**The library is compiled without link-time optimization**, whatever `-flto`
+the build is given: the Makefile adds `-fno-lto` after the caller's flags.
+With it, GCC inlined field arithmetic into an elliptic-curve function's own
+frame, above the frame that clears the stack, and left a nonce inverse and a
+shared secret there; Clang inlined the RSA clear itself away. It also rewrites
+code the constant-time gates judged one file at a time. An archive of plain
+objects cannot be seen into by an application's own `-flto`, so a program
+links what the gates ran, and `check-lto` holds that. A build of these sources
+by another build system must leave link-time optimization off for them.
+
 ## 2. What is implemented
 
 | Function | Contract |

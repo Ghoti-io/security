@@ -210,7 +210,13 @@ ifeq ($(OS_NAME), Windows)
 CFLAGS += -DGSEC_STATIC
 CXXFLAGS += -DGSEC_STATIC
 endif
-LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGSEC_BUILD $(EXTRA_CFLAGS)
+# -fno-lto comes last, after the caller's flags. Under link-time optimization a
+# compiler inlines field arithmetic into the public function's own frame, which
+# no stack clear below that frame can reach, and rewrites code the
+# constant-time gates judged one file at a time. An object without the
+# compiler's intermediate code is opaque to an application's LTO, so what a
+# program links is what the gates ran. check-lto holds this.
+LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGSEC_BUILD $(EXTRA_CFLAGS) -fno-lto
 LDFLAGS := -L /usr/lib -lstdc++ -lm $(EXTRA_LDFLAGS)
 # System libraries the archive needs, named AFTER it on a link line. -lbcrypt is
 # here and not in LDFLAGS because LDFLAGS precedes the archive on every link
@@ -272,7 +278,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
-	check-stack-levels check-ct-O0 check-ct-portable
+	check-stack-levels check-ct-O0 check-ct-portable check-lto
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -391,7 +397,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1060,6 +1066,44 @@ ifeq ($(OS_NAME), Linux)
 	done
 else
 	@printf 'check-stack-levels: skipped (Linux only)\n'
+endif
+
+# A caller who asks for -flto still gets an archive of plain machine code, and
+# the stack scans pass over it. Each compiler is asked, because each has its own
+# intermediate form: GCC's is a section of the object, and Clang's is a file
+# that is not ELF at all. readelf reads every member of the archive in place.
+check-lto: ## Check that -flto in EXTRA_CFLAGS does not reach the library
+ifeq ($(OS_NAME), Linux)
+	@for cc in $(CC) clang; do \
+		if ! command -v $$cc >/dev/null 2>&1; then \
+			printf 'check-lto: no %s, it is not asked\n' $$cc >&2; continue; \
+		fi; \
+		case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+		dir=./build/$(BUILD)-lto-$$(basename $$cc); \
+		lib=$$dir/apps/$(STATIC_TARGET); \
+		$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
+			EXTRA_CFLAGS=-flto TEST_GATES= $$lib > /dev/null || exit 1; \
+		headers=$$(LC_ALL=C readelf -SW $$lib 2>&1) \
+			|| { printf 'check-lto: readelf cannot read all of %s\n' $$lib >&2; exit 1; }; \
+		if printf '%s\n' "$$headers" | grep -q '\.gnu\.lto_\|\.llvm\.lto\|Error:'; then \
+			printf 'check-lto: %s from %s carries LTO code\n' $$lib $$cc >&2; exit 1; \
+		fi; \
+		n=$$(printf '%s\n' "$$headers" | grep -c '^File: '); \
+		[ $$n -gt 50 ] || { printf 'check-lto: only %s members read\n' $$n >&2; exit 1; }; \
+		for test in $(STACK_SCAN_TESTS); do \
+			$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
+				EXTRA_CFLAGS=-flto TEST_GATES= $$dir/apps/$$test$(EXE_EXTENSION) \
+				> /dev/null || exit 1; \
+			LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/$$test$(EXE_EXTENSION) \
+				--gtest_brief=1 --gtest_filter='$(STACK_SCAN_FILTER)' > $$dir/$$test.log 2>&1 \
+				|| { cat $$dir/$$test.log; exit 1; }; \
+			grep -q '\[  PASSED  \] 1 test' $$dir/$$test.log \
+				|| { cat $$dir/$$test.log; printf 'check-lto: the scan of %s did not run\n' $$test >&2; exit 1; }; \
+		done; \
+		printf 'check-lto: %s, %s members without LTO code, the stack scans pass\n' $$cc $$n; \
+	done
+else
+	@printf 'check-lto: skipped (Linux only)\n'
 endif
 
 # The ASan+UBSan tree is built with its own flags (-O1 and the
