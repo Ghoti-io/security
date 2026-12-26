@@ -34,6 +34,7 @@
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/burn_probe.h"
 #include "../ec/burn.h"
 #include "../p256/p256_point.h"
 #include "../p256/sc_p256.h"
@@ -72,7 +73,8 @@ GSEC_Result gsec_ecdh_p256_keygen(void * scalar, void * out) {
   return gsec_ecdsa_p256_keygen(scalar, out);
 }
 
-GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer, void * out) {
+GSEC_OUT_OF_LINE
+static GSEC_Result ecdh_body(const void * scalar, const void * peer, void * out) {
   unsigned char scalar_copy[GSEC_P256_LEN];
   unsigned char peer_copy[GSEC_P256_PUBLIC_LEN];
   p256_point point;
@@ -103,6 +105,12 @@ GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer, void * out) {
   gsec_wipe(&point, sizeof point);
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
+  return result;
+}
+
+GSEC_Result gsec_ecdh_p256(const void * scalar, const void * peer, void * out) {
+  GSEC_Result result = ecdh_body(scalar, peer, out);
+
   p256_burn();
   return result;
 }

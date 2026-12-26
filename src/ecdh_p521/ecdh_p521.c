@@ -34,6 +34,7 @@
 #include <ghoti.io/security/ecdsa_p521.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/burn_probe.h"
 #include "../ec/burn.h"
 #include "../p521/p521_point.h"
 #include "../p521/sc_p521.h"
@@ -72,7 +73,8 @@ GSEC_Result gsec_ecdh_p521_keygen(void * scalar, void * out) {
   return gsec_ecdsa_p521_keygen(scalar, out);
 }
 
-GSEC_Result gsec_ecdh_p521(const void * scalar, const void * peer, void * out) {
+GSEC_OUT_OF_LINE
+static GSEC_Result ecdh_body(const void * scalar, const void * peer, void * out) {
   unsigned char scalar_copy[GSEC_P521_LEN];
   unsigned char peer_copy[GSEC_P521_PUBLIC_LEN];
   p521_point point;
@@ -103,6 +105,12 @@ GSEC_Result gsec_ecdh_p521(const void * scalar, const void * peer, void * out) {
   gsec_wipe(&point, sizeof point);
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
+  return result;
+}
+
+GSEC_Result gsec_ecdh_p521(const void * scalar, const void * peer, void * out) {
+  GSEC_Result result = ecdh_body(scalar, peer, out);
+
   p521_burn();
   return result;
 }

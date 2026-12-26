@@ -36,6 +36,7 @@
 #include <ghoti.io/security/sha256.h>
 
 #include "../ecdsa/rfc6979.h"
+#include "../core/burn_probe.h"
 #include "../ec/burn.h"
 #include "../p256/p256_point.h"
 #include "../p256/p256_vartime.h"
@@ -66,7 +67,8 @@ static int scalar_ok(const unsigned char in[LEN], sc_p256 * d) {
   return publish(sc_p256_lt_n(d)) && gsec_equal(in, ZERO, LEN) != GSEC_OK;
 }
 
-GSEC_Result gsec_ecdsa_p256_public(const void * scalar, void * out) {
+GSEC_OUT_OF_LINE
+static GSEC_Result public_body(const void * scalar, void * out) {
   unsigned char scalar_copy[LEN];
   unsigned char raw[GSEC_ECDSA_P256_PUBLIC_LEN];
   sc_p256 d;
@@ -82,7 +84,6 @@ GSEC_Result gsec_ecdsa_p256_public(const void * scalar, void * out) {
     gsec_wipe(scalar_copy, sizeof scalar_copy);
     gsec_wipe(&d, sizeof d);
     gsec_wipe(out, GSEC_ECDSA_P256_PUBLIC_LEN);
-    p256_burn();
     return GSEC_ERR_INVALID;
   }
   fe_p256_to_bytes(raw, &x);
@@ -93,11 +94,18 @@ GSEC_Result gsec_ecdsa_p256_public(const void * scalar, void * out) {
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
   gsec_wipe(raw, sizeof raw);
-  p256_burn();
   return GSEC_OK;
 }
 
-GSEC_Result gsec_ecdsa_p256_keygen(void * scalar, void * out) {
+GSEC_Result gsec_ecdsa_p256_public(const void * scalar, void * out) {
+  GSEC_Result result = public_body(scalar, out);
+
+  p256_burn();
+  return result;
+}
+
+GSEC_OUT_OF_LINE
+static GSEC_Result keygen_body(void * scalar, void * out) {
   unsigned char draw[LEN];
   sc_p256 d;
   GSEC_Result result = GSEC_ERR_INTERNAL;
@@ -116,7 +124,7 @@ GSEC_Result gsec_ecdsa_p256_keygen(void * scalar, void * out) {
     /* No draw has more bits than the order. */
     draw[0] &= (unsigned char)(0xffu >> (8u * LEN - SC_P256_BITS));
     if (scalar_ok(draw, &d)) {
-      result = gsec_ecdsa_p256_public(draw, out);
+      result = public_body(draw, out);
       break;
     }
     result = GSEC_ERR_INTERNAL;
@@ -132,7 +140,15 @@ GSEC_Result gsec_ecdsa_p256_keygen(void * scalar, void * out) {
   return result;
 }
 
-GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
+GSEC_Result gsec_ecdsa_p256_keygen(void * scalar, void * out) {
+  GSEC_Result result = keygen_body(scalar, out);
+
+  p256_burn();
+  return result;
+}
+
+GSEC_OUT_OF_LINE
+static GSEC_Result sign_digest_body(const void * scalar, uint32_t hash,
     const void * digest, size_t digest_len, void * sig) {
   unsigned char scalar_copy[LEN];
   unsigned char bits[LEN];
@@ -228,7 +244,13 @@ GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
   gsec_wipe(&nonce, sizeof nonce);
   gsec_wipe(&d, sizeof d);
   gsec_wipe(&e, sizeof e);
-  /* The scalar arithmetic left the nonce's inverse in its frames. */
+  return result;
+}
+
+GSEC_Result gsec_ecdsa_p256_sign_digest(const void * scalar, uint32_t hash,
+    const void * digest, size_t digest_len, void * sig) {
+  GSEC_Result result = sign_digest_body(scalar, hash, digest, digest_len, sig);
+
   p256_burn();
   return result;
 }

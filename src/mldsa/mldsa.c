@@ -57,9 +57,10 @@
 /* Bytes below its own frame that a call clears before it returns: the frames
  * of the helpers it called, which hold what no local name reaches (spilled
  * temporaries, the SHAKE states' copies, and at -O0 every scalar a loop kept).
- * Locals and the working memory are wiped by name. The stack test fails when
- * this is too small for the frames a compiler builds. */
-#define SCRUB_BYTES 4096u
+ * Locals and the working memory are wiped by name. The public calls clear
+ * after everything they did has returned, so this has to reach past all of it
+ * by itself; check-burn-depth fails when it does not. */
+#define SCRUB_BYTES 5120u
 
 const MldsaParams mldsa44_params = {
   4, 4, 2, 39, 78, 80, 17, 32, (Q - 1u) / 88u, MLDSA_MAX_ATTEMPTS,
@@ -674,7 +675,8 @@ static int touches(const void * out, size_t n, const void * in, size_t in_n) {
 
 /* Key generation from a seed, or from the kernel when seed_in is NULL. The
  * seed drawn is written to seed_out. */
-static GSEC_Result keygen(const MldsaParams * p, const void * seed_in,
+GSEC_OUT_OF_LINE
+static GSEC_Result keygen_body(const MldsaParams * p, const void * seed_in,
     void * seed_out, void * pk, void * sk) {
   unsigned char xi[32];
   GSEC_Result result = GSEC_OK;
@@ -698,6 +700,13 @@ static GSEC_Result keygen(const MldsaParams * p, const void * seed_in,
     gsec_wipe(sk, p->sk_len);
   }
   gsec_wipe(xi, sizeof xi);
+  return result;
+}
+
+static GSEC_Result keygen(const MldsaParams * p, const void * seed_in,
+    void * seed_out, void * pk, void * sk) {
+  GSEC_Result result = keygen_body(p, seed_in, seed_out, pk, sk);
+
   scrub_stack();
   return result;
 }
@@ -734,7 +743,8 @@ static GSEC_Result keygen_from_seed(const MldsaParams * p, const void * seed,
   return keygen(p, seed, NULL, pk, sk);
 }
 
-static GSEC_Result public_key(const MldsaParams * p, const void * sk,
+GSEC_OUT_OF_LINE
+static GSEC_Result public_body(const MldsaParams * p, const void * sk,
     size_t sk_len, void * pk) {
   int pk_in = touches(pk, p->pk_len, sk, input_span(sk_len, p->sk_len));
   GSEC_Result result;
@@ -753,7 +763,16 @@ static GSEC_Result public_key(const MldsaParams * p, const void * sk,
   return result;
 }
 
-static GSEC_Result sign(const MldsaParams * p, const void * sk, size_t sk_len,
+static GSEC_Result public_key(const MldsaParams * p, const void * sk,
+    size_t sk_len, void * pk) {
+  GSEC_Result result = public_body(p, sk, sk_len, pk);
+
+  scrub_stack();
+  return result;
+}
+
+GSEC_OUT_OF_LINE
+static GSEC_Result sign_body(const MldsaParams * p, const void * sk, size_t sk_len,
     const void * data, size_t n, const void * ctx, size_t ctx_len, void * sig,
     int hedged) {
   unsigned char pre[PREFIX_LEN];
@@ -785,6 +804,14 @@ static GSEC_Result sign(const MldsaParams * p, const void * sk, size_t sk_len,
     gsec_wipe(sig, p->sig_len);
   }
   gsec_wipe(rnd, sizeof rnd);
+  return result;
+}
+
+static GSEC_Result sign(const MldsaParams * p, const void * sk, size_t sk_len,
+    const void * data, size_t n, const void * ctx, size_t ctx_len, void * sig,
+    int hedged) {
+  GSEC_Result result = sign_body(p, sk, sk_len, data, n, ctx, ctx_len, sig, hedged);
+
   scrub_stack();
   return result;
 }

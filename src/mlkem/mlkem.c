@@ -69,17 +69,15 @@
 /* floor(2^32 / q). */
 #define BARRETT 1290167u
 
-/* Bytes below its own frame that each section 6 function clears before it
- * returns: the frames of the helpers it called, which hold what no local
- * name reaches (spilled temporaries, and at -O0 every scalar a loop kept,
- * products of secret coefficients among them). Its own locals are wiped by
- * name. The size is what the stack test shows: it fails when the deepest
- * kilobyte a call reached is not zero. On x86-64 with GCC 16 and Clang 19,
- * from -O0 to -O3, the most any build needed was 5632 bytes (Clang at -O3,
- * where 5120 left residue); this is that with a kilobyte to spare. A
- * compiler that builds deeper frames fails that test rather than leaving
- * residue unseen. */
-#define MLKEM_SCRUB_BYTES 6656u
+/* Bytes a call clears below the frame it clears from: the frames of what it
+ * called, which hold what no local name reaches (spilled temporaries, and at
+ * -O0 every scalar a loop kept, products of secret coefficients among them).
+ * Locals are wiped by name. The public calls clear after everything they did
+ * has returned, so the size has to reach past all of it by itself;
+ * check-burn-depth fails when it does not. The deepest seen is about 9 KB, with
+ * Clang at -O3 on arm64. The section 6 functions clear the same distance from
+ * their own frames, for a caller that reaches them without a public call. */
+#define MLKEM_SCRUB_BYTES 11264u
 
 typedef struct {
   uint16_t c[256];
@@ -634,7 +632,8 @@ static int touches(const void * out, size_t n, const void * in, size_t in_n) {
   return out != NULL && in != NULL && gsec_ranges_overlap(out, n, in, in_n);
 }
 
-static GSEC_Result mlkem_keygen(const MlkemParams * p, void * ek, void * dk) {
+GSEC_OUT_OF_LINE
+static GSEC_Result keygen_body(const MlkemParams * p, void * ek, void * dk) {
   unsigned char dz[64];
   GSEC_Result result;
 
@@ -658,11 +657,19 @@ static GSEC_Result mlkem_keygen(const MlkemParams * p, void * ek, void * dk) {
   return GSEC_OK;
 }
 
+static GSEC_Result mlkem_keygen(const MlkemParams * p, void * ek, void * dk) {
+  GSEC_Result result = keygen_body(p, ek, dk);
+
+  scrub_stack();
+  return result;
+}
+
 /* An output that overlaps an input is refused before anything is written,
  * and the refusal wipes only the outputs that overlap no input: a wipe
  * through an alias would destroy the caller's key. Once past the first
  * check no output overlaps an input, so every later failure wipes both. */
-static GSEC_Result mlkem_encaps(const MlkemParams * p, const void * ek,
+GSEC_OUT_OF_LINE
+static GSEC_Result encaps_body(const MlkemParams * p, const void * ek,
     size_t ek_len, void * ct, void * ss) {
   /* The key checked is the key used (section 7.2): the caller's memory is
    * read once, into this copy, and both the check and the encryption read
@@ -706,9 +713,18 @@ static GSEC_Result mlkem_encaps(const MlkemParams * p, const void * ek,
   return GSEC_OK;
 }
 
+static GSEC_Result mlkem_encaps(const MlkemParams * p, const void * ek,
+    size_t ek_len, void * ct, void * ss) {
+  GSEC_Result result = encaps_body(p, ek, ek_len, ct, ss);
+
+  scrub_stack();
+  return result;
+}
+
 /* The same rule: ss overlapping the key or the ciphertext is refused, and
  * then ss is left as it is, because it is the caller's key or ciphertext. */
-static GSEC_Result mlkem_decaps(const MlkemParams * p, const void * dk,
+GSEC_OUT_OF_LINE
+static GSEC_Result decaps_body(const MlkemParams * p, const void * dk,
     size_t dk_len, const void * ct, size_t ct_len, void * ss) {
   int ss_in = touches(ss, MLKEM_SS_LEN, dk,
       input_span(dk_len, p->dk_len)) ||
@@ -729,6 +745,14 @@ static GSEC_Result mlkem_decaps(const MlkemParams * p, const void * dk,
   mlkem_decaps_internal(p, (const unsigned char *)dk,
       (const unsigned char *)ct, (unsigned char *)ss);
   return GSEC_OK;
+}
+
+static GSEC_Result mlkem_decaps(const MlkemParams * p, const void * dk,
+    size_t dk_len, const void * ct, size_t ct_len, void * ss) {
+  GSEC_Result result = decaps_body(p, dk, dk_len, ct, ct_len, ss);
+
+  scrub_stack();
+  return result;
 }
 
 GSEC_Result gsec_mlkem512_keygen(void * ek, void * dk) {

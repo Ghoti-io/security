@@ -594,7 +594,8 @@ static int touches(const void * out, size_t n, const void * in, size_t in_n) {
 
 /* Key generation from 3n bytes of seed, or from the kernel when seed is
  * NULL. */
-static GSEC_Result keygen(uint32_t set, const void * seed, size_t seed_len,
+GSEC_OUT_OF_LINE
+static GSEC_Result keygen_body(uint32_t set, const void * seed, size_t seed_len,
     int from_seed, void * pk, size_t pk_len, void * sk, size_t sk_len) {
   const SlhdsaParams * p = slhdsa_lookup(set);
   size_t span = p == NULL ? seed_len : input_span(seed_len, 3u * p->n);
@@ -630,6 +631,13 @@ static GSEC_Result keygen(uint32_t set, const void * seed, size_t seed_len,
     gsec_wipe(sk, sk_len);
   }
   gsec_wipe(seeds, sizeof seeds);
+  return result;
+}
+
+static GSEC_Result keygen(uint32_t set, const void * seed, size_t seed_len,
+    int from_seed, void * pk, size_t pk_len, void * sk, size_t sk_len) {
+  GSEC_Result result = keygen_body(set, seed, seed_len, from_seed, pk, pk_len, sk, sk_len);
+
   scrub_stack();
   return result;
 }
@@ -644,7 +652,8 @@ GSEC_Result gsec_slhdsa_keygen_from_seed(uint32_t set, const void * seed,
   return keygen(set, seed, seed_len, 1, pk, pk_len, sk, sk_len);
 }
 
-GSEC_Result gsec_slhdsa_public(uint32_t set, const void * sk, size_t sk_len,
+GSEC_OUT_OF_LINE
+static GSEC_Result public_body(uint32_t set, const void * sk, size_t sk_len,
     void * pk, size_t pk_len) {
   const SlhdsaParams * p = slhdsa_lookup(set);
   size_t span = p == NULL ? sk_len : input_span(sk_len, 4u * p->n);
@@ -676,6 +685,13 @@ GSEC_Result gsec_slhdsa_public(uint32_t set, const void * sk, size_t sk_len,
     gsec_wipe(pk, pk_len);
     result = GSEC_ERR_CORRUPT;
   }
+  return result;
+}
+
+GSEC_Result gsec_slhdsa_public(uint32_t set, const void * sk, size_t sk_len,
+    void * pk, size_t pk_len) {
+  GSEC_Result result = public_body(set, sk, sk_len, pk, pk_len);
+
   scrub_stack();
   return result;
 }
@@ -753,7 +769,8 @@ static int prehash_fits(const SlhdsaParams * p, uint32_t prehash) {
       p->n <= prehashes[prehash - 1u].strength_n;
 }
 
-static GSEC_Result sign(uint32_t set, int use_prehash, uint32_t prehash,
+GSEC_OUT_OF_LINE
+static GSEC_Result sign_body(uint32_t set, int use_prehash, uint32_t prehash,
     const void * sk, size_t sk_len, const void * data, size_t n,
     const void * ctx, size_t ctx_len, void * sig, size_t sig_len,
     int hedged) {
@@ -790,6 +807,15 @@ static GSEC_Result sign(uint32_t set, int use_prehash, uint32_t prehash,
     gsec_wipe(sig, sig_len);
   }
   gsec_wipe(addrnd, sizeof addrnd);
+  return result;
+}
+
+static GSEC_Result sign(uint32_t set, int use_prehash, uint32_t prehash,
+    const void * sk, size_t sk_len, const void * data, size_t n,
+    const void * ctx, size_t ctx_len, void * sig, size_t sig_len,
+    int hedged) {
+  GSEC_Result result = sign_body(set, use_prehash, prehash, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len, hedged);
+
   scrub_stack();
   return result;
 }

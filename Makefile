@@ -1060,13 +1060,13 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # level: a copy of z that GCC made at -O1 was found by no build `make test`
 # then ran; and at -O3 GCC's frames under ML-KEM were deeper than the clear
 # below them. So `make test` also builds the library and the tests that scan with
-# each compiler at -O0, -O1, -O3 and -Os, each in a tree of its own, and
+# each compiler at -O0, -O1, -O3, -Og and -Os, each in a tree of its own, and
 # runs the scans there.
-STACK_LEVELS := O0 O1 O3 Os
+STACK_LEVELS := O0 O1 O3 Og Os
 STACK_SCAN_FILTER := *LeftOnTheStack*
 STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack
 
-check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3 and -Os
+check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)
 	@for cc in $(CC) clang; do \
 	if ! command -v $$cc >/dev/null 2>&1; then \
@@ -1099,7 +1099,7 @@ endif
 # holds every private-key call to it, with a kilobyte to spare. Which compiler
 # and level builds the deepest frames differs from function to function, so
 # all of them are asked.
-BURN_LEVELS := O0 O1 O2 O3 Os
+BURN_LEVELS := O0 O1 O2 O3 Og Os
 
 check-burn-depth: ## Fail when a private-key call goes deeper than it clears
 ifeq ($(OS_NAME), Linux)

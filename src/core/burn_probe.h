@@ -27,6 +27,13 @@
  * the clear would have reached. tests/unit/test_burn_depth.cpp is linked with
  * it and compares that with how deep the call went; check-burn-depth builds it
  * with each compiler at each optimization level.
+ *
+ * A clear reaches only below the function that makes it. So a public function
+ * that handles a secret holds nothing secret itself: it calls a body marked
+ * GSEC_OUT_OF_LINE, which does the work in a frame of its own, and then
+ * clears. A compiler spills secrets into the frame it is building, where
+ * nothing can wipe them by name: GCC at -Og left an ECDH shared secret in the
+ * public function's frame on arm64.
  */
 
 #ifndef GHOTI_IO_GSEC_BURN_PROBE_H
@@ -34,6 +41,12 @@
 
 #include <ghoti.io/security/macros.h>
 #include <ghoti.io/security/secret.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define GSEC_OUT_OF_LINE __attribute__((noinline))
+#else
+#define GSEC_OUT_OF_LINE
+#endif
 
 #ifdef GSEC_BURN_PROBE
 
