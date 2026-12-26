@@ -39,5 +39,6 @@
 void p256_burn(void);
 void p384_burn(void);
 void p521_burn(void);
+void curve25519_burn(void);
 
 #endif /* GHOTI_IO_GSEC_EC_BURN_H */

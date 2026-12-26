@@ -84,6 +84,7 @@
 #define p256_burn GHOTIIO_SECURITY(p256_burn)
 #define p384_burn GHOTIIO_SECURITY(p384_burn)
 #define p521_burn GHOTIIO_SECURITY(p521_burn)
+#define curve25519_burn GHOTIIO_SECURITY(curve25519_burn)
 #define fe25519_add GHOTIIO_SECURITY(fe25519_add)
 #define fe25519_cmov GHOTIIO_SECURITY(fe25519_cmov)
 #define fe25519_cswap GHOTIIO_SECURITY(fe25519_cswap)

@@ -1064,7 +1064,7 @@ ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSIO
 # runs the scans there.
 STACK_LEVELS := O0 O1 O3 Og Os
 STACK_SCAN_FILTER := *LeftOnTheStack*
-STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack
+STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack testCurve25519_stack
 
 check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)
@@ -1116,7 +1116,7 @@ ifeq ($(OS_NAME), Linux)
 		GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
 			$$dir/apps/testBurn_depth$(EXE_EXTENSION) > $$dir/burn.log 2>&1 \
 			|| { grep -v '^depth ' $$dir/burn.log; exit 1; }; \
-		grep -q '\[  PASSED  \] 5 tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
+		grep -q '\[  PASSED  \] 7 tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
 			|| { cat $$dir/burn.log; printf 'check-burn-depth: the calls were not all measured with %s at -%s\n' $$cc $$level >&2; exit 1; }; \
 		printf 'check-burn-depth: %s private-key calls within their clears with %s at -%s\n' \
 			$$(grep -c '^depth ' $$dir/burn.log) $$cc $$level; \

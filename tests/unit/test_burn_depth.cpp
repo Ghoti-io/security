@@ -117,6 +117,36 @@ CURVE(256)
 CURVE(384)
 CURVE(521)
 
+void x25519(gsectest::ScanStack & stack) {
+  Bytes d(GSEC_X25519_LEN);
+  Bytes pub(GSEC_X25519_LEN);
+  Bytes out(GSEC_X25519_LEN);
+  measure(stack, "x25519 keygen", [&]() {
+    return gsec_x25519_keygen(d.data(), pub.data()); });
+  measure(stack, "x25519 public", [&]() {
+    return gsec_x25519_public(d.data(), out.data()); });
+  measure(stack, "x25519", [&]() {
+    return gsec_x25519(d.data(), pub.data(), out.data()); });
+}
+
+void ed25519(gsectest::ScanStack & stack) {
+  Bytes seed(GSEC_ED25519_LEN);
+  Bytes pub(GSEC_ED25519_LEN);
+  Bytes sig(GSEC_ED25519_SIG_LEN);
+  measure(stack, "ed25519 keygen", [&]() {
+    return gsec_ed25519_keygen(seed.data(), pub.data()); });
+  measure(stack, "ed25519 public", [&]() {
+    return gsec_ed25519_public(seed.data(), pub.data()); });
+  measure(stack, "ed25519 sign", [&]() {
+    return gsec_ed25519_sign(seed.data(), "sample", 6, sig.data()); });
+  measure(stack, "ed25519 ctx_sign", [&]() {
+    return gsec_ed25519_ctx_sign(seed.data(), "sample", 6, "ctx", 3,
+        sig.data()); });
+  measure(stack, "ed25519 ph_sign", [&]() {
+    return gsec_ed25519_ph_sign(seed.data(), "sample", 6, nullptr, 0,
+        sig.data()); });
+}
+
 #define MLKEM(S)                                                              \
   void mlkem_##S(gsectest::ScanStack & stack) {                               \
     const std::string p = "mlkem" #S " ";                                     \
@@ -290,6 +320,8 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
   }
 
 DEPTH_TEST(Curves, curve_256(stack); curve_384(stack); curve_521(stack))
+DEPTH_TEST(X25519, x25519(stack))
+DEPTH_TEST(Ed25519, ed25519(stack))
 DEPTH_TEST(Mlkem, mlkem_512(stack); mlkem_768(stack); mlkem_1024(stack))
 DEPTH_TEST(Mldsa, mldsa_44(stack); mldsa_65(stack); mldsa_87(stack))
 DEPTH_TEST(Slhdsa, slhdsa(stack))

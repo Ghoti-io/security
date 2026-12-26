@@ -37,6 +37,9 @@
 #define P256_BURN_BYTES 10752u
 #define P384_BURN_BYTES 10752u
 #define P521_BURN_BYTES 10752u
+/* X25519 and Ed25519, whose field elements are sixteen 64-bit limbs. The
+ * deepest, an Ed25519 signature, used about 6.3 KB. */
+#define CURVE25519_BURN_BYTES 8192u
 
 void p256_burn(void) {
   GSEC_BURN_STACK(P256_BURN_BYTES);
@@ -48,4 +51,8 @@ void p384_burn(void) {
 
 void p521_burn(void) {
   GSEC_BURN_STACK(P521_BURN_BYTES);
+}
+
+void curve25519_burn(void) {
+  GSEC_BURN_STACK(CURVE25519_BURN_BYTES);
 }

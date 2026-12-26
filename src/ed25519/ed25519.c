@@ -35,9 +35,11 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha512.h>
 
+#include "../core/burn_probe.h"
 #include "../core/mask.h"
 
 #include "../curve25519/fe25519.h"
+#include "../ec/burn.h"
 
 #include <string.h>
 
@@ -549,7 +551,8 @@ static void public_from_scalar(unsigned char out[32], const unsigned char scalar
   ge_wipe(&p);
 }
 
-GSEC_Result gsec_ed25519_public(const void * seed, void * out) {
+GSEC_OUT_OF_LINE
+static GSEC_Result public_body(const void * seed, void * out) {
   unsigned char seed_copy[GSEC_ED25519_LEN];
   unsigned char hash[GSEC_SHA512_DIGEST_LEN];
   unsigned char scalar[GSEC_ED25519_LEN];
@@ -575,7 +578,15 @@ GSEC_Result gsec_ed25519_public(const void * seed, void * out) {
   return GSEC_OK;
 }
 
-GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
+GSEC_Result gsec_ed25519_public(const void * seed, void * out) {
+  GSEC_Result result = public_body(seed, out);
+
+  curve25519_burn();
+  return result;
+}
+
+GSEC_OUT_OF_LINE
+static GSEC_Result keygen_body(void * seed, void * out) {
   unsigned char draw[GSEC_ED25519_LEN];
   GSEC_Result result;
 
@@ -584,7 +595,7 @@ GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
   }
   result = gsec_random_bytes(draw, sizeof draw, NULL);
   if (result == GSEC_OK) {
-    result = gsec_ed25519_public(draw, out);
+    result = public_body(draw, out);
   }
   if (result == GSEC_OK) {
     memcpy(seed, draw, sizeof draw);
@@ -596,7 +607,15 @@ GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
   return result;
 }
 
-static GSEC_Result sign_variant(const void * seed, const void * data, size_t n,
+GSEC_Result gsec_ed25519_keygen(void * seed, void * out) {
+  GSEC_Result result = keygen_body(seed, out);
+
+  curve25519_burn();
+  return result;
+}
+
+GSEC_OUT_OF_LINE
+static GSEC_Result sign_body(const void * seed, const void * data, size_t n,
     void * out, int phflag, const void * ctx, size_t ctx_len) {
   unsigned char seed_copy[GSEC_ED25519_LEN];
   unsigned char hash[GSEC_SHA512_DIGEST_LEN];
@@ -696,6 +715,14 @@ static GSEC_Result sign_variant(const void * seed, const void * data, size_t n,
   gsec_wipe(dom, sizeof dom);
   gsec_wipe(ph, sizeof ph);
   return GSEC_OK;
+}
+
+static GSEC_Result sign_variant(const void * seed, const void * data, size_t n,
+    void * out, int phflag, const void * ctx, size_t ctx_len) {
+  GSEC_Result result = sign_body(seed, data, n, out, phflag, ctx, ctx_len);
+
+  curve25519_burn();
+  return result;
 }
 
 GSEC_Result gsec_ed25519_sign(const void * seed, const void * data, size_t n,
