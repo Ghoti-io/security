@@ -737,6 +737,10 @@ ifeq ($(OS_NAME), Linux)
 			"$$want" "$$out" >&2; \
 		exit 1; \
 	fi; \
+	if ! printf '%s\n' "$$out" | grep -q '^ct-rsa-keygen: checked$$'; then \
+		printf 'check-ct: the RSA key generation case did not run:\n%s\n' "$$out" >&2; \
+		exit 1; \
+	fi; \
 	if ! printf '%s\n' "$$out" | grep -q '^ct-mlkem: checked$$'; then \
 		printf 'check-ct: the ML-KEM cases did not run:\n%s\n' "$$out" >&2; \
 		exit 1; \
@@ -752,6 +756,7 @@ ifeq ($(OS_NAME), Linux)
 	printf '%s\n' "$$out" | grep '^ct-aes: ' | sed 's/^ct-aes: /check-ct: AES /'; \
 	printf 'check-ct: ML-KEM-512, -768 and -1024 keygen, encaps and decaps (both arms) checked\n'; \
 	printf 'check-ct: ML-DSA keygen, sign and public, all three parameter sets, checked\n'; \
+	printf 'check-ct: RSA key generation and private-key export checked\n'; \
 	printf 'check-ct: SLH-DSA keygen, sign and public checked\n'
 	@out=$$(valgrind --error-exitcode=1 --leak-check=no --undef-value-errors=yes $(CT_APP)/leak 2>&1); \
 	rc=$$?; \
@@ -1604,6 +1609,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p521$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/rsa_keygen$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/slhdsa$(EXE_EXTENSION) \
 		$(ORACLE_MLKEM) $(ORACLE_MLDSA) ## Fail if OpenSSL and this library disagree
 	@GHOTI_ORACLE_REQUIRED=1 GSEC_SHA256_BIN="$(APP_DIR)/examples/sha256$(EXE_EXTENSION)" \
@@ -1632,6 +1638,7 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_ECDH_P384_BIN="$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION)" \
 		GSEC_ECDH_P521_BIN="$(APP_DIR)/examples/ecdh_p521$(EXE_EXTENSION)" \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
+		GSEC_RSA_KEYGEN_BIN="$(APP_DIR)/examples/rsa_keygen$(EXE_EXTENSION)" \
 		GSEC_MLKEM_BIN="$(ORACLE_MLKEM)" \
 		GSEC_MLDSA_BIN="$(ORACLE_MLDSA)" \
 		GSEC_SLHDSA_BIN="$(APP_DIR)/examples/slhdsa$(EXE_EXTENSION)" \

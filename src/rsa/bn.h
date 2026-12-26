@@ -121,6 +121,34 @@ void bn_reduce(bn * out, const bn_limb * a, int len, const bn_mont * ctx);
  */
 void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod);
 
+/*
+ * a / mod and a mod mod, where a is len limbs long and mod is any number but
+ * zero. quot, len limbs, may be NULL. It takes the same time for every value
+ * of those widths.
+ */
+void bn_divrem_ct(bn_limb * quot, bn * rem, const bn_limb * a, int len,
+    const bn * mod);
+
+/* The greatest common divisor of a and b, which have one width and are not
+ * both zero. */
+void bn_gcd_ct(bn * out, const bn * a, const bn * b);
+
+/*
+ * One round of the Miller-Rabin test (FIPS 186-5 B.3.1) of the odd number
+ * ctx->mod, w, with the base b, 1 < b < w - 1. a is the number of times 2
+ * divides w - 1. 1 when the base does not show w to be composite, else 0. No
+ * branch on w, b or a, but for whether a is 64 or more, which a random w is
+ * with probability 2^-63 and which is declared public.
+ */
+uint32_t bn_mr_round(const bn * b, const bn_mont * ctx, unsigned a);
+
+/* 1 when a and b, which have one width, are more than 2^bit apart. No branch
+ * on them. bit is below that width in bits. */
+uint32_t bn_apart(const bn * a, const bn * b, unsigned bit);
+
+/* The number of times 2 divides a, which is not zero. No branch on it. */
+unsigned bn_twos(const bn * a);
+
 /* a - b mod m. Both are below m. */
 void bn_modsub(bn * out, const bn * a, const bn * b, const bn_mont * ctx);
 

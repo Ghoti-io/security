@@ -397,7 +397,25 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
     return gsec_rsa_private_key_oaep_decrypt(key, h, h, nullptr, 0,
         pkcs1.data(), pkcs1.size(), out.data(), out.size(), &len); },
     Expect::refused);
+  Bytes exported(GSEC_RSA_PRIVATE_KEY_EXPORT_MAX);
+  GSEC_RsaPrivateParts got;
+  measure(stack, p + "key export", [&]() {
+    return gsec_rsa_private_key_export(key, exported.data(), exported.size(),
+        &got); });
+  measure(stack, p + "key export refused", [&]() {
+    return gsec_rsa_private_key_export(key, exported.data(), 16, &got); },
+    Expect::refused);
   gsec_rsa_private_key_free(key);
+}
+
+/* The same code at every length, and the shortest is the quickest to make. */
+void rsa_keygen(gsectest::ScanStack & stack) {
+  GSEC_RsaPrivateKey * key = nullptr;
+  measure(stack, "rsa keygen", [&]() {
+    return gsec_rsa_keygen(2048, nullptr, 0, &key); });
+  gsec_rsa_private_key_free(key);
+  measure(stack, "rsa keygen refused", [&]() {
+    return gsec_rsa_keygen(1024, nullptr, 0, &key); }, Expect::refused);
 }
 
 /* Every call of the symmetric table clears once. */
@@ -434,7 +452,8 @@ DEPTH_TEST(Ed25519, ed25519(stack))
 DEPTH_TEST(Mlkem, mlkem_512(stack); mlkem_768(stack); mlkem_1024(stack))
 DEPTH_TEST(Mldsa, mldsa_44(stack); mldsa_65(stack); mldsa_87(stack))
 DEPTH_TEST(Slhdsa, slhdsa(stack))
-DEPTH_TEST(Rsa, rsa(stack, "balanced-2048"); rsa(stack, "p-shorter"))
+DEPTH_TEST(Rsa, rsa(stack, "balanced-2048"); rsa(stack, "p-shorter");
+    rsa_keygen(stack))
 DEPTH_TEST(Symmetric, symmetric(stack))
 
 #else

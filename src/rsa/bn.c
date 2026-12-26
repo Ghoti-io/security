@@ -37,6 +37,10 @@
  * Bernstein and B.-Y. Yang, "Fast constant-time gcd computation and modular
  * inversion" (2019): a fixed number of division steps, taken in batches that
  * work on the low limb alone and are then applied to the whole numbers.
+ *
+ * Key generation also has a binary greatest common divisor for two numbers of
+ * any parity, a division with its quotient, and a Miller-Rabin round, each
+ * with a number of steps that does not depend on the values.
  */
 
 #include "bn.h"
@@ -391,7 +395,8 @@ void bn_reduce(bn * out, const bn_limb * a, int n, const bn_mont * ctx) {
   gsec_wipe(t, sizeof t[0] * (size_t)(2 * len + 2));
 }
 
-void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod) {
+void bn_divrem_ct(bn_limb * quot, bn * out, const bn_limb * a, int len,
+    const bn * mod) {
   bn_limb r[BN_LIMBS];
   bn_limb d[BN_LIMBS];
   int width = mod->n;
@@ -400,9 +405,13 @@ void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod) {
   int i;
 
   memset(r, 0, bytes);
+  if (quot != NULL) {
+    memset(quot, 0, sizeof quot[0] * (size_t)len);
+  }
   for (bit = len * BN_LIMB_BITS - 1; bit >= 0; bit--) {
     bn_limb carry = (a[bit / BN_LIMB_BITS] >> (bit % BN_LIMB_BITS)) & 1u;
     uint32_t borrow;
+    uint32_t take;
 
     /* Twice r and the bit is below twice mod, since r is below mod. */
     for (i = 0; i < width; i++) {
@@ -412,12 +421,158 @@ void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod) {
       carry = next;
     }
     borrow = sub_n(d, r, mod->v, width);
-    cmov(r, d, width, bn_fold(carry) | (borrow ^ 1u));
+    take = bn_fold(carry) | (borrow ^ 1u);
+    cmov(r, d, width, take);
+    if (quot != NULL) {
+      quot[bit / BN_LIMB_BITS] |= (bn_limb)take << (bit % BN_LIMB_BITS);
+    }
   }
   memcpy(out->v, r, bytes);
   set_width(out, width);
   gsec_wipe(r, bytes);
   gsec_wipe(d, bytes);
+}
+
+void bn_rem_ct(bn * out, const bn_limb * a, int len, const bn * mod) {
+  bn_divrem_ct(NULL, out, a, len, mod);
+}
+
+/* a = a >> 1 when bit is set. */
+static void halve_if(bn_limb * a, int n, uint32_t bit) {
+  bn_limb mask = mask_of(bit);
+  int i;
+
+  for (i = 0; i < n; i++) {
+    bn_limb high = i + 1 < n ? a[i + 1] : 0;
+    bn_limb half = (bn_limb)(a[i] >> 1) | (bn_limb)(high << (BN_LIMB_BITS - 1));
+
+    a[i] ^= mask & (a[i] ^ half);
+  }
+}
+
+/*
+ * Stein's binary greatest common divisor, one step for every bit of the two
+ * numbers together: each step takes a factor of two out of at least one of
+ * them while neither is zero.
+ */
+void bn_gcd_ct(bn * out, const bn * a, const bn * b) {
+  bn_limb u[BN_LIMBS];
+  bn_limb v[BN_LIMBS];
+  bn_limb d[BN_LIMBS];
+  int width = a->n;
+  int bits = width * BN_LIMB_BITS;
+  size_t bytes = sizeof u[0] * (size_t)width;
+  uint32_t twos = 0;
+  int step;
+  int i;
+
+  memcpy(u, a->v, bytes);
+  memcpy(v, b->v, bytes);
+  for (step = 0; step < 2 * bits; step++) {
+    uint32_t u_odd = (uint32_t)u[0] & 1u;
+    uint32_t v_odd = (uint32_t)v[0] & 1u;
+    uint32_t both = u_odd & v_odd;
+    uint32_t u_less;
+    bn_limb mask;
+    bn_limb any = 0;
+
+    /* When both are odd, the smaller is taken from the larger, which is then
+     * even. */
+    u_less = sub_n(d, u, v, width);
+    cmov(u, d, width, both & (u_less ^ 1u));
+    (void)sub_n(d, v, u, width);
+    cmov(v, d, width, both & u_less);
+    u_odd = (uint32_t)u[0] & 1u;
+    v_odd = (uint32_t)v[0] & 1u;
+    /* A factor of two the two share is counted, once, while both are still
+     * nonzero. */
+    for (i = 0; i < width; i++) {
+      any |= u[i];
+    }
+    mask = mask_of(bn_fold(any));
+    any = 0;
+    for (i = 0; i < width; i++) {
+      any |= v[i];
+    }
+    mask &= mask_of(bn_fold(any));
+    twos += (uint32_t)(mask & (bn_limb)((u_odd ^ 1u) & (v_odd ^ 1u)));
+    /* Once one is zero the other is the answer, and keeps what it has. */
+    halve_if(u, width, (u_odd ^ 1u) & (uint32_t)mask);
+    halve_if(v, width, (v_odd ^ 1u) & (uint32_t)mask);
+  }
+  /* One of the two is zero, and the other has no factor of two that both had:
+   * put those back. */
+  for (i = 0; i < width; i++) {
+    u[i] |= v[i];
+  }
+  for (step = 0; step < bits; step++) {
+    /* All ones while step is below twos. The counter is hidden from the
+     * compiler, which otherwise may count step - twos in its place and test
+     * that to leave the loop: GCC 16 did at -Os. */
+    uint32_t more = (gsec_hide32((uint32_t)step) - twos) >> 31;
+    bn_limb carry = 0;
+
+    for (i = 0; i < width; i++) {
+      bn_limb next = u[i] >> (BN_LIMB_BITS - 1);
+
+      d[i] = (bn_limb)(u[i] << 1) | carry;
+      carry = next;
+    }
+    cmov(u, d, width, more);
+  }
+  memcpy(out->v, u, bytes);
+  set_width(out, width);
+  gsec_wipe(u, bytes);
+  gsec_wipe(v, bytes);
+  gsec_wipe(d, bytes);
+}
+
+uint32_t bn_apart(const bn * a, const bn * b, unsigned bit) {
+  bn_limb d[BN_LIMBS];
+  bn_limb e[BN_LIMBS];
+  int width = a->n;
+  unsigned at = bit / BN_LIMB_BITS;
+  bn_limb low = (bn_limb)(((bn_limb)1 << (bit % BN_LIMB_BITS)) - 1u);
+  bn_limb above = 0;
+  bn_limb below = 0;
+  uint32_t borrow;
+  int i;
+
+  /* The compiler does not know that bit is inside the width. */
+  memset(d, 0, sizeof d);
+  borrow = sub_n(d, a->v, b->v, width);
+  (void)sub_n(e, b->v, a->v, width);
+  cmov(d, e, width, borrow);
+  /* |a - b| is above 2^bit when it has a bit over that one, or has that one
+   * and any under it. */
+  above = d[at] >> (bit % BN_LIMB_BITS) >> 1;
+  for (i = (int)at + 1; i < width; i++) {
+    above |= d[i];
+  }
+  below = d[at] & low;
+  for (i = 0; i < (int)at; i++) {
+    below |= d[i];
+  }
+  borrow = bn_fold(above) |
+      ((uint32_t)(d[at] >> (bit % BN_LIMB_BITS)) & 1u & bn_fold(below));
+  gsec_wipe(d, sizeof d[0] * (size_t)width);
+  gsec_wipe(e, sizeof e[0] * (size_t)width);
+  return borrow;
+}
+
+unsigned bn_twos(const bn * a) {
+  uint32_t count = 0;
+  uint32_t looking = 1;
+  int bit;
+
+  for (bit = 0; bit < a->n * BN_LIMB_BITS; bit++) {
+    uint32_t set =
+        (uint32_t)(a->v[bit / BN_LIMB_BITS] >> (bit % BN_LIMB_BITS)) & 1u;
+
+    looking &= set ^ 1u;
+    count += looking;
+  }
+  return (unsigned)count;
 }
 
 void bn_modsub(bn * out, const bn * a, const bn * b, const bn_mont * ctx) {
@@ -553,6 +708,102 @@ void bn_modexp_ct(bn * out, const bn * base, const bn * exp,
   gsec_wipe(pick, bytes);
   gsec_wipe(acc, bytes);
   gsec_wipe(t, sizeof t[0] * (size_t)(2 * len + 2));
+}
+
+/* The bits below this one are walked one at a time, so that the value after
+ * each is at hand: they hold the whole run of zeros of w - 1. */
+#define MR_TAIL_BITS 64u
+
+/*
+ * b^(w - 1) from the high bit down. With w - 1 = 2^a m, the value after the
+ * bits above bit i is b^(m 2^(a - i)) for i from a down to 1, which are the
+ * values the test looks at: w - 1 at any of them, or 1 at the first, i = a.
+ * The high part of the exponent is taken four bits at a time, as
+ * bn_modexp_ct takes it, and the low part one bit at a time with a
+ * multiplication for every bit, kept or not.
+ */
+uint32_t bn_mr_round(const bn * b, const bn_mont * ctx, unsigned a) {
+  bn_limb t[SCRATCH];
+  bn_limb table[WINDOW_SIZE * BN_LIMBS];
+  bn_limb acc[BN_LIMBS];
+  bn_limb pick[BN_LIMBS];
+  bn exp = ctx->mod;
+  bn z;
+  bn minus_one = ctx->mod;
+  bn one = ctx->one;
+  int len = ctx->mod.n;
+  size_t bytes = sizeof acc[0] * (size_t)len;
+  unsigned bits = (unsigned)len * BN_LIMB_BITS;
+  unsigned tail = bits < MR_TAIL_BITS ? bits : MR_TAIL_BITS;
+  uint32_t passed = 0;
+  unsigned bit;
+  unsigned i;
+
+  /* w is odd, so w - 1 borrows nothing. */
+  exp.v[0] ^= 1u;
+  /* The Montgomery form of -1 is w less that of 1. */
+  (void)sub_n(minus_one.v, ctx->mod.v, ctx->one.v, len);
+  {
+    /* 1 when a is tail or more. */
+    uint32_t long_run = (((uint32_t)a - tail) >> 31) ^ 1u;
+
+#if defined(GSEC_CT_TEST)
+    VALGRIND_MAKE_MEM_DEFINED(&long_run, sizeof long_run);
+#endif
+    if (long_run != 0) {
+      tail = bits;
+    }
+  }
+
+  memcpy(table, ctx->one.v, bytes);
+  mont_mul(table + len, b->v, ctx->rr.v, ctx, t);
+  for (i = 2; i < WINDOW_SIZE; i++) {
+    if ((i & 1u) == 0) {
+      mont_sqr(table + i * (unsigned)len, table + (i / 2u) * (unsigned)len,
+          ctx, t);
+    } else {
+      mont_mul(table + i * (unsigned)len, table + (i - 1u) * (unsigned)len,
+          table + len, ctx, t);
+    }
+  }
+  memcpy(acc, ctx->one.v, bytes);
+  for (bit = bits; bit > tail; bit -= WINDOW_BITS) {
+    for (i = 0; i < WINDOW_BITS; i++) {
+      mont_sqr(acc, acc, ctx, t);
+    }
+    select_entry(pick, table, len, window_at(&exp, bit - WINDOW_BITS));
+    mont_mul(acc, acc, pick, ctx, t);
+  }
+
+  memset(&z, 0, sizeof z);
+  z.n = len;
+  one.n = len;
+  minus_one.n = len;
+  for (bit = tail - 1u; bit >= 1u; bit--) {
+    uint32_t on = (uint32_t)(exp.v[bit / BN_LIMB_BITS] >>
+        (bit % BN_LIMB_BITS)) & 1u;
+    /* 1 when bit is at most a, and when it is a. */
+    /* Hidden, as in bn_gcd_ct, so that no counter made of a takes over. */
+    uint32_t place = gsec_hide32((uint32_t)bit);
+    uint32_t within = (((uint32_t)a - place) >> 31) ^ 1u;
+    uint32_t first = same_index((uint32_t)a, place);
+
+    mont_sqr(acc, acc, ctx, t);
+    mont_mul(pick, acc, table + len, ctx, t);
+    cmov(acc, pick, len, on);
+    memcpy(z.v, acc, bytes);
+    passed |= within & bn_same(&z, &minus_one);
+    passed |= first & bn_same(&z, &one);
+  }
+  gsec_wipe(table, bytes * WINDOW_SIZE);
+  gsec_wipe(acc, bytes);
+  gsec_wipe(pick, bytes);
+  gsec_wipe(&z, sizeof z);
+  gsec_wipe(&exp, sizeof exp);
+  gsec_wipe(&minus_one, sizeof minus_one);
+  gsec_wipe(&one, sizeof one);
+  gsec_wipe(t, sizeof t[0] * (size_t)(2 * len + 2));
+  return passed;
 }
 
 uint32_t bn_nonzero(const bn * a) {

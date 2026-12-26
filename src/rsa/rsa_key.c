@@ -24,7 +24,9 @@
  * RSA key objects. A public key keeps the Montgomery constants of its modulus;
  * a private key keeps the same for n, p, and q and takes private operations
  * through the Chinese remainder theorem (RFC 8017 section 5.1.2). A key is
- * not changed after it is made, so any number of threads may use one.
+ * not changed after it is made, so any number of threads may use one. A
+ * private key is made here from a caller's numbers, or by rsa_keygen.c, and
+ * its numbers can be written out again.
  *
  * A private key is checked when it is made: n is p * q, qInv is the inverse
  * of q modulo p, e dP is 1 modulo p - 1 and e dQ is 1 modulo q - 1, d is dP
@@ -289,6 +291,11 @@ static int round_trips(const GSEC_RsaPrivateKey * key) {
   return good;
 }
 
+int rsa_private_key_check(GSEC_RsaPrivateKey * key) {
+  return consistent(&key->pub, &key->crt) && exponents_agree(key) &&
+      round_trips(key);
+}
+
 static GSEC_Result fill(GSEC_RsaPrivateKey * key,
     const GSEC_RsaPrivateParts * parts) {
   bn mod;
@@ -338,15 +345,11 @@ static GSEC_Result fill(GSEC_RsaPrivateKey * key,
     result = rsa_load_private(&key->crt.qinv, &key->crt.p.mod, parts->qinv,
         parts->qinv_len);
   }
-  if (result == GSEC_OK && !consistent(&key->pub, &key->crt)) {
+  if (result == GSEC_OK && !rsa_private_key_check(key)) {
     result = GSEC_ERR_INVALID;
   }
-  if (result == GSEC_OK && !exponents_agree(key)) {
-    result = GSEC_ERR_INVALID;
-  }
-  if (result == GSEC_OK && !round_trips(key)) {
-    result = GSEC_ERR_INVALID;
-  }
+  key->p_len = p_bytes;
+  key->q_len = q_bytes;
   gsec_wipe(&p, sizeof p);
   gsec_wipe(&q, sizeof q);
   return result;
@@ -404,4 +407,84 @@ void gsec_rsa_private_key_free(GSEC_RsaPrivateKey * key) {
 
 size_t gsec_rsa_private_key_size(const GSEC_RsaPrivateKey * key) {
   return key == NULL ? 0 : key->pub.k;
+}
+
+/* The numbers of a key, one after another in buf, and parts pointing at them.
+ * The order and the lengths are public; the copies take the same time whatever
+ * the numbers are. */
+RSA_BODY static GSEC_Result export_key(const GSEC_RsaPrivateKey * key,
+    void * buf, size_t buf_len, GSEC_RsaPrivateParts * parts) {
+  unsigned char * at = (unsigned char *)buf;
+  size_t k;
+  size_t p_len;
+  size_t q_len;
+  bn one;
+  bn qinv;
+
+  if (parts == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  memset(parts, 0, sizeof *parts);
+  if (key == NULL || buf == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  k = key->pub.k;
+  p_len = key->p_len;
+  q_len = key->q_len;
+  if (buf_len < 2u * k + key->pub.e_len + 3u * p_len + 2u * q_len) {
+    return GSEC_ERR_LIMIT;
+  }
+
+  parts->n = at;
+  parts->n_len = k;
+  bn_to_be(at, k, &key->pub.n.mod);
+  at += k;
+  parts->e = at;
+  parts->e_len = key->pub.e_len;
+  memcpy(at, key->pub.e, key->pub.e_len);
+  at += key->pub.e_len;
+  parts->d = at;
+  parts->d_len = k;
+  bn_to_be(at, k, &key->d);
+  at += k;
+  parts->p = at;
+  parts->p_len = p_len;
+  bn_to_be(at, p_len, &key->crt.p.mod);
+  at += p_len;
+  parts->q = at;
+  parts->q_len = q_len;
+  bn_to_be(at, q_len, &key->crt.q.mod);
+  at += q_len;
+  parts->dp = at;
+  parts->dp_len = p_len;
+  bn_to_be(at, p_len, &key->crt.dp);
+  at += p_len;
+  parts->dq = at;
+  parts->dq_len = q_len;
+  bn_to_be(at, q_len, &key->crt.dq);
+  at += q_len;
+  parts->qinv = at;
+  parts->qinv_len = p_len;
+  memset(&one, 0, sizeof one);
+  one.n = key->crt.p.mod.n;
+  one.v[0] = 1;
+  bn_mont_mul(&qinv, &key->crt.qinv, &one, &key->crt.p);
+  bn_to_be(at, p_len, &qinv);
+  gsec_wipe(&qinv, sizeof qinv);
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_export_body(
+    const GSEC_RsaPrivateKey * key, void * buf, size_t buf_len,
+    GSEC_RsaPrivateParts * parts) {
+  GSEC_Result result = export_key(key, buf, buf_len, parts);
+
+  rsa_burn();
+  return result;
+}
+
+GSEC_Result gsec_rsa_private_key_export(const GSEC_RsaPrivateKey * key,
+    void * buf, size_t buf_len, GSEC_RsaPrivateParts * parts) {
+  return registers_clear_then(
+      rsa_private_key_export_body(key, buf, buf_len, parts));
 }

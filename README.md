@@ -80,6 +80,7 @@ every one of them.
 | Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h), [`ecdh_p521.h`](include/ghoti.io/security/ecdh_p521.h) |
 | Do that in a way meant to withstand quantum computers | [`mlkem512.h`](include/ghoti.io/security/mlkem512.h) (ML-KEM-512), [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) or [`mlkem1024.h`](include/ghoti.io/security/mlkem1024.h) (ML-KEM-1024) to agree on a secret, [`mldsa.h`](include/ghoti.io/security/mldsa.h) (ML-DSA) or [`slhdsa.h`](include/ghoti.io/security/slhdsa.h) (SLH-DSA) to sign |
 | Encrypt to an RSA key | [`rsa.h`](include/ghoti.io/security/rsa.h) (OAEP) |
+| Make an RSA key pair | [`rsa.h`](include/ghoti.io/security/rsa.h) (`gsec_rsa_keygen`, 2048, 3072 or 4096 bits) |
 | Compare secrets, or erase them from memory | [`secret.h`](include/ghoti.io/security/secret.h) |
 | Check the library works on this machine at startup | [`selftest.h`](include/ghoti.io/security/selftest.h) |
 
@@ -215,9 +216,10 @@ There is a small program for each algorithm in [`examples/`](examples).
   256 MiB. Settings above a limit give `GSEC_ERR_LIMIT`. To change one, start
   from `gsec_limits_default()` and pass your own `GSEC_Limits`. Lower them if
   the stored hashes come from someone you don't trust.
-- **RSA keys are your responsibility.** There is no function to generate one,
-  the largest size is 4096 bits, and there is no smallest size: a 512-bit key,
-  which is far too weak, is accepted. (The Certificate library refuses weak keys
+- **The length of an imported RSA key is your responsibility.** `gsec_rsa_keygen`
+  makes 2048-, 3072- and 4096-bit keys only. For a key you bring, the largest
+  size is 4096 bits and there is no smallest size: a 512-bit key, which is far
+  too weak, is accepted. (The Certificate library refuses weak keys
   when it checks a certificate chain.) A program that
   uses one key many times should make a key object (`gsec_rsa_private_key_new`):
   given the primes, it signs and decrypts several times faster.

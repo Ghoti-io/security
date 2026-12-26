@@ -137,7 +137,13 @@ both orders, and at lengths that are not whole limbs. The oracle run then
 generates 2048-, 3072- and 4096-bit keys with OpenSSL, reads all their numbers
 back, and requires the PKCS#1 v1.5 signature to be OpenSSL's byte for byte,
 OpenSSL to accept the PSS signature, and this library to decrypt what OpenSSL
-encrypted with OAEP and with PKCS#1 v1.5. HMAC is
+encrypted with OAEP and with PKCS#1 v1.5. RSA key generation is judged the
+other way round: `examples/rsa_keygen.c` (`GSEC_RSA_KEYGEN_BIN`) makes a
+2048-, a 3072- and a 4096-bit key, at three public exponents, and
+`openssl pkey -check` must accept each and refuse it with one number changed,
+`openssl prime` must call p and q prime, d must be the inverse of e modulo
+lcm(p - 1, q - 1), and OpenSSL and this library must sign the same bytes with
+it. HMAC is
 compared the same way: `examples/hmac.c` (`GSEC_HMAC_BIN`) against
 `openssl dgst -mac HMAC`. HKDF uses `examples/hkdf.c` (`GSEC_HKDF_BIN`)
 against `openssl kdf HKDF`. PBKDF2 uses `examples/pbkdf2.c`
@@ -224,7 +230,7 @@ uppercase digit, a boolean expectation, and a length that does not match
 the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdh_p521`, `ecdsa_p256`, `ecdsa_p384`, `ecdsa_p521`, `ecdh_p521_acvp`, `ecdsa_p521_acvp`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
-`rsa_crt`, `rsa_oaep`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
+`rsa_crt`, `rsa_oaep`, `rsa_keygen_acvp`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
 have a file;
 `mlkem512_tr1`, `mlkem768_tr1` and `mlkem1024_tr1` are NIST's revised ML-KEM sets, run beside
 them. So do `sha3_256`,

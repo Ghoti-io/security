@@ -227,6 +227,9 @@
   GHOTIIO_SECURITY(gsec_rsa_public_key_pkcs1_v15_encrypt)
 #define gsec_rsa_public_key_oaep_encrypt                                       \
   GHOTIIO_SECURITY(gsec_rsa_public_key_oaep_encrypt)
+#define gsec_rsa_keygen GHOTIIO_SECURITY(gsec_rsa_keygen)
+#define gsec_rsa_private_key_export                                            \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_export)
 #define gsec_rsa_private_key_new GHOTIIO_SECURITY(gsec_rsa_private_key_new)
 #define gsec_rsa_private_key_free GHOTIIO_SECURITY(gsec_rsa_private_key_free)
 #define gsec_rsa_private_key_size GHOTIIO_SECURITY(gsec_rsa_private_key_size)

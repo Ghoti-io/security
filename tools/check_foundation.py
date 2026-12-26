@@ -150,6 +150,9 @@ def declarations():
 SELFTEST_EXCLUDED = {
     "rsa_pss": "verification's known answer is rsa_pss.vec, as design.md says",
     "rsa_pkcs1_v15_verify": "same, rsa_pkcs1.vec",
+    "rsa_keygen": "a generation takes a variable part of a second; every key "
+        "it makes passes the pairwise consistency test, and its known answers "
+        "are rsa_keygen_acvp.vec",
 }
 
 
@@ -307,6 +310,7 @@ def main():
         "gsec_rsa_oaep_mgf_encrypt", "gsec_rsa_oaep_mgf_decrypt",
         "gsec_rsa_private_pkcs1_v15_sign", "gsec_rsa_private_pss_sign",
         "gsec_rsa_private_key_new", "gsec_rsa_public_key_new",
+        "gsec_rsa_private_key_export", "gsec_rsa_keygen",
     }
     clean = classify(present, rows)
     if clean:

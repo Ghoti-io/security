@@ -21,8 +21,8 @@
 /**
  * @file
  *
- * What the RSA private key constructor and private operations leave on the
- * stack. Each call runs alone on a stack this test owns, painted first. The
+ * What RSA key generation, key export, the private key constructor and the
+ * private operations leave on the stack. Each call runs alone on a stack this test owns, painted first. The
  * numbers of the key, what the constructor and the operations compute from
  * them, and the message of a decryption are looked for there, eight bytes
  * at a time, big-endian and as limbs.
@@ -56,6 +56,7 @@ extern "C" {
 }
 
 #include "stack_scan.h"
+#include "../keygen_source.h"
 #include "../vec_reader.h"
 
 #include <algorithm>
@@ -210,6 +211,7 @@ enum What {
   kSignPssOneShot,
   kDecryptFixedOneShot,
   kDecryptOaepOneShot,
+  kExport,
   kCalls
 };
 
@@ -237,6 +239,12 @@ void one_call(void * arg) {
     /* Freed by the caller: a free after the call would run in the stack the
      * call cleared. */
     c->result = gsec_rsa_private_key_new(&parts, &c->built);
+    break;
+  }
+  case kExport: {
+    GSEC_RsaPrivateParts parts;
+    c->result = gsec_rsa_private_key_export(c->made, out, c->out->size(),
+        &parts);
     break;
   }
   case kSignPkcs1:
@@ -388,7 +396,9 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
 
   for (int what = 0; what < kCalls; what++) {
     SCOPED_TRACE(what);
-    Bytes out(k.n.size(), 0);
+    /* An export writes all the numbers, which fit in this. */
+    Bytes out(what == kExport ? GSEC_RSA_PRIVATE_KEY_EXPORT_MAX : k.n.size(),
+        0);
     Call call{static_cast<What>(what), what == kRefuse ? &refused : &k, made,
         what == kDecryptOaep || what == kDecryptOaepOneShot ? &oaep
                              : what == kDecryptBad ? &bad : &pkcs1,
@@ -419,7 +429,7 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
       gsectest::add_number(wanted, "message", plain.data(), plain.size());
     }
 #if defined(__linux__)
-    if (what != kMake && what != kRefuse) {
+    if (what != kMake && what != kRefuse && what != kExport) {
       /* The number the private operation was given: the encoded message of a
        * signature, taken back from it, or the ciphertext. */
       Bytes m = *call.cipher;
@@ -446,6 +456,95 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
   gsec_rsa_private_key_free(made);
 }
 
+/* lcm(p - 1, q - 1), and the numbers on the way to it. */
+void add_order(Needles & out, const Bytes & p, const Bytes & q) {
+  bn p1, q1, common, rest, reduced, lambda;
+  bn_limb wide[2 * BN_LIMBS];
+  ASSERT_EQ(bn_from_be(&p1, p.data(), p.size()), 1);
+  ASSERT_EQ(bn_from_be(&q1, q.data(), q.size()), 1);
+  p1.v[0] ^= 1u;
+  q1.v[0] ^= 1u;
+  add_limbs(out, "p - 1", p1);
+  add_limbs(out, "q - 1", q1);
+  bn_gcd_ct(&common, &p1, &q1);
+  memset(&reduced, 0, sizeof reduced);
+  reduced.n = p1.n;
+  bn_divrem_ct(reduced.v, &rest, p1.v, p1.n, &common);
+  add_limbs(out, "(p - 1) / gcd", reduced);
+  memset(&lambda, 0, sizeof lambda);
+  lambda.n = 2 * p1.n;
+  memset(wide, 0, sizeof wide);
+  memset(rest.v, 0, sizeof rest.v);
+  rest.n = p1.n;
+  bn_mul_add(wide, lambda.n, &reduced, &q1, &rest);
+  memcpy(lambda.v, wide, sizeof wide[0] * static_cast<size_t>(lambda.n));
+  add_limbs(out, "lambda(n)", lambda);
+}
+
+struct Generation {
+  gsectest::KeygenSource source;
+  const Bytes * e;
+  GSEC_RsaPrivateKey * built = nullptr;
+  GSEC_Result result = GSEC_ERR_INTERNAL;
+};
+
+void one_generation(void * arg) {
+  Generation * g = static_cast<Generation *>(arg);
+  g->result = rsa_keygen_internal(gsec_allocator_default(),
+      gsectest::KeygenSource::draw, &g->source, 2048, g->e->data(),
+      g->e->size(), &g->built);
+}
+
+/* A generation that is given the primes of a key and makes that key, with the
+ * d that goes with lambda(n). */
+void check_generation(gsectest::ScanStack & stack) {
+  SCOPED_TRACE("generation");
+  Key k;
+  ASSERT_TRUE(load("balanced-2048", &k));
+  /* What the call has to make, from a run off the scanned stack. */
+  Generation first;
+  first.source.offers = {k.p, k.q};
+  first.source.offers.reserve(2);
+  first.source.bases.reserve(2);
+  first.e = &k.e;
+  one_generation(&first);
+  ASSERT_EQ(first.result, GSEC_OK);
+  Bytes buf(GSEC_RSA_PRIVATE_KEY_EXPORT_MAX);
+  GSEC_RsaPrivateParts parts;
+  ASSERT_EQ(gsec_rsa_private_key_export(
+                first.built, buf.data(), buf.size(), &parts),
+      GSEC_OK);
+  const unsigned char * d = static_cast<const unsigned char *>(parts.d);
+  k.d.assign(d, d + parts.d_len);
+  Needles secrets = secrets_of(k, first.built);
+  add_order(secrets, k.p, k.q);
+  drop_the_zeros(secrets);
+  gsec_rsa_private_key_free(first.built);
+
+  Generation again;
+  again.source.offers = {k.p, k.q};
+  again.source.bases.reserve(2);
+  again.e = &k.e;
+  stack.run(one_generation, &again);
+  ASSERT_EQ(again.result, GSEC_OK);
+  gsec_rsa_private_key_free(again.built);
+  ASSERT_GT(stack.top() - stack.deepest(), kAbove + kBelow);
+  size_t residue = 0;
+  for (size_t at = stack.deepest() + kBelow; at < stack.top() - kAbove; at++) {
+    residue += stack.data()[at] != 0;
+  }
+  EXPECT_EQ(residue, 0u) << "nonzero bytes below the entry point, "
+      << stack.top() - stack.deepest() << " bytes deep";
+  std::string found;
+  for (const auto & needle : secrets) {
+    if (stack.holds(needle.second)) {
+      found += " [" + needle.first + "]";
+    }
+  }
+  EXPECT_EQ(found, "") << "secret left on the stack, of " << secrets.size()
+      << " pieces looked for";
+}
+
 }  // namespace
 
 /* One test, which is what check-stack-levels counts. The second key has
@@ -454,6 +553,7 @@ TEST(RsaStack, NoSecretIsLeftOnTheStack) {
   gsectest::ScanStack stack(kStack);
   check(stack, "balanced-2048");
   check(stack, "p-shorter");
+  check_generation(stack);
 }
 
 #else

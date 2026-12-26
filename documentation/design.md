@@ -353,7 +353,7 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_random_bytes` | Fill `out` with `n` bytes from the kernel, or leave it wiped and return an error. `n` above `max_random_bytes` is `GSEC_ERR_LIMIT` and does not write. |
 | `gsec_random_open` | A `GCU_Random` over that call, with the default cap and no leftover kernel bytes. `NULL` if the handle cannot be allocated. A draw fails when the kernel call fails, and that draw's output is wiped. Release it with `gcu_random_free`. A key still uses `gsec_random_bytes`, which is the call that takes a `GSEC_Limits`. |
 | `gsec_sha256_init`, `gsec_sha256_update`, `gsec_sha256_final`, `gsec_sha256` | FIPS 180-4 SHA-256. The message length is public. Message bytes are not a branch condition and not a table index. Final wipes the context. A bit length that does not fit in 64 bits wipes it and returns `GSEC_ERR_LIMIT`. |
-| `gsec_selftest` | A known answer, or a round trip where the primitive has a writer, for each implemented primitive except the ones in `check_foundation.py`'s `SELFTEST_EXCLUDED` - RSA verification, whose answer is `rsa_pss.vec` and `rsa_pkcs1.vec`. That gate is what makes this sentence true: the claim used to be unenforced and had stopped being accurate, missing ECDSA P-384 signing, and the decrypt direction of both AEADs and of CBC. The DER and PEM known answers went to `gcert_selftest` with the code. Signing's known answer is a 512-bit key. The entropy call folds the output with XOR and then wipes it, and branches on whether any byte was written, which is public. |
+| `gsec_selftest` | A known answer, or a round trip where the primitive has a writer, for each implemented primitive except the ones in `check_foundation.py`'s `SELFTEST_EXCLUDED` - RSA verification, whose answer is `rsa_pss.vec` and `rsa_pkcs1.vec`, and RSA key generation, which would add a variable part of a second to every start and whose answers are `rsa_keygen_acvp.vec`. That gate is what makes this sentence true: the claim used to be unenforced and had stopped being accurate, missing ECDSA P-384 signing, and the decrypt direction of both AEADs and of CBC. The DER and PEM known answers went to `gcert_selftest` with the code. Signing's known answer is a 512-bit key. The entropy call folds the output with XOR and then wipes it, and branches on whether any byte was written, which is public. |
 | `gsec_sha512`, `gsec_sha384`, `gsec_sha1`, `gsec_md5` | The same shape as SHA-256. SHA-384 is SHA-512's compression with the FIPS 180-4 initial value. SHA-1 and MD5 do not provide collision resistance. MD5 is not a MAC. |
 | `gsec_sha512_256` | The same shape again: SHA-512's compression with the initial value of FIPS 180-4 section 5.3.6.2 and a 32-byte digest, so not a cut-off SHA-512. Its caller is HTTP Digest authentication (RFC 7616), which names it and uses the plain hash. HMAC, HKDF, PBKDF2, RSA, and ECDSA do not take it, and SHA-512/224 is not here: neither has a caller. |
 | `gsec_hmac`, `gsec_hmac_verify` | HMAC over SHA-256, SHA-512, SHA-384, or SHA-1. A key longer than the block is hashed first. Verify returns `GSEC_ERR_MISMATCH` when a tag of the digest length differs, and `GSEC_ERR_INVALID` when the length is wrong. |
@@ -381,6 +381,8 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_rsa_private_pkcs1_v15_sign`, `gsec_rsa_private_pss_sign` | The same encodings, raised to the private exponent. The exponentiation does not branch on that exponent. The base is blinded with a value from the kernel generator, and the signature bytes are still the unblinded result. The PSS salt is the caller's. A failure wipes the signature. |
 | `gsec_rsa_pkcs1_v15_encrypt`, `gsec_rsa_pkcs1_v15_decrypt` | RSAES-PKCS1-v1_5. Decrypt is the blinded private operation. The padding scan does not branch on the encoded message, and a bad padding is not an error: it gives a message derived from the key and the ciphertext, by the construction in the IRTF's RSA guidance draft, so the result cannot be used as a padding oracle. OpenSSL 3.5 derives the same bytes, and the oracle compares them. |
 | `gsec_rsa_public_key_new`, `gsec_rsa_private_key_new`, and their operations | The functions above with a key made once: the public one keeps the modulus's Montgomery constants, the private one has the primes and uses the Chinese remainder theorem. Same results, same errors, byte for byte where no randomness is drawn. |
+| `gsec_rsa_keygen` | FIPS 186-5 appendix A.1.3 key generation at 2048, 3072 or 4096 bits, with e of at least 65537 (65537 unless given), into a private key object. Its caller is a program that makes a certificate's key, to issue with the `certificate` library. See "How RSA keys are generated". |
+| `gsec_rsa_private_key_export` | The eight numbers of RFC 8017's RSAPrivateKey out of a key object, generated or imported, into the caller's buffer: n, e, d, p, q, dP, dQ, qInv. It is how a generated key is stored or given to the functions that take numbers. |
 | `gsec_rsa_pkcs1_v15_decrypt_fixed` | The TLS 1.2 RSA key-transport primitive. The caller supplies the length and the bytes to keep, and both outcomes are `GSEC_OK`. |
 | `gsec_rsa_oaep_encrypt`, `gsec_rsa_oaep_decrypt` | RSAES-OAEP. The hash is the label hash and MGF1. A bad label and bad padding are both `GSEC_ERR_MISMATCH`. |
 | `gsec_scrypt` | RFC 7914. N is a power of two and at least 2; the working set is 128*r*(N+p+2) bytes, and more than `max_password_memory`, or N*r*p above `max_scrypt_work`, is `GSEC_ERR_LIMIT` and allocates nothing. ROMix reads memory at an index derived from the password, so this is not in the constant-time gate. |
@@ -463,7 +465,73 @@ It looks for any eight bytes of a secret, since a compiler may leave half of a
 spilled register pair.
 
 A key object is allocated, is not changed after it is made, and is wiped when
-it is freed. There is no RSA key generation here.
+it is freed.
+
+### How RSA keys are generated
+
+`gsec_rsa_keygen` is FIPS 186-5 appendix A.1.3, random probable primes, with
+the parameter checks and the pairwise consistency test of NIST SP 800-56B
+Rev. 2 section 6.3. It is not a validated module, and the standard's demand
+for an approved random bit generator is met only as far as the operating
+system's generator meets it: every candidate and every Miller-Rabin base comes
+from `gsec_random_bytes`.
+
+A candidate for p is a fresh draw of half the modulus's length with its low
+bit set. It is refused unless it is at least the square root of two times
+2^(bits/2 - 1), and, for q, further than 2^(bits/2 - 100) from p; then unless
+no odd prime below 8192 divides it, p - 1 shares no factor with e, and every
+round of Miller-Rabin passes, each with its own base drawn uniformly from
+2 to p - 2 (appendix B.3.1). The rounds are table B.1's for an error
+probability no larger than the security strength of the length: 5 at 2048
+bits, 4 at 3072 and at 4096. The search gives up, with `GSEC_ERR_INTERNAL`,
+after the standard's 5 nlen candidates for p or 10 nlen for q, which a working
+generator does not come to; and after 512 draws in a row outside the range,
+which is a broken one. d is the inverse of e modulo lcm(p - 1, q - 1); a d of
+at most 2^(bits/2) is refused and both primes are drawn again. The finished
+key goes through the same check an imported one does: the congruences of the
+private numbers, and a private operation that the public one undoes.
+
+What the time and the addresses show. A refused candidate is thrown away and
+nothing kept depends on it, so which test refused it is treated as public: the
+search declassifies each of those answers and branches on it. Every one of
+them is the same for the two primes that are kept, so they say nothing about
+them. Up to each answer, and in everything computed from p and q afterwards
+(the greatest common divisor, the inversions, the divisions), the code has no
+branch and no address that depends on a value: the gcd is a binary one with a
+fixed number of steps, trial division multiplies by a reciprocal instead of
+dividing, and Miller-Rabin's exponentiation runs the low 64 bits of its
+exponent one at a time with a multiplication every time, so the number of
+trailing zeros of p - 1 does not show either. A p - 1 divisible by 2^64,
+which a random prime is with a probability of 2^-63, takes a second path
+that does show it. n is public. `tools/ct/clean` runs a generation that
+refuses a candidate at every step before keeping two, and then an export,
+under memcheck with every drawn byte poisoned.
+
+The candidates and everything derived from the primes are wiped by name, the
+call clears its stack and registers as the other private-key calls do, and
+`tests/unit/test_rsa_stack.cpp` looks on the stack afterwards for p, q,
+p - 1, q - 1, lambda(n) and the private numbers.
+
+`tests/data/vectors/rsa_keygen_acvp.vec` holds NIST's ACVP key generation
+cases: keys to derive from given primes, and pairs of primes to keep or
+refuse. `rsa_keygen.vec`, from `tools/gen-rsa-keygen-vectors.py`, holds a
+candidate on each side of each condition, including a Carmichael number and
+primes that give a d that is too small. The unit tests feed both to the
+generator through an internal source of draws; no public function takes one.
+
+How long it takes. The time is the search's, so it varies widely from one key
+to the next. Measured one key of this library and one of OpenSSL 3.5.7 in
+turn, `EVP_PKEY_generate` with e of 65537, GCC 16.2.0 at `-O2`, one core of an
+AMD Ryzen 7 6800H, x86-64:
+
+| Modulus | Keys | This library, mean / median / 90th percentile | OpenSSL |
+| --- | --- | --- | --- |
+| 2048 | 200 | 55 / 46 / 106 ms | 32 / 29 / 55 ms |
+| 3072 | 100 | 201 / 171 / 385 ms | 107 / 95 / 195 ms |
+| 4096 | 60 | 634 / 549 / 1242 ms | 362 / 316 / 758 ms |
+
+The longest of the 4096-bit keys took 2.3 seconds here. `make bench` prints the
+mean on the machine it runs on.
 
 ### How AES is built
 

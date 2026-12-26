@@ -26,6 +26,7 @@ built by `make check-oracle`.
 import collections
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -119,7 +120,7 @@ COVERED = (
     "x25519", "ed25519", "ecdh_p256", "ecdh_p384", "ecdh_p521",
     "ecdsa_p256", "ecdsa_p384", "ecdsa_p521",
     "rsa_pss", "rsa_pkcs1_v15_verify", "rsa_private", "rsa_public_key",
-    "rsa_pkcs1_v15", "rsa_oaep",
+    "rsa_pkcs1_v15", "rsa_oaep", "rsa_keygen",
     "scrypt", "bcrypt", "argon2",
     "mlkem512", "mlkem768", "mlkem1024",
     "mldsa44", "mldsa65", "mldsa87",
@@ -1739,6 +1740,9 @@ def diff_rsa_sign():
         status = diff_rsa_keys()
         if status != 0:
             return status
+        status = diff_rsa_keygen()
+        if status != 0:
+            return status
         return diff_cbc()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -1834,6 +1838,106 @@ def diff_rsa_keys():
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
     saw("rsa_public_key")
+    return 0
+
+
+def der(tag, body):
+    size = len(body)
+    if size < 128:
+        return bytes([tag, size]) + body
+    raw = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes([tag, 0x80 | len(raw)]) + raw + body
+
+
+def rsa_private_key_der(numbers):
+    """RFC 8017 appendix A.1.2, version 0."""
+    body = b"".join(
+        der(0x02, value.to_bytes(value.bit_length() // 8 + 1, "big"))
+        for value in [0] + numbers)
+    return der(0x30, body)
+
+
+def diff_rsa_keygen():
+    """A key generated here, judged by OpenSSL's check of a private key and its
+    primality test, with d held to the inverse of e modulo lcm(p - 1, q - 1),
+    and used by both: each verifies what the other signs. A key with one
+    number changed has to be refused, or the check says nothing."""
+    binary = os.environ.get("GSEC_RSA_KEYGEN_BIN", "")
+    signer = os.environ.get("GSEC_RSA_BIN", "")
+    if not binary or not signer:
+        sys.stderr.write("GSEC_RSA_KEYGEN_BIN or GSEC_RSA_BIN is not set\n")
+        return 1
+    names = ("n", "e", "d", "p", "q", "dp", "dq", "qinv")
+    for bits, hash_name, given in (
+            (2048, "sha256", []), (3072, "sha384", ["010003"]),
+            (4096, "sha512", ["ffffffffffffffc5"])):
+        scratch = tempfile.mkdtemp(prefix="gsec-rsa-keygen-")
+        try:
+            def openssl(*args):
+                return subprocess.run(oracle_env.command(
+                    "openssl", ["openssl"] + list(args), scratch=scratch),
+                    capture_output=True)
+
+            made = subprocess.run([binary, str(bits)] + given,
+                                  capture_output=True, text=True)
+            if made.returncode != 0:
+                sys.stderr.write(made.stderr)
+                return 1
+            text = dict(line.split("=") for line in made.stdout.split())
+            if sorted(text) != sorted(names):
+                sys.stderr.write("rsa_keygen did not print a key\n")
+                return 1
+            number = {name: int(text[name], 16) for name in names}
+            p, q, e = number["p"], number["q"], number["e"]
+            if (number["n"].bit_length() != bits
+                    or e != int(given[0] if given else "010001", 16)
+                    or number["d"] != pow(e, -1, math.lcm(p - 1, q - 1))):
+                sys.stderr.write("rsa-keygen %d: n, e or d is wrong\n" % bits)
+                return 1
+            key = os.path.join(scratch, "key.der")
+            for wrong in (False, True):
+                values = [number[name] for name in names]
+                if wrong:
+                    values[-1] ^= 1
+                with open(key, "wb") as handle:
+                    handle.write(rsa_private_key_der(values))
+                checked = openssl("pkey", "-inform", "DER", "-in", key,
+                                  "-check", "-noout")
+                valid = (checked.returncode == 0
+                         and b"Key is valid" in checked.stdout)
+                if valid == wrong:
+                    sys.stderr.write(checked.stderr.decode("utf-8", "replace"))
+                    sys.stderr.write("openssl %s key %d\n" % (
+                        "accepted a changed" if wrong else "refused our", bits))
+                    return 1
+            for name in ("p", "q"):
+                prime = openssl("prime", "-hex", text[name])
+                if b"is not prime" in prime.stdout or \
+                        b"is prime" not in prime.stdout:
+                    sys.stderr.write("rsa-keygen %d: %s is not prime to "
+                                     "openssl\n" % (bits, name))
+                    return 1
+            with open(key, "wb") as handle:
+                handle.write(rsa_private_key_der(
+                    [number[name] for name in names]))
+            msg_path = os.path.join(scratch, "msg")
+            with open(msg_path, "wb") as handle:
+                handle.write(b"sample")
+            theirs = openssl("dgst", "-" + hash_name, "-sign", key,
+                             "-keyform", "DER", msg_path)
+            ours = subprocess.run(
+                [signer, "key-sign-pkcs1", hash_name]
+                + [text[name] for name in ("n", "e", "d", "p", "q", "dp",
+                                           "dq", "qinv")]
+                + ["73616d706c65"], capture_output=True, text=True)
+            if (theirs.returncode != 0 or ours.returncode != 0
+                    or theirs.stdout.hex() != ours.stdout.strip()):
+                sys.stderr.write("rsa-keygen %d: signatures differ\n" % bits)
+                return 1
+            print("rsa-keygen %d checked" % bits)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    saw("rsa_keygen")
     return 0
 
 

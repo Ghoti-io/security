@@ -116,7 +116,8 @@ def unwrapped(names):
 # (src/ec/burn.h, src/rsa/rsa_key.h) and are held to it by name in
 # tests/unit/test_burn_depth.cpp.
 PUBLIC_KEY = ("ecdh_", "ecdsa_", "ed25519", "x25519", "mlkem", "mldsa",
-    "slhdsa", "rsa/rsa_key.c", "rsa/rsa_sign.c")
+    "slhdsa", "rsa/rsa_key.c", "rsa/rsa_keygen.c",
+    "rsa/rsa_sign.c")
 
 # Held to clearing registers, with nothing on the stack to clear: it compares
 # in place, and the kernel writes the random bytes into the caller's buffer.

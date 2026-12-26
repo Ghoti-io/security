@@ -76,6 +76,8 @@ struct GSEC_RsaPrivateKey {
   rsa_public pub;
   rsa_crt crt;
   bn d;
+  size_t p_len; /* the primes' lengths in bytes, which are public */
+  size_t q_len;
   const GSEC_Allocator * alloc;
 };
 
@@ -86,6 +88,26 @@ GSEC_Result rsa_public_key_new_internal(const GSEC_Allocator * alloc,
     GSEC_RsaPublicKey ** key);
 GSEC_Result rsa_private_key_new_internal(const GSEC_Allocator * alloc,
     const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key);
+
+/* Whether a private key's numbers are one key: what
+ * ::gsec_rsa_private_key_new checks. crt.qinv holds qInv itself on the way in
+ * and its Montgomery form, which operations use, on the way out. */
+int rsa_private_key_check(GSEC_RsaPrivateKey * key);
+
+/* What a key generator asks its random source for: a candidate prime, or a
+ * base of the Miller-Rabin test. */
+typedef enum { RSA_DRAW_PRIME, RSA_DRAW_BASE } rsa_draw_kind;
+
+/* Fill n bytes. ::GSEC_OK, or the result the generation fails with. */
+typedef GSEC_Result (*rsa_draw_fn)(void * ctx, rsa_draw_kind kind, void * out,
+    size_t n);
+
+/* ::gsec_rsa_keygen with the allocator and the source given; it passes
+ * gsec_allocator_default and the kernel generator. A test passes numbers it
+ * chose, and nothing else may: the key is as secret as they are. */
+GSEC_Result rsa_keygen_internal(const GSEC_Allocator * alloc, rsa_draw_fn draw,
+    void * ctx, size_t bits, const void * e, size_t e_len,
+    GSEC_RsaPrivateKey ** key);
 
 /* 1 when bit is set; the answer is declared public to the constant-time
  * gate. */

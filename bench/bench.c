@@ -144,6 +144,32 @@ static GSEC_Result rsa_make_and_free(const GSEC_RsaPrivateParts * parts) {
   return result;
 }
 
+/* A generation's time varies several-fold from one key to the next, so this
+ * row is the mean of a stated number of keys and not of a stated time. */
+static void rsa_keygen_row(size_t bits, unsigned keys) {
+  char name[64];
+  double start;
+  double spent;
+  unsigned i;
+
+  snprintf(name, sizeof name, "rsa-%lu keygen, mean of %u",
+      (unsigned long)bits, keys);
+  if (!wanted(name)) {
+    return;
+  }
+  start = now();
+  for (i = 0; i < keys; i++) {
+    GSEC_RsaPrivateKey * made = NULL;
+
+    need(gsec_rsa_keygen(bits, NULL, 0, &made), name);
+    gsec_rsa_private_key_free(made);
+  }
+  spent = now() - start;
+  printf("%-34s %12.2f /s %12.1f ms\n", name, (double)keys / spent,
+      spent * 1e3 / (double)keys);
+  fflush(stdout);
+}
+
 static void rsa_rows(const char * path) {
   static unsigned char num[8][512];
   static unsigned char sig[512];
@@ -440,6 +466,9 @@ int main(int argc, char ** argv) {
   RATE("scrypt 2^14 8 1", gsec_scrypt(key, 8, nonce, 16, 16384, 8, 1, tag,
       32, NULL));
   RATE("bcrypt cost 10", gsec_bcrypt(key, 8, nonce, 16, 10, tag, 24, NULL));
+  rsa_keygen_row(2048, 40);
+  rsa_keygen_row(3072, 20);
+  rsa_keygen_row(4096, 10);
   for (arg = filter != NULL ? 2 : 1; arg < argc; arg++) {
     if (strcmp(argv[arg], "--rsa") == 0 && arg + 1 < argc) {
       arg++;

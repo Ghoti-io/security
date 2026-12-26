@@ -15,8 +15,8 @@
 kind is sha3_256, sha3_512, shake128, shake256, mlkem512, mlkem512_tr1,
 mlkem768, mlkem768_tr1,
 mlkem1024, mlkem1024_tr1,
-mldsa44, mldsa65, mldsa87, slhdsa, slhdsa_all, ecdsa_p521_acvp or
-ecdh_p521_acvp.
+mldsa44, mldsa65, mldsa87, slhdsa, slhdsa_all, ecdsa_p521_acvp,
+ecdh_p521_acvp or rsa_keygen_acvp.
 The JSON is gen-val/json-files/<set>/internalProjection.json from
 github.com/usnistgov/ACVP-Server at <commit>; its SHA-256 goes into the
 file's header beside the commit, so the file names exactly what it was made
@@ -55,6 +55,13 @@ this library cannot make (SHA2-224, SHA2-512/224, SHA-3 and SHAKE),
 SP 800-106 randomized hashing, the DetECDSA digests sign_digest does not take
 (SHA2-512/256).
 
+rsa_keygen_acvp takes the RSA-KeyGen-FIPS186-4 and -FIPS186-5 sets, for the
+two things a generator of random probable primes can be held to. Every key of
+every group that has p and q, however NIST's were made, gives n, dP, dQ and
+qInv from p, q and e. None of the sets gives d, so it is computed here, as
+1/e modulo lcm(p - 1, q - 1). The B.3.3 known-answer group of 186-4 gives
+pairs that do or do not meet the conditions on the primes, which 186-5 keeps.
+
 SHAKE outputs whose length is not a whole number of bytes are kept: the
 ACVP hex puts the last byte's remaining bits at its top, and the test
 compares them that way.
@@ -62,6 +69,7 @@ compares them that way.
 
 import hashlib
 import json
+import math
 import sys
 
 SETS = {
@@ -82,6 +90,7 @@ SETS = {
     "slhdsa_all": "SLH-DSA",
     "ecdsa_p521_acvp": "ECDSA",
     "ecdh_p521_acvp": "KAS-ECC",
+    "rsa_keygen_acvp": "RSA-KeyGen",
 }
 
 # The hash names of the ACVP sets, and this library's.
@@ -469,6 +478,49 @@ def ecdh_p521_cases(data):
     return ["%d cases." % kept], out
 
 
+def rsa_keygen_cases(datas):
+    out = []
+    derived = 0
+    accepted = 0
+    refused = 0
+    for data in datas:
+        revision = data["revision"].replace("FIPS", "").replace("-", "")
+        for group in data["testGroups"]:
+            bits = group["modulo"]
+            for case in group["tests"]:
+                name = "%s-%d" % (revision, case["tcId"])
+                e = int(case["e"], 16)
+                pair = [int(case[key] or "0", 16) for key in ("p", "q")]
+                if group["testType"] == "KAT":
+                    passed = case["testPassed"]
+                    out += ["", "case accept-%s" % name, "bits %d" % bits,
+                            "e %s" % minimal(e)]
+                    for key, value in zip(("p", "q"), pair):
+                        out.append("%s %s" % (key, minimal(value)))
+                    out.append("expect %s" % ("ok" if passed else "refused"))
+                    accepted += passed
+                    refused += not passed
+                    continue
+                p, q = pair
+                d = pow(e, -1, math.lcm(p - 1, q - 1))
+                out += ["", "case derive-%s" % name, "bits %d" % bits,
+                        "e %s" % minimal(e), "p %s" % minimal(p),
+                        "q %s" % minimal(q), "n %s" % minimal(int(case["n"], 16)),
+                        "d %s" % minimal(d)]
+                for key, ours in (("dmp1", "dp"), ("dmq1", "dq"),
+                                  ("iqmp", "qinv")):
+                    out.append("%s %s" % (ours, minimal(int(case[key], 16))))
+                derived += 1
+    return ["%d keys derived; %d pairs accepted and %d refused." %
+            (derived, accepted, refused)], out
+
+
+def minimal(value):
+    """Big-endian hex without leading zero bytes, or - for no number."""
+    text = "%x" % value
+    return "-" if value == 0 else "0" * (len(text) % 2) + text
+
+
 def main(argv):
     if len(argv) < 4 or argv[1] not in SETS:
         sys.stderr.write(__doc__)
@@ -529,6 +581,8 @@ def main(argv):
         if len(datas) != 1:
             raise SystemExit("one file for KAS-ECC")
         notes, body = ecdh_p521_cases(datas[0])
+    elif kind == "rsa_keygen_acvp":
+        notes, body = rsa_keygen_cases(datas)
     else:
         if len(datas) != 1:
             raise SystemExit("one file for a hash set")

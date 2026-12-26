@@ -660,11 +660,24 @@ void rsa(void) {
       d.size(), nullptr, 0, pkcs1.data(), k, out.data(), k, &len);
   gsec_rsa_private_key_free(key);
 
+  key = nullptr;
+  CALL(gsec_rsa_keygen, 2048, nullptr, 0, &key);
+  ASSERT_NE(key, nullptr);
+  Bytes exported(GSEC_RSA_PRIVATE_KEY_EXPORT_MAX);
+  GSEC_RsaPrivateParts got;
+  CALL(gsec_rsa_private_key_export, key, exported.data(), exported.size(),
+      &got);
+  REFUSE(gsec_rsa_private_key_export, key, exported.data(), 16, &got);
+  gsec_rsa_private_key_free(key);
+  REFUSE(gsec_rsa_keygen, 1024, nullptr, 0, &key);
+
   NULLS(gsec_rsa_public_key_pkcs1_v15_encrypt);
   NULLS(gsec_rsa_public_key_oaep_encrypt);
   NULLS(gsec_rsa_pkcs1_v15_encrypt);
   NULLS(gsec_rsa_oaep_mgf_encrypt);
   NULLS(gsec_rsa_oaep_encrypt);
+  NULLS(gsec_rsa_keygen);
+  NULLS(gsec_rsa_private_key_export);
   NULLS(gsec_rsa_private_key_new);
   NULLS(gsec_rsa_private_key_pkcs1_v15_sign);
   NULLS(gsec_rsa_private_key_pss_sign);

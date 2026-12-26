@@ -21,8 +21,8 @@
 /**
  * @file rsa.h
  *
- * RSA signatures and encryption. PKCS#1 v1.5 and PSS signatures, and
- * PKCS#1 v1.5 and OAEP encryption.
+ * RSA key generation, signatures and encryption. FIPS 186-5 keys, PKCS#1 v1.5
+ * and PSS signatures, and PKCS#1 v1.5 and OAEP encryption.
  *
  * The modulus is at most 4096 bits. A leading zero byte is ignored, which
  * is how an ASN.1 integer is written when its top bit is set. The
@@ -110,10 +110,16 @@ extern "C" {
  */
 #define GSEC_RSA_EXPONENT_MAX 8u
 
+/**
+ * The most bytes ::gsec_rsa_private_key_export writes for any key, so that a
+ * buffer of this size always serves.
+ */
+#define GSEC_RSA_PRIVATE_KEY_EXPORT_MAX (5u * GSEC_RSA_MODULUS_MAX + 16u)
+
 /** A public key, made by ::gsec_rsa_public_key_new. */
 typedef struct GSEC_RsaPublicKey GSEC_RsaPublicKey;
 
-/** A private key, made by ::gsec_rsa_private_key_new. */
+/** A private key, made by ::gsec_rsa_private_key_new or ::gsec_rsa_keygen. */
 typedef struct GSEC_RsaPrivateKey GSEC_RsaPrivateKey;
 
 /**
@@ -540,6 +546,73 @@ GSEC_API GSEC_Result gsec_rsa_public_key_oaep_encrypt(
  */
 GSEC_API GSEC_Result gsec_rsa_private_key_new(
     const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key);
+
+/**
+ * @brief Generate a private key (FIPS 186-5 appendix A.1.3, NIST SP 800-56B
+ * Rev. 2 section 6.3).
+ *
+ * The two primes are random probable primes of half the modulus's length each,
+ * drawn from the kernel generator: every candidate is a fresh draw, is at
+ * least the square root of two times 2^(bits/2 - 1), so that the modulus is
+ * exactly @p bits long, has p - 1 coprime to @p e, is not divisible by a small
+ * prime, and passes as many rounds of the Miller-Rabin test with random bases
+ * as FIPS 186-5 table B.1 asks for an error probability no larger than the
+ * modulus's security strength: 5 rounds at 2048 bits, 4 at 3072 and 4096. The
+ * primes are more than 2^(bits/2 - 100) apart. d is the inverse of @p e modulo
+ * lcm(p - 1, q - 1) and is above 2^(bits/2). The key is then checked as
+ * ::gsec_rsa_private_key_new checks one, which includes the pairwise
+ * consistency test.
+ *
+ * The call takes as long as the search does, which varies widely from one key
+ * to the next: see the design notes for figures. That time, and the memory
+ * touched, depend on how many candidates were refused and at what step, and
+ * not on the two primes that are kept.
+ *
+ * The call uses the stack a private-key call does, about 26 KB.
+ *
+ * @param bits The modulus length: 2048, 3072 or 4096. Any other is
+ *   ::GSEC_ERR_UNSUPPORTED.
+ * @param e Public exponent, big-endian, odd, at least 65537 and at most
+ *   ::GSEC_RSA_EXPONENT_MAX bytes; a leading 0x00 is ignored. NULL with
+ *   @p e_len 0 means 65537, the usual choice.
+ * @param e_len Length of @p e.
+ * @param key Receives the key, and NULL on any failure. Free it with
+ *   ::gsec_rsa_private_key_free. ::gsec_rsa_private_key_export gives its
+ *   numbers.
+ * @return ::GSEC_OK; ::GSEC_ERR_UNSUPPORTED for another length;
+ *   ::GSEC_ERR_INVALID for a null @p key or an exponent that is even or below
+ *   65537; ::GSEC_ERR_LIMIT for a longer exponent; ::GSEC_ERR_OOM;
+ *   ::GSEC_ERR_IO when the kernel generator failed; or ::GSEC_ERR_INTERNAL
+ *   when the search or the final check failed, which a working generator
+ *   does not come to.
+ */
+GSEC_API GSEC_Result gsec_rsa_keygen(size_t bits, const void * e,
+    size_t e_len, GSEC_RsaPrivateKey ** key);
+
+/**
+ * @brief The numbers of a private key.
+ *
+ * They are written one after another into @p buf, and @p parts is filled in to
+ * point at each, in the form ::gsec_rsa_private_key_new takes and RFC 8017's
+ * RSAPrivateKey has. Each is big-endian and has a fixed length: n and d that
+ * of the modulus, e its own, p, dP and qInv that of p, q and dQ that of q. A
+ * number below its field starts with zero bytes, which an ASN.1 writer drops
+ * or adds as DER requires. @p buf then holds the private key: the caller wipes
+ * it with ::gsec_wipe when done.
+ *
+ * @param key The key.
+ * @param buf Receives the numbers. ::GSEC_RSA_PRIVATE_KEY_EXPORT_MAX bytes
+ *   always suffice.
+ * @param buf_len Length of @p buf. A buffer too small is ::GSEC_ERR_LIMIT and
+ *   nothing is written to it.
+ * @param parts Receives the pointers into @p buf and the lengths, and zeros on
+ *   any failure.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, or
+ *   ::GSEC_ERR_LIMIT.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_key_export(
+    const GSEC_RsaPrivateKey * key, void * buf, size_t buf_len,
+    GSEC_RsaPrivateParts * parts);
 
 /** Wipe and free a private key. NULL is allowed. */
 GSEC_API void gsec_rsa_private_key_free(GSEC_RsaPrivateKey * key);

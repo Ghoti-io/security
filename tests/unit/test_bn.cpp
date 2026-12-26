@@ -145,6 +145,49 @@ Bytes pow_mod(const Bytes & a, const Bytes & e, const Bytes & m) {
     NS::bn_to_be(r.data(), r.size(), &out);                                   \
     return r;                                                                 \
   }                                                                           \
+  Bytes NS##_gcd(const Bytes & a, const Bytes & b) {                          \
+    NS::bn x, y, out;                                                         \
+    Bytes r(a.size());                                                        \
+    EXPECT_EQ(NS::bn_from_be(&x, a.data(), a.size()), 1);                     \
+    EXPECT_EQ(NS::bn_from_be(&y, b.data(), b.size()), 1);                     \
+    NS::bn_gcd_ct(&out, &x, &y);                                              \
+    NS::bn_to_be(r.data(), r.size(), &out);                                   \
+    return r;                                                                 \
+  }                                                                           \
+  bool NS##_apart(const Bytes & a, const Bytes & b, unsigned bit) {           \
+    NS::bn x, y;                                                              \
+    EXPECT_EQ(NS::bn_from_be(&x, a.data(), a.size()), 1);                     \
+    EXPECT_EQ(NS::bn_from_be(&y, b.data(), b.size()), 1);                     \
+    return NS::bn_apart(&x, &y, bit) != 0;                                    \
+  }                                                                           \
+  /* The quotient of a by m, as long as a, and the remainder. */             \
+  Bytes NS##_divide(const Bytes & a, const Bytes & m, Bytes * rest) {         \
+    NS::bn x, mod, out;                                                       \
+    NS::bn_limb quot[NS::BN_LIMBS_HERE];                                      \
+    NS::bn q;                                                                 \
+    Bytes r(a.size());                                                        \
+    rest->assign(m.size(), 0);                                                \
+    EXPECT_EQ(NS::bn_from_be(&x, a.data(), a.size()), 1);                     \
+    EXPECT_EQ(NS::bn_from_be(&mod, m.data(), m.size()), 1);                   \
+    NS::bn_divrem_ct(quot, &out, x.v, x.n, &mod);                             \
+    std::memset(&q, 0, sizeof q);                                             \
+    std::memcpy(q.v, quot, sizeof quot[0] * static_cast<size_t>(x.n));        \
+    q.n = x.n;                                                                \
+    NS::bn_to_be(r.data(), r.size(), &q);                                     \
+    NS::bn_to_be(rest->data(), rest->size(), &out);                           \
+    return r;                                                                 \
+  }                                                                           \
+  /* One round of Miller-Rabin of w with the base b. */                      \
+  bool NS##_round(const Bytes & b, const Bytes & w) {                         \
+    NS::bn x, mod, order;                                                     \
+    NS::bn_mont ctx;                                                          \
+    EXPECT_EQ(NS::bn_from_be(&x, b.data(), b.size()), 1);                     \
+    EXPECT_EQ(NS::bn_from_be(&mod, w.data(), w.size()), 1);                   \
+    EXPECT_EQ(NS::bn_mont_init(&ctx, &mod, w.size()), 1);                     \
+    order = mod;                                                              \
+    order.v[0] ^= 1u;                                                         \
+    return NS::bn_mr_round(&x, &ctx, NS::bn_twos(&order)) != 0;               \
+  }                                                                           \
   Bytes NS##_inverse(const Bytes & a, const Bytes & m) {                      \
     NS::bn x, mod, out;                                                       \
     NS::bn_mont ctx;                                                          \
@@ -528,6 +571,187 @@ TEST(Bn, RemaindersByEvenAndOddModuli) {
       }
     }
   }
+}
+
+/* Euclid's algorithm over the slow remainder. */
+Bytes slow_gcd(Bytes a, Bytes b) {
+  const Bytes zero(a.size(), 0);
+  while (b != zero) {
+    Bytes r(a.size(), 0);
+    for (size_t i = a.size() * 8; i-- > 0;) {
+      r = add_mod(r, r, b);
+      if (bit(a, i)) {
+        r = add_mod(r, one(a.size()), b);
+      }
+    }
+    a = b;
+    b = r;
+  }
+  return a;
+}
+
+TEST(Bn, TheGreatestCommonDivisorAndItsQuotient) {
+  Random random;
+  for (size_t n : {4u, 8u, 9u, 16u, 33u, 128u}) {
+    for (int k = 0; k < 24; k++) {
+      SCOPED_TRACE(testing::Message() << n << " " << k);
+      Bytes a = random.bytes(n);
+      Bytes b = random.bytes(n);
+      /* Shared factors of two, many of them, and one side zero. */
+      const unsigned zeros = k % 6 == 0 ? 8u * static_cast<unsigned>(n) - 3u
+                                        : static_cast<unsigned>(k % 6);
+      for (Bytes * x : {&a, &b}) {
+        for (unsigned z = 0; z < zeros; z++) {
+          (*x)[n - 1 - z / 8] &= static_cast<unsigned char>(~(1u << (z % 8)));
+        }
+        x->at(0) |= 1u;
+      }
+      if (k % 8 == 7) {
+        b.assign(n, 0);
+      }
+      if (a == Bytes(n, 0)) {
+        continue;
+      }
+      const Bytes want = slow_gcd(a, b);
+      ASSERT_EQ(native_gcd(a, b), want);
+      ASSERT_EQ(narrow_gcd(a, b), want);
+      ASSERT_EQ(native_gcd(b, a), want);
+
+      Bytes rest;
+      Bytes rest_narrow;
+      const Bytes quot = native_divide(a, want, &rest);
+      ASSERT_EQ(narrow_divide(a, want, &rest_narrow), quot);
+      ASSERT_EQ(rest, Bytes(n, 0));
+      ASSERT_EQ(rest_narrow, Bytes(n, 0));
+      const Bytes product = full_mul(quot, want);
+      ASSERT_EQ(Bytes(product.end() - n, product.end()), a);
+    }
+  }
+}
+
+TEST(Bn, TwoNumbersApart) {
+  for (unsigned at : {0u, 1u, 31u, 32u, 63u, 64u, 65u, 120u}) {
+    Bytes low(16, 0);
+    low[0] = 0;
+    low[15] = 5;
+    Bytes high = low;
+    /* high is low + 2^at. */
+    unsigned carry = 1u << (at % 8);
+    for (size_t i = 15 - at / 8 + 1; i-- > 0;) {
+      carry += high[i];
+      high[i] = static_cast<unsigned char>(carry);
+      carry >>= 8;
+    }
+    Bytes above = high;
+    above[15] |= 2;
+    if (above == high) {
+      above[15] += 1;
+    }
+    SCOPED_TRACE(at);
+    EXPECT_FALSE(native_apart(low, high, at));
+    EXPECT_FALSE(native_apart(high, low, at));
+    EXPECT_FALSE(narrow_apart(low, high, at));
+    EXPECT_TRUE(native_apart(low, above, at));
+    EXPECT_TRUE(native_apart(above, low, at));
+    EXPECT_TRUE(narrow_apart(above, low, at));
+    EXPECT_FALSE(native_apart(low, low, at));
+  }
+}
+
+/* FIPS 186-5 B.3.1 steps 4.3 to 4.6, over the slow arithmetic. */
+bool slow_round(const Bytes & b, const Bytes & w) {
+  Bytes order = w;
+  order.back() ^= 1u;
+  unsigned a = 0;
+  while (!bit(order, a)) {
+    a++;
+  }
+  Bytes m(order.size(), 0);
+  for (size_t i = a; i < order.size() * 8; i++) {
+    if (bit(order, i)) {
+      m[m.size() - 1 - (i - a) / 8] |=
+          static_cast<unsigned char>(1u << ((i - a) % 8));
+    }
+  }
+  Bytes z = pow_mod(b, m, w);
+  if (z == one(w.size()) || z == order) {
+    return true;
+  }
+  for (unsigned j = 1; j < a; j++) {
+    z = mul_mod(z, z, w);
+    if (z == order) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void rounds_agree(const Bytes & b, const Bytes & w) {
+  const bool want = slow_round(b, w);
+  EXPECT_EQ(native_round(b, w), want);
+  EXPECT_EQ(narrow_round(b, w), want);
+}
+
+Bytes number(uint64_t value, size_t n) {
+  Bytes r(n, 0);
+  for (size_t i = 0; i < n && i < 8; i++) {
+    r[n - 1 - i] = static_cast<unsigned char>(value >> (8 * i));
+  }
+  return r;
+}
+
+TEST(Bn, MillerRabinAgreesWithItsDefinition) {
+  /* Every base of some small numbers: primes, a Carmichael number (561), the
+   * strong pseudoprimes to base 2 (2047, 3277), and a power. */
+  for (uint32_t w : {257u, 263u, 561u, 729u, 2047u, 3277u, 65537u}) {
+    const size_t n = w < 256 ? 1 : w < 65536 ? 2 : 3;
+    const uint32_t last = w < 700 ? w - 2u : 700u;
+    for (uint32_t b = 2; b <= last; b++) {
+      SCOPED_TRACE(testing::Message() << w << " base " << b);
+      rounds_agree(number(b, n), number(w, n));
+      ASSERT_FALSE(HasFailure());
+    }
+  }
+  Random random;
+  for (size_t n : {4u, 8u, 9u, 12u, 24u, 40u}) {
+    for (int k = 0; k < 24; k++) {
+      SCOPED_TRACE(testing::Message() << n << " bytes " << k);
+      Bytes w = random.modulus(n);
+      w[n - 1] |= 1u;
+      /* w - 1 with a long run of zeros: up to past the 64 bits walked one at
+       * a time. */
+      if (k % 2 == 1 && n > 8) {
+        const size_t run = 1 + static_cast<size_t>(k) * 4 % (8 * n - 2);
+        for (size_t i = 1; i < run; i++) {
+          w[n - 1 - i / 8] &= static_cast<unsigned char>(~(1u << (i % 8)));
+        }
+        w[0] |= 0x80;
+      }
+      Bytes b = random.below(w);
+      if (b == Bytes(n, 0) || b == one(n)) {
+        b = number(2, n);
+      }
+      rounds_agree(b, w);
+      rounds_agree(number(2, n), w);
+      ASSERT_FALSE(HasFailure());
+    }
+  }
+}
+
+/* 3 * 2^189 + 1 is prime, and w - 1 has 189 factors of two, past the run the
+ * round walks in its usual way. */
+TEST(Bn, MillerRabinOfAPrimeWithALongRunOfTwos) {
+  Bytes w(24, 0);
+  w[0] = 0x60;
+  w[23] = 1;
+  size_t late = 0;
+  for (uint32_t b = 2; b < 60; b++) {
+    SCOPED_TRACE(b);
+    EXPECT_TRUE(native_round(number(b, 24), w));
+    EXPECT_TRUE(narrow_round(number(b, 24), w));
+    late += pow_mod(number(b, 24), number(3, 24), w) != one(24);
+  }
+  EXPECT_GT(late, 0u);
 }
 
 TEST(Bn, AnEvenOrEmptyModulusIsRefused) {
