@@ -59,6 +59,21 @@
 #define GSEC_UNROLL
 #endif
 
+/** Tells the compiler that a limb count fits the arrays, which every caller's
+ *  constant does. It can lose sight of that once each inlined function also
+ *  calls a hook (-finstrument-functions), and then reports an index past them,
+ *  which -Werror makes a failed build. */
+#if defined(__GNUC__)
+#define GSEC_MONT_BOUND(n) \
+  do { \
+    if ((n) > GSEC_MONT_LIMBS) { \
+      __builtin_unreachable(); \
+    } \
+  } while (0)
+#else
+#define GSEC_MONT_BOUND(n) ((void)0)
+#endif
+
 /** A modulus and the constants of its Montgomery form. */
 typedef struct {
   uint64_t m[GSEC_MONT_LIMBS];
@@ -75,6 +90,8 @@ GSEC_INLINE void gsec_mont_reduce_once(uint64_t * o, const uint64_t * t,
   uint64_t borrow = 0;
   uint64_t mask;
   unsigned i;
+
+  GSEC_MONT_BOUND(n);
 
   GSEC_UNROLL
   for (i = 0; i < n; i++) {
@@ -94,6 +111,8 @@ GSEC_INLINE void gsec_mont_add(uint64_t * o, const uint64_t * a,
   uint64_t carry = 0;
   unsigned i;
 
+  GSEC_MONT_BOUND(n);
+
   GSEC_UNROLL
   for (i = 0; i < n; i++) {
     s[i] = gsec_adc(a[i], b[i], &carry);
@@ -108,6 +127,8 @@ GSEC_INLINE void gsec_mont_sub(uint64_t * o, const uint64_t * a,
   uint64_t carry = 0;
   uint64_t mask;
   unsigned i;
+
+  GSEC_MONT_BOUND(n);
 
   GSEC_UNROLL
   for (i = 0; i < n; i++) {
@@ -126,6 +147,8 @@ GSEC_INLINE void gsec_mont_mul(uint64_t * o, const uint64_t * a,
   uint64_t t[GSEC_MONT_LIMBS + 1] = {0};
   unsigned i;
   unsigned j;
+
+  GSEC_MONT_BOUND(n);
 
   GSEC_UNROLL
   for (i = 0; i < n; i++) {
@@ -160,6 +183,8 @@ GSEC_INLINE void gsec_mont_sqr(uint64_t * o, const uint64_t * a,
   uint64_t carry = 0;
   unsigned i;
   unsigned j;
+
+  GSEC_MONT_BOUND(n);
 
   /* The products of two different limbs, once each, */
   GSEC_UNROLL
@@ -224,6 +249,8 @@ GSEC_INLINE void gsec_mont_pow(uint64_t * o, const uint64_t * a,
   uint64_t r[GSEC_MONT_LIMBS] = {0};
   unsigned i;
   unsigned bit;
+
+  GSEC_MONT_BOUND(n);
 
   memcpy(power[0], mod->one, n * sizeof(uint64_t));
   for (i = 1; i < 16; i++) {

@@ -25,13 +25,17 @@
  * tests/unit/test_registers.cpp does not run on: `make check-registers-cross`
  * builds it with a cross compiler and runs it under qemu-user. Each register
  * the clear promises is filled with ones, the clear is called, and each is
- * read. It returns 0 when all are zero and the result came through.
+ * read; each register the clear must preserve is given a value of its own and
+ * compared. It returns 0 when all is as promised, 1 when a register is not
+ * zero and 2 when a preserved register or the result is damaged. With the
+ * argument kept-only it asks only for the second.
  *
  * Copyright 2026 by Corey Pennycuff
  */
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../src/core/registers.h"
 
@@ -114,7 +118,7 @@ static void probe(void) {
 
   if (vector) {
     __asm__ __volatile__(".option push\n\t.option arch, +v\n\t"
-                         "vsetvli t0, x0, e8, m8, ta, ma\n\t"
+                         "vsetvli t0, x0, e8, m8, tu, mu\n\t"
                          "vmv.v.i v0, -1\n\tvmv.v.i v8, -1\n\t"
                          "vmv.v.i v16, -1\n\tvmv.v.i v24, -1\n\t"
                          ".option pop" ::
@@ -336,9 +340,249 @@ static void probe(void) {
 #error "no probe for this target"
 #endif
 
-int main(void) {
+/* The preserved registers: kept.in is loaded into them, the clear is called,
+ * and they are stored to kept.out, which starts as the complement. A register
+ * is 4 or 8 bytes at the start of its slot. */
+#define SLOTS 40
+static struct {
+  uint64_t in[SLOTS];
+  uint64_t out[SLOTS]; /* at 320 */
+} kept;
+
+#if defined(__i386__)
+
+/* ebx, esi, edi and ebp. */
+#define GENERAL 4
+#define FLOATING 0
+
+__attribute__((noinline)) static unsigned long call_kept(void) {
+  register unsigned long eax __asm__("eax") = (unsigned long)&kept;
+
+  __asm__ __volatile__(
+      "pushl %%eax\n\t"
+      "movl 0(%%eax), %%ebx\n\tmovl 8(%%eax), %%esi\n\t"
+      "movl 16(%%eax), %%edi\n\tmovl 24(%%eax), %%ebp\n\t"
+      "subl $8, %%esp\n\tpushl $5\n\t"
+      "call " CLEAR "\n\t"
+      "addl $12, %%esp\n\t"
+      "popl %%ecx\n\t"
+      "movl %%ebx, 320(%%ecx)\n\tmovl %%esi, 328(%%ecx)\n\t"
+      "movl %%edi, 336(%%ecx)\n\tmovl %%ebp, 344(%%ecx)"
+      : "+r"(eax)
+      :
+      : "ebx", "esi", "edi", "ebp", "ecx", "edx", "cc", "memory");
+  return eax;
+}
+
+#elif defined(__arm__)
+
+/* r4 to r11 and d8 to d15. */
+#define GENERAL 8
+#define FLOATING 8
+
+__attribute__((noinline)) static unsigned long call_kept(void) {
+  register unsigned long r0 __asm__("r0") = (unsigned long)&kept;
+
+  __asm__ __volatile__(
+      ".fpu neon\n\t"
+      "push {r0, r1}\n\t"
+      "add r1, r0, #64\n\tvldmia r1, {d8-d15}\n\t"
+      "ldr r4, [r0, #0]\n\tldr r5, [r0, #8]\n\tldr r6, [r0, #16]\n\t"
+      "ldr r7, [r0, #24]\n\tldr r8, [r0, #32]\n\tldr r9, [r0, #40]\n\t"
+      "ldr r10, [r0, #48]\n\tldr r11, [r0, #56]\n\t"
+      "mov r0, #5\n\t"
+      "bl " CLEAR "\n\t"
+      "pop {r1, r2}\n\t"
+      "str r4, [r1, #320]\n\tstr r5, [r1, #328]\n\tstr r6, [r1, #336]\n\t"
+      "str r7, [r1, #344]\n\tstr r8, [r1, #352]\n\tstr r9, [r1, #360]\n\t"
+      "str r10, [r1, #368]\n\tstr r11, [r1, #376]\n\t"
+      "add r1, r1, #384\n\tvstmia r1, {d8-d15}"
+      : "+r"(r0)
+      :
+      : "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11",
+      "ip", "lr", "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15", "cc",
+      "memory");
+  return r0;
+}
+
+#elif defined(__riscv) && __riscv_xlen == 64
+
+/* s0 to s11 and fs0 to fs11. */
+#define GENERAL 12
+#define FLOATING 12
+
+__attribute__((noinline)) static unsigned long call_kept(void) {
+  register unsigned long a0 __asm__("a0") = (unsigned long)&kept;
+
+#define LOAD(r, n) "ld " #r ", " #n "*8(a0)\n\t"
+#define LOADF(r, n) "fld " #r ", " #n "*8(a0)\n\t"
+#define STORE(r, n) "sd " #r ", 320+" #n "*8(t0)\n\t"
+#define STOREF(r, n) "fsd " #r ", 320+" #n "*8(t0)\n\t"
+  __asm__ __volatile__(
+      "addi sp, sp, -16\n\tsd a0, 0(sp)\n\t"
+      LOADF(fs0, 12) LOADF(fs1, 13) LOADF(fs2, 14) LOADF(fs3, 15)
+      LOADF(fs4, 16) LOADF(fs5, 17) LOADF(fs6, 18) LOADF(fs7, 19)
+      LOADF(fs8, 20) LOADF(fs9, 21) LOADF(fs10, 22) LOADF(fs11, 23)
+      LOAD(s0, 0) LOAD(s1, 1) LOAD(s2, 2) LOAD(s3, 3) LOAD(s4, 4) LOAD(s5, 5)
+      LOAD(s6, 6) LOAD(s7, 7) LOAD(s8, 8) LOAD(s9, 9) LOAD(s10, 10)
+      LOAD(s11, 11)
+      "li a0, 5\n\tcall " CLEAR "\n\t"
+      "ld t0, 0(sp)\n\taddi sp, sp, 16\n\t"
+      STORE(s0, 0) STORE(s1, 1) STORE(s2, 2) STORE(s3, 3) STORE(s4, 4)
+      STORE(s5, 5) STORE(s6, 6) STORE(s7, 7) STORE(s8, 8) STORE(s9, 9)
+      STORE(s10, 10) STORE(s11, 11)
+      STOREF(fs0, 12) STOREF(fs1, 13) STOREF(fs2, 14) STOREF(fs3, 15)
+      STOREF(fs4, 16) STOREF(fs5, 17) STOREF(fs6, 18) STOREF(fs7, 19)
+      STOREF(fs8, 20) STOREF(fs9, 21) STOREF(fs10, 22) STOREF(fs11, 23)
+      : "+r"(a0)
+      :
+      : "ra", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a1", "a2", "a3", "a4",
+      "a5", "a6", "a7", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8",
+      "s9", "s10", "s11", "fs0", "fs1", "fs2", "fs3", "fs4", "fs5", "fs6",
+      "fs7", "fs8", "fs9", "fs10", "fs11", "memory");
+  return a0;
+}
+
+#elif defined(__s390x__)
+
+/* r6 to r13 and f8 to f15, over whose second halves the clear writes. */
+#define GENERAL 8
+#define FLOATING 8
+
+__attribute__((noinline)) static unsigned long call_kept(void) {
+  register unsigned long r2 __asm__("r2") = (unsigned long)&kept;
+
+#define LOADF(n, at) "ld %%f" #n ", " #at "*8(%%r2)\n\t"
+#define STOREF(n, at) "std %%f" #n ", 320+" #at "*8(%%r1)\n\t"
+  __asm__ __volatile__(
+      "aghi %%r15, -176\n\tstg %%r2, 160(%%r15)\n\t"
+      LOADF(8, 8) LOADF(9, 9) LOADF(10, 10) LOADF(11, 11) LOADF(12, 12)
+      LOADF(13, 13) LOADF(14, 14) LOADF(15, 15)
+      "lmg %%r6, %%r13, 0(%%r2)\n\t"
+      "lghi %%r2, 5\n\t"
+      "brasl %%r14, " CLEAR "\n\t"
+      "lg %%r1, 160(%%r15)\n\taghi %%r15, 176\n\t"
+      "stmg %%r6, %%r13, 320(%%r1)\n\t"
+      STOREF(8, 8) STOREF(9, 9) STOREF(10, 10) STOREF(11, 11) STOREF(12, 12)
+      STOREF(13, 13) STOREF(14, 14) STOREF(15, 15)
+      : "+r"(r2)
+      :
+      : "r0", "r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11",
+      "r12", "r13", "r14", "f8", "f9", "f10", "f11", "f12", "f13", "f14",
+      "f15", "cc", "memory");
+  return r2;
+}
+
+#elif defined(__sparc__) && defined(__arch64__)
+
+/* l0 to l7 and i0 to i5, which a clear that took a register window of its own
+ * and got it wrong would damage. No floating-point register is preserved. */
+#define GENERAL 14
+#define FLOATING 0
+
+__attribute__((noinline)) static unsigned long call_kept(void) {
+  register unsigned long o0 __asm__("o0") = (unsigned long)&kept;
+
+#define LOAD(r, n) "ldx [%%o0 + " #n "*8], %%" #r "\n\t"
+#define STORE(r, n) "stx %%" #r ", [%%g1 + 320 + " #n "*8]\n\t"
+  __asm__ __volatile__(
+      "add %%sp, -192, %%sp\n\tstx %%o0, [%%sp + 2223]\n\t"
+      LOAD(l0, 0) LOAD(l1, 1) LOAD(l2, 2) LOAD(l3, 3) LOAD(l4, 4) LOAD(l5, 5)
+      LOAD(l6, 6) LOAD(l7, 7) LOAD(i0, 8) LOAD(i1, 9) LOAD(i2, 10)
+      LOAD(i3, 11) LOAD(i4, 12) LOAD(i5, 13)
+      "mov 5, %%o0\n\tcall " CLEAR "\n\t nop\n\t"
+      "ldx [%%sp + 2223], %%g1\n\tadd %%sp, 192, %%sp\n\t"
+      STORE(l0, 0) STORE(l1, 1) STORE(l2, 2) STORE(l3, 3) STORE(l4, 4)
+      STORE(l5, 5) STORE(l6, 6) STORE(l7, 7) STORE(i0, 8) STORE(i1, 9)
+      STORE(i2, 10) STORE(i3, 11) STORE(i4, 12) STORE(i5, 13)
+      : "+r"(o0)
+      :
+      : "g1", "g2", "g3", "g4", "g5", "o1", "o2", "o3", "o4", "o5", "o7", "l0",
+      "l1", "l2", "l3", "l4", "l5", "l6", "l7", "i0", "i1", "i2", "i3", "i4",
+      "i5", "cc", "memory");
+  return o0;
+}
+
+#elif defined(__powerpc__)
+
+/* r14 to r31 and f14 to f31, beside whose second halves the clear writes. */
+#define GENERAL 18
+#define FLOATING 18
+
+__attribute__((noinline)) static unsigned long call_kept(void) {
+  register unsigned long r3 __asm__("r3") = (unsigned long)&kept;
+
+#if defined(__powerpc64__)
+#define OPEN "stdu 1, -512(1)\n\tstd 3, 400(1)\n\t"
+#define BASE "ld 11, 400(1)\n\t"
+#define LOAD(r, n) "ld " #r ", " #n "*8(3)\n\t"
+#define STORE(r, n) "std " #r ", 320+" #n "*8(11)\n\t"
+#else
+#define OPEN "stwu 1, -512(1)\n\tstw 3, 400(1)\n\t"
+#define BASE "lwz 11, 400(1)\n\t"
+#define LOAD(r, n) "lwz " #r ", " #n "*8(3)\n\t"
+#define STORE(r, n) "stw " #r ", 320+" #n "*8(11)\n\t"
+#endif
+#define LOADF(r, n) "lfd " #r ", " #n "*8(3)\n\t"
+#define STOREF(r, n) "stfd " #r ", 320+" #n "*8(11)\n\t"
+#define EACH(M, F) M(14, 0) M(15, 1) M(16, 2) M(17, 3) M(18, 4) M(19, 5)       \
+  M(20, 6) M(21, 7) M(22, 8) M(23, 9) M(24, 10) M(25, 11) M(26, 12)           \
+  M(27, 13) M(28, 14) M(29, 15) M(30, 16) M(31, 17)                           \
+  F(14, 18) F(15, 19) F(16, 20) F(17, 21) F(18, 22) F(19, 23) F(20, 24)       \
+  F(21, 25) F(22, 26) F(23, 27) F(24, 28) F(25, 29) F(26, 30) F(27, 31)       \
+  F(28, 32) F(29, 33) F(30, 34) F(31, 35)
+  __asm__ __volatile__(
+      OPEN EACH(LOAD, LOADF)
+      "li 3, 5\n\t"
+      "bl " CLEAR "\n\tnop\n\t"
+      BASE EACH(STORE, STOREF)
+      "addi 1, 1, 512"
+      : "+r"(r3)
+      :
+      : "r0", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14",
+      "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24",
+      "r25", "r26", "r27", "r28", "r29", "r30", "r31", "fr14", "fr15", "fr16",
+      "fr17", "fr18", "fr19", "fr20", "fr21", "fr22", "fr23", "fr24", "fr25",
+      "fr26", "fr27", "fr28", "fr29", "fr30", "fr31", "lr", "ctr", "cr0",
+      "memory");
+  return r3;
+}
+
+#endif
+
+static unsigned damaged(void) {
+  unsigned i, wrong = 0;
+  unsigned long through;
+
+  for (i = 0; i < SLOTS; i++) {
+    kept.in[i] = UINT64_C(0x0101010101010101) * (i + 0x11);
+    kept.out[i] = ~kept.in[i];
+  }
+  through = call_kept();
+  for (i = 0; i < GENERAL + FLOATING; i++) {
+    size_t width = i < GENERAL ? sizeof(void *) : 8;
+
+    if (memcmp(&kept.in[i], &kept.out[i], width) != 0) {
+      printf("preserved register %u was changed\n", i);
+      wrong++;
+    }
+  }
+  if (through != THROUGH) {
+    printf("the result came back as %lu\n", through);
+    wrong++;
+  }
+  return wrong;
+}
+
+int main(int argc, char ** argv) {
   unsigned i, left = 0;
 
+  if (damaged() != 0) {
+    return 2;
+  }
+  if (argc > 1 && strcmp(argv[1], "kept-only") == 0) {
+    return 0;
+  }
   probe();
   for (i = 0; i < count; i++) {
     if (seen[i] != 0 && !(RESULT_TWICE && seen[i] == THROUGH)) {
@@ -348,7 +592,7 @@ int main(void) {
   }
   if (result != THROUGH) {
     printf("the result came back as %lu\n", result);
-    return 1;
+    return 2;
   }
   printf("%u of %u read back are not zero\n", left, count);
   return left != 0;

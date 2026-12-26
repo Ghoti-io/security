@@ -195,8 +195,9 @@ what to look for. It runs each call on a painted stack with one secret, with
 another, and with the first again, and counts the bytes that are the same in
 the runs with the same secret and differ in the other. There may be none.
 `check-stack-levels` repeats it with each compiler at each level, and
-`check-stack-clear` builds the library with the clears left out and requires
-the scan to fail. A value that does not differ between the two secrets is
+`check-stack-clear` builds the library with the clears left out, at `-O0`, and
+requires the scan to find something of each kind of call in the table above but
+RSA encryption, whose secret is mixed with fresh random padding. A value that does not differ between the two secrets is
 not seen, and neither is a copy of a random number made afresh in each run,
 such as the padding of an RSA encryption; the depth gate covers the space
 either would be in. `gsec_equal` compares in place and `gsec_random_bytes` has
@@ -247,14 +248,21 @@ signature, that is the private key. From a register a value reaches memory
 without anyone asking: a signal frame, a context switch, a core dump, or the
 dynamic loader saves the lot.
 
-So every public function that handles a secret is one statement,
-`return registers_clear_then(body(...));`, with the body out of line. Success
-and every refusal return through the body. With optimization the compiler makes
-the last call a jump, after the function's own epilogue; without it (GCC at
-`-O0`, `-O1` and `-Og`) the function calls, gives its frame back and returns,
-and either way nothing is reloaded after the clear. The order matters: at `-Os`
-an epilogue pops stack words into scratch registers. `tools/check-registers.py`
-refuses a public function that is not of this shape. What is zeroed:
+So every public function that handles a secret is one statement, with the body
+out of line: `return registers_clear_then(stack_clear_X_then(body(...)));`
+where the stack is cleared as the section above describes, and
+`return registers_clear_then(body(...));` where the body's own file clears it
+(the public-key calls) or there is nothing on it to clear. Success and every
+refusal return through the body. With optimization the compiler makes the last
+call a jump, after the function's own epilogue; without it (GCC at `-O0`, `-O1`
+and `-Og`) the function calls, gives its frame back and returns. Either way
+what is reloaded after the clear is only what the function saved on entry,
+before it computed anything: its return address, registers that belong to the
+caller, and, from GCC for 32-bit Arm at `-O1` and `-Og`, r3, from a slot pushed
+to keep the stack aligned, which holds the fourth argument or whatever the
+caller had there. The order matters: at `-Os` an epilogue pops stack words into
+scratch registers. `tools/check-registers.py` refuses a public function that is
+not of this shape. What is zeroed:
 
 | Target | Zeroed |
 | --- | --- |
@@ -262,7 +270,7 @@ refuses a public function that is not of this shape. What is zeroed:
 | 32-bit x86 | The same, with the eight vector registers that mode has. |
 | x86-64 Windows | The same, except that rsi, rdi and xmm6 to xmm15 belong to the caller and are restored by the ordinary epilogue; the bits of ymm and zmm 6 to 15 above the low 128 are zeroed. |
 | AArch64 | x0 to x17, x18 on Linux, v0 to v7 and v16 to v31, and the upper halves of v8 to v15. The lower halves and x19 to x30 are the caller's. |
-| 32-bit Arm | r0 to r3 and ip, and, on Linux where the processor has them, d0 to d7 and d16 to d31. d8 to d15 are the caller's. |
+| 32-bit Arm, ELF | r1 to r3 and ip, with r0 carrying the result, and, on Linux where the processor has them, d0 to d7 and d16 to d31. d8 to d15 are the caller's. In Arm, Thumb-1 and Thumb-2 state. |
 | RISC-V | t0 to t6 and a0 to a7 (to a5 and t2 in the embedded profile), ft0 to ft11 and fa0 to fa7 in a build with floating-point registers, and, on Linux where the processor has the vector extension, v0 to v31. |
 | PowerPC | r0, r3 to r12, the count register, f0 to f13, and, on Linux where the processor has them, v0 to v19, the VSX registers over f0 to f13, and the second doubleword of those over f14 to f31. |
 | s390x | r0 to r5, f0 to f7, and, on Linux where the processor has the vector facility, v0 to v7, v16 to v31 and the unpreserved half of v8 to v15. |
@@ -294,7 +302,13 @@ library with `-DGSEC_KEEP_X18`.
 - A function of an embedder's that the library calls, an allocator for one,
   may save registers while a call is running.
 
-The cost is a few dozen instructions for each call that handles a secret.
+The register clear costs a few dozen instructions for each call that handles a
+secret. The larger cost on a small input is the stack clear. In 32-bit code on
+an Arm Cortex-A72, built by GCC 16.2.0 at `-O2`, a one-byte `gsec_sha256_update`
+takes 391 ns and took 29 ns before either clear; without the stack clear it is
+53 ns, and without the register clear 368 ns. A 16-byte HMAC-SHA-256 update goes
+from 252 ns to 818 ns. A caller that feeds a hash a few bytes at a time pays it
+for each call, and can avoid it by gathering its input first.
 
 Three gates hold the table. `tests/unit/test_registers.cpp` fills every
 register with a pattern, calls each such function from assembly and reads every
@@ -309,12 +323,25 @@ it, and builds the library without the clear to see every test fail.
 `make check-registers-asm` needs no other machine: it reads the assembly Clang
 writes for every target in the table, and GCC for the host and each installed
 cross compiler, and fails when the call to the clear is gone or a register in
-the table is not written. `make check-registers-cross` builds the clear for
-32-bit x86, 32-bit Arm, RISC-V, s390x, SPARC V9 and PowerPC with whichever GCC
-cross compilers and Clang are installed, runs it under qemu and reads the
-registers back; it names the targets it could not run. It tries the clear
-alone, not every function, which is why the shape above is checked in the
-source.
+the table is not written by the clear's own instructions. What a compiler
+happens to write for itself does not count, so a missing instruction cannot
+hide behind one. `make check-registers-cross` builds the clear for 32-bit x86,
+32-bit Arm in each state, RISC-V, s390x, SPARC V9 and PowerPC with whichever
+GCC cross compilers and Clang are installed, at each level and under coverage,
+`-finstrument-functions` and `-fsanitize-coverage=trace-pc`, runs it under qemu
+and reads the registers, the preserved ones too; it names the targets it could
+not run. It tries the clear alone, not every function, which is why the shape
+above is checked in the source. Both compile with the library's warning flags,
+`-Werror` among them.
+
+The clear is one part of the library, and each target compiles its own arm of
+many others. `make check-cross-build` builds all of it, through the Makefile and
+so with the flags the Makefile would give that compiler, for x86-64, 32-bit
+x86, AArch64, 32-bit Arm (hard and soft float, armv5te to armv7, Arm and
+Thumb), RISC-V, s390x, SPARC V9, PowerPC (32 and 64 bit, both byte orders) and
+Windows with MinGW, with GCC and Clang, at each level and under the same
+instrumentation, and links each ELF archive into a shared object. It fails for
+a compiler it cannot find. It builds; it runs nothing.
 
 ## 2. What is implemented
 

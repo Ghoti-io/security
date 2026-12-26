@@ -77,24 +77,42 @@ __asm__(".text\n\t.align 4\n\t"
 /* clang-format on */
 
 #elif !defined(GSEC_NO_REGISTER_CLEAR) && defined(__GNUC__) &&                 \
-    defined(__arm__)
+    defined(__arm__) && defined(__ELF__)
 
 /* In assembly because a compiler's epilogue for 32-bit Arm may pop stack words
  * into r2 and r3, after whatever cleared them: the general registers are
  * zeroed here, after registers_clear has returned, and only r4 and the return
- * address are reloaded. */
-__attribute__((naked, noinline)) GSEC_Result registers_clear_then(
-    __attribute__((unused)) GSEC_Result result) {
-  __asm__("push {r4, lr}\n\t"
-          "mov r4, r0\n\t"
-          "bl " SYMBOL_STRING(registers_clear) "\n\t"
-          "movs r1, #0\n\t"
-          "movs r2, #0\n\t"
-          "movs r3, #0\n\t"
-          "mov ip, r1\n\t"
-          "mov r0, r4\n\t"
-          "pop {r4, pc}");
-}
+ * address are reloaded. The function is written whole, outside any C function:
+ * a compiler puts its instrumentation into a naked function too (--coverage at
+ * -O0, -finstrument-functions, -fsanitize-coverage), which then has no frame
+ * to work in and destroys the caller's r4. It is assembled in the state the
+ * rest of the file is compiled for, and every instruction exists in all of
+ * Arm, Thumb-1 and Thumb-2: before Armv6, Thumb-1 moves one low register to
+ * another only with movs. */
+#if defined(__thumb__)
+#define ARM_STATE ".thumb\n\t.thumb_func\n"
+#else
+#define ARM_STATE ".arm\n"
+#endif
+/* clang-format off */
+__asm__(".pushsection .text\n\t.syntax unified\n\t.p2align 2\n\t"
+    ".globl " SYMBOL_STRING(registers_clear_then) "\n\t"
+    ".hidden " SYMBOL_STRING(registers_clear_then) "\n\t"
+    ".type " SYMBOL_STRING(registers_clear_then) ", %function\n\t"
+    ARM_STATE
+    SYMBOL_STRING(registers_clear_then) ":\n\t"
+    "push {r4, lr}\n\t"
+    "movs r4, r0\n\t"
+    "bl " SYMBOL_STRING(registers_clear) "\n\t"
+    "movs r1, #0\n\t"
+    "movs r2, #0\n\t"
+    "movs r3, #0\n\t"
+    "mov ip, r1\n\t"
+    "movs r0, r4\n\t"
+    "pop {r4, pc}\n\t"
+    ".size " SYMBOL_STRING(registers_clear_then) ", . - "
+    SYMBOL_STRING(registers_clear_then) "\n\t.popsection");
+/* clang-format on */
 
 #else
 
@@ -131,9 +149,11 @@ void registers_clear(void) {
 
 #if defined(__linux__)
 #include <sys/auxv.h>
-/* The bits of AT_HWCAP that say the registers exist. */
-#define HWCAP_ALTIVEC 0x10000000ul
-#define HWCAP_VSX 0x00000080ul
+/* The bits of AT_HWCAP that say the registers exist, under names that are not
+ * the C library's: <sys/auxv.h> defines its own on some targets, and two
+ * spellings of one value are a redefinition. */
+#define GSEC_HWCAP_ALTIVEC 0x10000000ul
+#define GSEC_HWCAP_VSX 0x00000080ul
 #endif
 
 #define EACH_VOLATILE_VMX(M)                                                   \
@@ -148,7 +168,7 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
 #if defined(__linux__)
   unsigned long has = getauxval(AT_HWCAP);
 
-  if (has & HWCAP_ALTIVEC) {
+  if (has & GSEC_HWCAP_ALTIVEC) {
 #define VXOR(n) "vxor " #n "," #n "," #n "\n\t"
     __asm__ __volatile__(
         ".machine push\n\t.machine altivec\n\t" EACH_VOLATILE_VMX(
@@ -168,7 +188,7 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
         "fr10", "fr11", "fr12", "fr13");
   }
 #if defined(__linux__)
-  if (has & HWCAP_VSX) {
+  if (has & GSEC_HWCAP_VSX) {
 #define XXLXOR(n) "xxlxor " #n "," #n "," #n "\n\t"
 /* Doubleword 0 stays, doubleword 1 comes from vs0, which is zero by now. */
 #define XXHALF(n) "xxpermdi " #n "," #n ",0,0\n\t"
@@ -194,7 +214,7 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
 
 #if defined(__linux__)
 #include <sys/auxv.h>
-#define HWCAP_VX 0x800ul
+#define GSEC_HWCAP_VX 0x800ul
 #endif
 
 /* r0 to r5 and f0 to f7, and, where the processor has the vector facility,
@@ -202,7 +222,7 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
  * that is not preserved. */
 GSEC_OUT_OF_LINE void registers_clear(void) {
 #if defined(__linux__)
-  if (getauxval(AT_HWCAP) & HWCAP_VX) {
+  if (getauxval(AT_HWCAP) & GSEC_HWCAP_VX) {
 #define VZERO(n) "vzero %%v" #n "\n\t"
 #define VHALF(n) "vleig %%v" #n ",0,1\n\t"
     __asm__ __volatile__(".machine push\n\t.machine z13\n\t" VZERO(0) VZERO(1)
@@ -229,26 +249,31 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
 #if defined(__linux__)
 #include <sys/auxv.h>
 /* The bits of AT_HWCAP that say the registers exist. */
-#define HWCAP_ARM_VFP (1ul << 6)
-#define HWCAP_ARM_NEON (1ul << 12)
-#define HWCAP_ARM_VFPD32 (1ul << 19)
+#define GSEC_HWCAP_ARM_VFP (1ul << 6)
+#define GSEC_HWCAP_ARM_NEON (1ul << 12)
+#define GSEC_HWCAP_ARM_VFPD32 (1ul << 19)
 #endif
 
 /* d0 to d7, and d16 to d31 where there are thirty-two; registers_clear_then
  * zeroes the general registers after this returns. The processor is asked, not
  * the build: a library built for no floating-point unit can run beside a C
- * library that uses one. */
+ * library that uses one. Thumb-1 has no encoding for a move into a VFP
+ * register, so a Thumb-1 build compiles this one function for Arm state, which
+ * every processor that runs Linux in Thumb-1 also has. */
+#if defined(__linux__) && defined(__thumb__) && !defined(__thumb2__)
+__attribute__((target("arm")))
+#endif
 GSEC_OUT_OF_LINE void registers_clear(void) {
 #if defined(__linux__)
   unsigned long has = getauxval(AT_HWCAP);
 
-  if (has & HWCAP_ARM_VFP) {
+  if (has & GSEC_HWCAP_ARM_VFP) {
 #define VZ(n) "vmov d" #n ", %0, %0\n\t"
     __asm__ __volatile__(".fpu vfpv3\n\t" VZ(0) VZ(1) VZ(2) VZ(3) VZ(4) VZ(5)
             VZ(6) VZ(7)
         :
         : "r"(0));
-    if (has & (HWCAP_ARM_NEON | HWCAP_ARM_VFPD32)) {
+    if (has & (GSEC_HWCAP_ARM_NEON | GSEC_HWCAP_ARM_VFPD32)) {
       __asm__ __volatile__(".fpu vfpv3\n\t" VZ(16) VZ(17) VZ(18) VZ(19) VZ(20)
               VZ(21) VZ(22) VZ(23) VZ(24) VZ(25) VZ(26) VZ(27) VZ(28) VZ(29)
                   VZ(30) VZ(31)
@@ -263,7 +288,7 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
 
 #if defined(__linux__)
 #include <sys/auxv.h>
-#define HWCAP_RISCV_V (1ul << ('V' - 'A'))
+#define GSEC_HWCAP_RISCV_V (1ul << ('V' - 'A'))
 #endif
 
 /* t0 to t6 and a0 to a7, ft0 to ft11 and fa0 to fa7, and, where the processor
@@ -271,10 +296,14 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
  * and no a6 or a7. */
 GSEC_OUT_OF_LINE void registers_clear(void) {
 #if defined(__linux__)
-  if (getauxval(AT_HWCAP) & HWCAP_RISCV_V) {
-    /* Eight registers to a group, at the full width of each. */
+  if (getauxval(AT_HWCAP) & GSEC_HWCAP_RISCV_V) {
+    /* Eight registers to a group, at the full width of each. Tail and mask
+     * undisturbed, which changes nothing when every element is written and
+     * keeps the type word one that the draft 0.7.1 extension also accepts:
+     * some vendor kernels report that as V, and it refuses the agnostic
+     * bits. */
     __asm__ __volatile__(".option push\n\t.option arch, +v\n\t"
-                         "vsetvli t0, x0, e8, m8, ta, ma\n\t"
+                         "vsetvli t0, x0, e8, m8, tu, mu\n\t"
                          "vmv.v.i v0, 0\n\tvmv.v.i v8, 0\n\t"
                          "vmv.v.i v16, 0\n\tvmv.v.i v24, 0\n\t"
                          ".option pop" ::

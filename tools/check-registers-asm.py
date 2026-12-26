@@ -7,14 +7,19 @@ tests/unit/test_registers.cpp reads the registers, on the machine it runs on.
 This reads the assembly the compiler writes for the others, which needs no
 machine, and asks two things of it: that registers_clear_then reaches
 registers_clear, and that the registers documentation/design.md names are
-written. A target where nothing is cleared fails it, and so does one whose call
+written by the clear's own instructions: inline assembly, or the whole of a
+registers_clear_then that is written outside any C function. What the compiler
+happens to write on its own does not count. It compiles with the library's
+warning flags, -Werror among them. Each is also
+assembled, which refuses an instruction that the processor or the instruction
+set does not have. A target where nothing is cleared fails it, and so does one whose call
 to the clear the compiler dropped. It is shown each target built with
 GSEC_NO_REGISTER_CLEAR, and has to fail that.
 
 Clang is asked for every target, with no C library of theirs installed. GCC is
 asked for the host, and for each target whose <triple>-gcc is installed.
 
-Usage: check-registers-asm.py HOSTCC GEN_DIR [CFLAGS...]
+Usage: check-registers-asm.py HOSTCC GEN_DIR CFLAGS...
 """
 
 import pathlib
@@ -28,7 +33,10 @@ SYMBOL = r"\w*registers_clear"
 
 
 def each(pattern, names):
-    return {n: pattern % n for n in names}
+    """One requirement for each name, called by the instruction it asks for,
+    so that no two of them can share a name and one take the other's place."""
+    return {re.sub(r"\\[sb][+*]?|\\", " ", pattern % n).strip(): pattern % n
+        for n in names}
 
 
 def x86(wide):
@@ -57,6 +65,11 @@ def arm():
     need["ip"] = r"mov\s+ip,"
     need.update(each(r"vmov\s+d%d,", list(range(8)) + list(range(16, 32))))
     return need
+
+
+def riscv_embedded():
+    return each(r"li\s+%s,\s*0",
+        ["t%d" % i for i in range(3)] + ["a%d" % i for i in range(6)])
 
 
 def riscv():
@@ -95,7 +108,16 @@ def powerpc():
     return need
 
 
-# name, Clang's arguments, GCC and its arguments, what has to be written.
+# The targets whose registers_clear_then is assembly outside any C function.
+WHOLE = ("arm", "sparc")
+
+
+def clang_arm(triple, *flags):
+    return ["--target=" + triple] + list(flags)
+
+
+# name, Clang's arguments, GCC and its arguments (or None), what has to be
+# written.
 TARGETS = [
     ("x86-64", ["--target=x86_64-linux-gnu"], ("x86_64-linux-gnu-gcc", []),
         x86(True)),
@@ -103,18 +125,33 @@ TARGETS = [
         ("i686-linux-gnu-gcc", ["-msse2"]), x86(False)),
     ("aarch64", ["--target=aarch64-linux-gnu"], ("aarch64-linux-gnu-gcc", []),
         a64()),
-    ("arm hard float", ["--target=arm-linux-gnueabihf", "-march=armv7-a"],
-        ("arm-linux-gnueabihf-gcc", []), arm()),
-    ("arm soft float", ["--target=arm-linux-gnueabi", "-march=armv7-a",
-        "-marm"], ("arm-linux-gnueabi-gcc", []), arm()),
+    ("arm hard float, Arm state",
+        clang_arm("arm-linux-gnueabihf", "-march=armv7-a", "-marm"),
+        ("arm-linux-gnueabihf-gcc", ["-marm"]), arm()),
+    ("arm hard float, Thumb-2",
+        clang_arm("arm-linux-gnueabihf", "-march=armv7-a", "-mthumb"),
+        ("arm-linux-gnueabihf-gcc", ["-mthumb"]), arm()),
+    ("arm soft float, Arm state",
+        clang_arm("arm-linux-gnueabi", "-march=armv5te", "-marm"),
+        ("arm-linux-gnueabi-gcc", ["-march=armv5te", "-marm"]), arm()),
+    ("arm soft float, armv5te Thumb-1",
+        clang_arm("arm-linux-gnueabi", "-march=armv5te", "-mthumb"),
+        ("arm-linux-gnueabi-gcc", ["-march=armv5te", "-mthumb"]), arm()),
+    ("arm soft float, armv6 Thumb-1",
+        clang_arm("arm-linux-gnueabi", "-march=armv6", "-mthumb"),
+        ("arm-linux-gnueabi-gcc", ["-march=armv6", "-mthumb"]), arm()),
     ("riscv64", ["--target=riscv64-linux-gnu", "-march=rv64gc",
         "-mabi=lp64d"], ("riscv64-linux-gnu-gcc", []), riscv()),
+    ("riscv32 embedded", ["--target=riscv32-linux-gnu", "-march=rv32e",
+        "-mabi=ilp32e"], None, riscv_embedded()),
     ("s390x", ["--target=s390x-linux-gnu"], ("s390x-linux-gnu-gcc", []),
         s390x()),
     ("sparc64", ["--target=sparc64-linux-gnu"], ("sparc64-linux-gnu-gcc", []),
         sparc()),
     ("ppc64", ["--target=powerpc64-linux-gnu"],
         ("powerpc64-linux-gnu-gcc", []), powerpc()),
+    ("ppc64le", ["--target=powerpc64le-linux-gnu"],
+        ("powerpc64le-linux-gnu-gcc", []), powerpc()),
     ("ppc32", ["--target=powerpc-linux-gnu"], ("powerpc-linux-gnu-gcc", []),
         powerpc()),
 ]
@@ -134,6 +171,14 @@ def assembly(command, flags):
     return text
 
 
+def assemble(command, flags):
+    for source in SOURCES:
+        run = subprocess.run(command + flags + ["-c", "-o", "/dev/null",
+            str(ROOT / "src/core" / source)], capture_output=True, text=True)
+        if run.returncode != 0:
+            raise RuntimeError(run.stderr.strip()[:600])
+
+
 def body(text, name):
     """The assembly of the function whose symbol ends in name."""
     found = re.search(r"^(%s%s):.*?^\s*\.size\s+\1\b" %
@@ -141,7 +186,23 @@ def body(text, name):
     return found.group(0) if found else None
 
 
-def missing(text, need):
+# What a compiler puts around inline assembly: GCC a line number and "0 """,
+# Clang APP and NO_APP, each behind the target's comment character.
+COMMENT = r"^[ \t]*(?:#|//|@|!)[ \t]*"
+INLINE = [
+    COMMENT + r"APP\b[^\n]*\n(.*?)" + COMMENT + r"NO_APP\b",
+    COMMENT + r'\d+[ \t]+"[^"\n]*"[ \t]+1[ \t]*\n(.*?)' + COMMENT +
+        r'0[ \t]+""[ \t]+2',
+]
+
+
+def inline(text):
+    """The inline assembly in a function: what was written, not compiled."""
+    return "\n".join(found.group(1) for pattern in INLINE
+        for found in re.finditer(pattern, text, flags=re.M | re.S))
+
+
+def missing(text, need, whole):
     """What is wrong with one target's clear, or nothing."""
     then = body(text, "registers_clear_then")
     if then is None:
@@ -154,40 +215,48 @@ def missing(text, need):
             r"\s+[^\n]*%s(?!_then)\b" % SYMBOL, then, flags=re.M):
         return ["registers_clear_then does not reach registers_clear"]
     # What registers_clear_then zeroes itself counts too.
+    written = inline(clear) + "\n" + (then if whole else inline(then))
     return [name for name, pattern in need.items()
-        if not re.search(pattern, then + clear)]
+        if not re.search(pattern, written)]
 
 
 def main():
     host, generated, cflags = sys.argv[1], sys.argv[2], sys.argv[3:]
-    common = ["-std=c17", "-DGSEC_BUILD", "-I", str(ROOT / "include"),
-        "-I", generated] + cflags
+    common = ["-DGSEC_BUILD", "-I", str(ROOT / "include"), "-I",
+        generated] + cflags
     machine = subprocess.run([host, "-dumpmachine"], capture_output=True,
         text=True, check=True).stdout.split("-")[0]
     compilers = []
-    for name, clang_args, (gcc, gcc_args), need in TARGETS:
+    for name, clang_args, gcc_and_args, need in TARGETS:
+        whole = name.startswith(WHOLE)
         if shutil.which("clang"):
             compilers.append(("clang " + name, ["clang", "-nostdlibinc",
                 "-fno-integrated-as", "-isystem",
-                str(ROOT / "tools/asm-stubs")] + clang_args, need))
+                str(ROOT / "tools/asm-stubs")] + clang_args, need, whole))
+        if gcc_and_args is None:
+            continue
+        gcc, gcc_args = gcc_and_args
         if shutil.which(gcc):
-            compilers.append(("gcc " + name, [gcc] + gcc_args, need))
+            compilers.append(("gcc " + name, [gcc] + gcc_args, need, whole))
         elif gcc.startswith(machine + "-"):
-            compilers.append(("gcc " + name, [host] + gcc_args, need))
+            compilers.append(("gcc " + name, [host] + gcc_args, need, whole))
     problems = []
-    clang_asked = sum(1 for n, _, _ in compilers if n.startswith("clang "))
+    clang_asked = sum(1 for n, *_ in compilers if n.startswith("clang "))
     if clang_asked != len(TARGETS):
         problems.append("clang is not installed: no target was asked")
-    for name, command, need in compilers:
+    for name, command, need, whole in compilers:
         try:
+            assemble([a for a in command if a != "-fno-integrated-as"],
+                common + ["-O2"])
             for level in LEVELS:
-                wrong = missing(assembly(command, common + [level]), need)
+                wrong = missing(assembly(command, common + [level]), need,
+                    whole)
                 if wrong:
                     problems.append("%s at %s: %s" % (name, level,
                         ", ".join(wrong[:12])))
                     break
             control = missing(assembly(command,
-                common + ["-O2", "-DGSEC_NO_REGISTER_CLEAR"]), need)
+                common + ["-O2", "-DGSEC_NO_REGISTER_CLEAR"]), need, whole)
             if not control:
                 problems.append("%s: passes with the clear left out" % name)
         except RuntimeError as error:
@@ -196,7 +265,7 @@ def main():
         print("check-registers-asm: " + problem, file=sys.stderr)
     if not problems:
         print("check-registers-asm: the clear is in what was compiled by %s"
-            % ", ".join(n for n, _, _ in compilers))
+            % ", ".join(n for n, *_ in compilers))
     return 1 if problems else 0
 
 

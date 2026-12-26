@@ -363,7 +363,7 @@ endif
 $(APP_DIR)/$(STATIC_TARGET): $(LIBOBJECTS)
 	@mkdir -p $(@D)
 	@rm -f $@
-	ar rcs $@ $^
+	$(AR) rcs $@ $^
 
 ifneq ($(TEST_HELPER_SRC),)
 $(TEST_HELPER_OBJ): $(TEST_HELPER_SRC) $(FLAGS_STAMP) | $(LIBVER_GEN)
@@ -398,7 +398,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1168,6 +1168,16 @@ endif
 # The scan of what the symmetric calls leave has to fail against a library that
 # clears no stack, or its passing means nothing. `make test` runs it against
 # the library that does, and check-stack-levels at each level.
+# The kinds of call whose clear the scan has to be seen to be needed for, as
+# name:calls, one for each clear in src/core/stack_clear.c but RSA
+# encryption's: what that leaves is made with fresh random padding, which the
+# scan mostly cannot tell from noise. The build is at -O0, where each compiler
+# leaves something of every one of these; optimized, several leave nothing of
+# some.
+STACK_FAMILIES := 'hash:sha|md5' 'mac:hmac|hkdf|pbkdf2' 'aes:aes' \
+	'chacha:chacha20' 'cipher:des|rc2|rc4' 'kdf:argon2|scrypt' \
+	'bcrypt:bcrypt'
+
 check-stack-clear: ## Fail if the symmetric stack scan passes a library that clears nothing
 ifeq ($(OS_NAME), Linux)
 	@$(call need_gate_compilers,check-stack-clear)
@@ -1176,7 +1186,7 @@ ifeq ($(OS_NAME), Linux)
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
 	dir=./build/$(BUILD)-unclear-$$(basename $$cc); \
 	$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
-		EXTRA_CFLAGS=-DGSEC_NO_STACK_CLEAR TEST_GATES= \
+		EXTRA_CFLAGS='-O0 -DGSEC_NO_STACK_CLEAR' TEST_GATES= \
 		$$dir/apps/testSymmetric_stack$(EXE_EXTENSION) > /dev/null || exit 1; \
 	if LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/testSymmetric_stack$(EXE_EXTENSION) \
 		> $$dir/unclear.log 2>&1; then \
@@ -1184,6 +1194,10 @@ ifeq ($(OS_NAME), Linux)
 	fi; \
 	grep -q '^left ' $$dir/unclear.log \
 		|| { cat $$dir/unclear.log; printf 'check-stack-clear: the scan failed for another reason with %s\n' $$cc >&2; exit 1; }; \
+	for family in $(STACK_FAMILIES); do \
+		grep -qE "^left ($${family#*:})" $$dir/unclear.log \
+			|| { printf 'check-stack-clear: nothing of the %s calls is found in the unclear build by %s, so their clear is not shown to be seen\n' $${family%%:*} $$cc >&2; exit 1; }; \
+	done; \
 	printf 'check-stack-clear: without the clears the scan finds what %s calls leave, built by %s\n' \
 		$$(grep -c '^left ' $$dir/unclear.log) $$cc; \
 	done
@@ -1244,15 +1258,31 @@ endif
 # missing there whatever machine this is.
 check-registers-asm: $(LIBVER_GEN) ## Fail when a target's register clear is missing from what was compiled
 ifeq ($(OS_NAME), Linux)
-	@python3 tools/check-registers-asm.py '$(CC)' $(GEN_DIR) $(CUTIL_CFLAGS)
+	@python3 tools/check-registers-asm.py '$(CC)' $(GEN_DIR) $(GATE_CFLAGS) $(CUTIL_CFLAGS)
 else
 	@printf 'check-registers-asm: SKIPPED (Linux only)\n'
 endif
 
+# The library's flags for the gates that compile its files without building it:
+# all but the level, which each asks for itself.
+GATE_CFLAGS = $(filter-out -O% -g,$(BASE_CFLAGS))
+
 # Needs GCC cross compilers and qemu-user, so it is not one of TEST_GATES. It
 # says which targets it skipped, and fails if it could run none.
 check-registers-cross: $(LIBVER_GEN) ## Read the registers after a clear, on each target qemu can run
-	@python3 tools/check-registers-cross.py ./build/$(BUILD)-registers-cross $(GEN_DIR) $(CUTIL_CFLAGS)
+	@python3 tools/check-registers-cross.py ./build/$(BUILD)-registers-cross $(GEN_DIR) $(GATE_CFLAGS) $(CUTIL_CFLAGS)
+
+# The whole library, through this makefile, so that each compiler gets the
+# flags it would be given: the warnings and -Werror, and whichever hardening it
+# accepts. Once as released, once at each other level and once under each kind
+# of instrumentation. It needs a GCC cross compiler and Clang for every target;
+# one that is missing fails it, and CROSS_TARGETS and CROSS_COMPILERS are how
+# to ask for fewer.
+CROSS_TARGETS ?= all
+CROSS_COMPILERS ?= gcc clang
+CROSS_JOBS ?= 4
+check-cross-build: ## Build the whole library for every target it claims, with its own flags
+	@python3 tools/check-cross-build.py ./build/$(BUILD)-cross '$(STATIC_TARGET)' '$(CC)' '$(CROSS_TARGETS)' '$(CROSS_COMPILERS)' '$(CROSS_JOBS)' $(if $(PREFIX),PREFIX='$(PREFIX)')
 
 # A caller who asks for -flto still gets an archive of plain machine code, and
 # the stack scans pass over it. Each compiler is asked, because each has its own
@@ -1688,6 +1718,16 @@ docs-pdf: docs ## Generate the PDF manual
 	cd ./docs/latex/ && make
 	mv -f ./docs/latex/refman.pdf ./docs/$(SUITE)-$(PROJECT)$(BRANCH)-docs.pdf
 
+# The counters are updated atomically where the target has the instructions.
+# Some do not (32-bit Arm before armv7, 32-bit PowerPC), and GCC then warns,
+# which -Werror makes a failed build. It warns only of code it instruments, so
+# the probe asks with --coverage, and writes its notes file in the build tree.
+COVERAGE_ATOMIC = $(shell mkdir -p $(COV_BUILD_DIR) && \
+	printf 'int gsec_probe(int x);\nint gsec_probe(int x) { return x; }\n' | \
+	$(CC) $(BASE_CFLAGS) --coverage -fprofile-update=atomic -x c -c \
+		-o $(COV_BUILD_DIR)/atomic_probe.o - >/dev/null 2>&1 && \
+	printf '%s' -fprofile-update=atomic)
+
 cloc: ## Count the lines of code used in the project
 	cloc src include tests Makefile
 
@@ -1697,7 +1737,7 @@ coverage: ## Build instrumented, run the tests, and report line coverage
 	@status=0; \
 	$(MAKE) --no-print-directory test TEST_GATES= \
 		BUILD_DIR=$(COV_BUILD_DIR) \
-		EXTRA_CFLAGS="--coverage -O0 -fprofile-update=atomic" \
+		EXTRA_CFLAGS="--coverage -O0 $(COVERAGE_ATOMIC)" \
 		EXTRA_LDFLAGS="--coverage" > /dev/null || status=$$?; \
 	if [ $$status -eq 0 ]; then \
 		tools/coverage.sh $(COV_BUILD_DIR)/objects || status=$$?; \
@@ -1721,7 +1761,7 @@ help: ## Display this help
 
 $(FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(CC) $(CXX) $(LIB_CFLAGS) $(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE) $(TEST_DATA) $(SECLIBRARY) $(CUTIL_LIBS) $(SYS_LIBS) $(TESTFLAGS) $(TEST_LDFLAGS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG)' > $@.new
+	@printf '%s\n' '$(AR) $(CC) $(CXX) $(LIB_CFLAGS) $(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE) $(TEST_DATA) $(SECLIBRARY) $(CUTIL_LIBS) $(SYS_LIBS) $(TESTFLAGS) $(TEST_LDFLAGS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG)' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
 
 $(ASAN_FLAGS_STAMP): force-flags
