@@ -116,11 +116,11 @@ than anything it reached (about 22 KB at most, GCC and Clang from `-O0` to
 `-O3`), so each needs about **26 KB**. For ML-KEM, whose frames are sized for the largest set and so are the same
 for all three sets, also with GCC 16 at `-O2`: key generation is
 5,376 bytes in one frame, decapsulation 3,408, and encapsulation 1,664 for the
-public call's copy of the key above 1,952. Each section 6 function then clears
-6,656 bytes below its frame, in a frame of its own a little over that size,
-which is deeper than any of its helpers (the re-encryption, `kpke_encrypt`, is
-3,744 with SampleNTT and Keccak under it). So key generation, the deepest,
-needs about **12 KB**, and decapsulation and encapsulation about 10. For
+public call's copy of the key above 1,952. Each public call that handles a
+secret then clears 11 KiB below its own frame, past everything it did, and each
+section 6 function clears 6,656 bytes below its own, so key generation,
+encapsulation and decapsulation each need about **13 KB**. ML-DSA's public calls
+clear 5 KiB the same way, and its matrix is not on the stack. For
 SLH-DSA, which allocates nothing, the frames under a signature are
 `slhdsa_sign_internal` 3,280, `tree_hash` 2,944 and a hash of a few hundred
 each, and each public call that handles a secret then clears 12 KiB below its
@@ -128,25 +128,36 @@ own frame, so signing, key generation and `gsec_slhdsa_public` need about
 **14 KB**, and verification about 7.
 
 For the elliptic curves each public private-key function, and the public key of
-a private key, ends by clearing 9,728 bytes below itself. That is more than a
-kilobyte over the most a call reaches under either compiler from `-O0` to `-O3`
-and `-Os`, on x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest.
-So signing and the other private-key calls on P-256 and P-384 need about
-**11 KB**, and on P-521 about **12 KB**.
+a private key, ends by clearing below itself: 10,752 bytes for P-256, P-384 and
+P-521, and 8,192 for X25519 and Ed25519. That is more than a kilobyte over the
+most a call reaches under either compiler at `-O0` to `-O3`, `-Og` and `-Os`, on
+x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest. So a private-key
+call needs about **11 KB** on the NIST curves and **9 KB** on X25519 and
+Ed25519.
 
-`make check-burn-depth` holds these clears, and those of RSA, ML-KEM, ML-DSA
-and SLH-DSA, to the code: it builds the library so that each clear reports how
-far down it would write, runs every private-key call, and fails when one went
-within 1,024 bytes of that or past it, with GCC and Clang at each of those
-levels. A figure read from one compiler's `-fstack-usage` went stale without
-anything saying so.
+A clear reaches only below the function that makes it. So a public function
+that handles a secret keeps nothing secret in its own frame: it calls an
+out-of-line body and then clears. Without that, GCC at `-Og` on arm64 left an
+ECDH shared secret in the public function's frame.
+
+`make check-burn-depth` holds the clears of the private-key calls of RSA, the
+NIST curves, X25519, Ed25519, ML-KEM, ML-DSA and SLH-DSA to the code: it builds
+the library so that each clear reports how far down it would write, makes each
+call, succeeding and refusing, and fails when one went within 1,024 bytes of
+that or past it, with GCC and Clang at each of those levels, and again for the
+curves and RSA without a 128-bit product. A 32-bit build is measured only where
+the compiler takes `-m32` and a 32-bit cutil is installed; elsewhere the gate
+prints that it was skipped. A figure read from one compiler's `-fstack-usage`
+went stale without anything saying so. The AES, hash and MAC functions are not
+under this gate.
 
 `gsec_selftest` needs the most: about **50 KB** with GCC at every level from
 `-O0` to `-O3`, and about **60 KB** with Clang at `-O0`. It holds a 17 KB SLH-DSA signature above the calls that make and check
 it. A small-stack program that runs the self-test first needs that much for it,
 whatever it goes on to call.
 
-A thread with an 8 or 16 KB stack cannot sign with RSA. That is a real
+A thread with a 16 KB stack cannot sign with RSA, and one with 8 KB cannot use
+any private key above: not RSA, the curves, ML-KEM or SLH-DSA. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
 pthread stack - so the number is recorded here rather than left to be
 discovered. The build carries `-fstack-clash-protection` and
@@ -289,7 +300,8 @@ there for the key's numbers, what is made of them, and the message of a
 decryption. It also requires every byte the call wrote below its entry point to
 be zero afterwards, which fails wherever the clear is missing or too shallow,
 whether or not that compiler left a secret there. `check-stack-levels` repeats
-it with the library built by GCC and by Clang at `-O0`, `-O1`, `-O3` and `-Os`.
+it with the library built by GCC and by Clang at `-O0`, `-O1`, `-O3`, `-Og` and
+`-Os`, and `testCurve25519_stack` does the same for X25519 and Ed25519.
 It looks for any eight bytes of a secret, since a compiler may leave half of a
 spilled register pair.
 
@@ -503,6 +515,12 @@ The field arithmetic of P-256, P-384 and P-521 has a second arm, without a 128-b
 product, that a 64-bit build never compiles. `check-ct-portable` runs the same
 cases with `-DGSEC_NO_INT128`, which also builds RSA on its 32-bit limbs.
 
+The arm64 path that uses the processor's AES and PMULL instructions is **not**
+checked for constant time. memcheck runs only on the machine it is checking, it
+cannot run under an instruction emulator, and no arm64 host these gates have run
+on has the AES extensions; `check-ct` prints that it skipped the path. The code
+has no table lookup by a secret, which is read from the source and not tested.
+
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
 from the caller, and section 3.3 keeps them for testing; they are hidden in
 the shared library and declared in no public header, and `make check-symbols`
@@ -561,7 +579,7 @@ Clang 19 at `-O0` and `-O1`, 5,120 with GCC at `-O1` to `-O3` and Clang at
 `-O2`, and 5,632 with Clang at `-O3`. The clear is a kilobyte over the most
 needed. `make test` runs the scan on the
 release build (`-O2`) and, through `check-stack-levels`, on builds by both
-compilers at `-O0`, `-O1`, `-O3` and `-Os`: at `-O1` GCC copied z into the decapsulation key through a
+compilers at `-O0`, `-O1`, `-O3`, `-Og` and `-Os`: at `-O1` GCC copied z into the decapsulation key through a
 spill slot in key generation's own frame, out of the clear's reach, which no
 other level did, so that copy is now made by an out-of-line helper whose frame
 is cleared.
