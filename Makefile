@@ -278,7 +278,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
-	check-stack-levels check-ct-O0 check-ct-portable check-lto
+	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -397,7 +397,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-ct-Os
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -807,6 +807,23 @@ ifeq ($(OS_NAME), Linux)
 	exit $$rc
 else
 	@printf 'check-ct-portable: skipped (Linux only)\n'
+endif
+
+# And optimized for size, where a compiler rewrites loops the other levels
+# leave alone: GCC counted the CTR counter blocks' loop in the counter.
+check-ct-Os: ## check-ct over code compiled with -Os, by each compiler
+ifeq ($(OS_NAME), Linux)
+	@for cc in $(CC) clang; do \
+		if ! command -v $$cc >/dev/null 2>&1; then \
+			printf 'check-ct-Os: no %s, it is not asked\n' $$cc >&2; continue; \
+		fi; \
+		out=$$($(MAKE) --no-print-directory -s check-ct CC=$$cc EXTRA_CFLAGS=-Os \
+			BUILD_DIR=$(BUILD_DIR)/Os-ct-$$(basename $$cc) 2>&1); rc=$$?; \
+		printf '%s\n' "$$out" | sed "s/^check-ct:/check-ct-Os ($$cc):/"; \
+		[ $$rc -eq 0 ] || exit $$rc; \
+	done
+else
+	@printf 'check-ct-Os: skipped (Linux only)\n'
 endif
 
 ####################################################################

@@ -199,13 +199,19 @@ TARGET void aes_arm_ctr32(const GSEC_Aes * ctx, unsigned char counter[16],
   while (blocks > 0) {
     unsigned n = blocks < 8u ? (unsigned)blocks : 8u;
 
-    /* All eight every time, so the loop bound is a constant: with n
-     * as the bound a compiler may count the loop in c, and c follows
-     * J0, which GHASH derives from the key when the nonce is not 96
-     * bits. */
-    for (i = 0; i < 8u; i++) {
-      store_be32(ctr[i] + 12, c + i);
-    }
+    /* All eight every time, and written out: c follows J0, which GHASH
+     * derives from the key when the nonce is not 96 bits, and a loop here
+     * invites a compiler to count it in c. GCC did at -Os, even with a
+     * constant bound, which check-ct reports though the number of turns
+     * does not depend on c. */
+    store_be32(ctr[0] + 12, c);
+    store_be32(ctr[1] + 12, c + 1u);
+    store_be32(ctr[2] + 12, c + 2u);
+    store_be32(ctr[3] + 12, c + 3u);
+    store_be32(ctr[4] + 12, c + 4u);
+    store_be32(ctr[5] + 12, c + 5u);
+    store_be32(ctr[6] + 12, c + 6u);
+    store_be32(ctr[7] + 12, c + 7u);
     c += n;
     for (i = 0; i < n; i++) {
       s[i] = vld1q_u8(ctr[i]);

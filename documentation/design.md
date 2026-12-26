@@ -478,6 +478,11 @@ nothing about a division, whose time depends on its operands on many
 processors; `check-secret` refuses a division or remainder by either q anywhere
 under `src/`, and ML-KEM and ML-DSA divide by multiplying.
 
+`check-ct-Os` runs the cases over code both compilers optimized for size, which
+rewrites loops the other levels leave alone. GCC counted the eight-block loop
+of AES counter mode in the counter itself, which comes from a secret for some
+nonce lengths, so those blocks' counters are now written out one by one.
+
 The field arithmetic of P-256, P-384 and P-521 has a second arm, without a 128-bit
 product, that a 64-bit build never compiles. `check-ct-portable` runs the same
 cases with `-DGSEC_NO_INT128`, which also builds RSA on its 32-bit limbs.
