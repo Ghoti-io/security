@@ -1,0 +1,309 @@
+/**
+ * @file
+ *
+ * Every call that takes a private key, against the stack it clears.
+ *
+ * The stack-residue scans look for secrets they can name, so they miss one
+ * that is shorter than what they search for or that nobody computed. This
+ * asks the question under them: does the clear reach past everything the call
+ * used? check-burn-depth builds the library with GSEC_BURN_PROBE, where a
+ * clear wipes nothing and reports how far down it would have written, with
+ * each compiler at each optimization level. Here each call runs on a painted
+ * stack, and the last clear it made must reach at least kMargin past the
+ * deepest byte it wrote. In a build without the probe the test skips.
+ *
+ * Copyright 2026 by Corey Pennycuff
+ */
+
+#include <ghoti.io/security/security.h>
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#if defined(__linux__)
+
+#include "stack_scan.h"
+#include "../vec_reader.h"
+
+namespace {
+
+uintptr_t g_reach = 0;
+
+}  // namespace
+
+extern "C" void gsec_burn_record(uintptr_t reach) {
+  g_reach = reach;
+}
+
+namespace {
+
+using gsectest::Bytes;
+
+/* Past the deepest byte, for the compiler nobody has tried yet. */
+constexpr size_t kMargin = 1024;
+constexpr size_t kStack = 512 * 1024;
+
+bool probing() {
+  return std::getenv("GSEC_BURN_DEPTH") != nullptr;
+}
+
+void trampoline(void * arg) {
+  (*static_cast<std::function<GSEC_Result()> *>(arg))();
+}
+
+/* Run one call and hold its last clear to its depth. */
+void measure(gsectest::ScanStack & stack, const std::string & name,
+    const std::function<GSEC_Result()> & call,
+    GSEC_Result want = GSEC_OK) {
+  SCOPED_TRACE(name);
+  GSEC_Result got = GSEC_ERR_INTERNAL;
+  std::function<GSEC_Result()> wrapped = [&]() {
+    got = call();
+    return got;
+  };
+  g_reach = 0;
+  stack.run(trampoline, &wrapped);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  ASSERT_EQ(got, want);
+  ASSERT_NE(g_reach, 0u) << "the call cleared nothing";
+  const uintptr_t base = reinterpret_cast<uintptr_t>(stack.data());
+  const size_t used = stack.top() - stack.deepest();
+  const size_t cleared = base + stack.top() - g_reach;
+  std::printf("depth %-28s used %6zu cleared %6zu\n", name.c_str(), used,
+      cleared);
+  EXPECT_GE(cleared, used + kMargin)
+      << name << ": the call used " << used << " bytes and its clear reaches "
+      << cleared;
+}
+
+#define CURVE(C)                                                              \
+  void curve_##C(gsectest::ScanStack & stack) {                               \
+    const std::string p = "p" #C " ";                                         \
+    Bytes d(GSEC_P##C##_LEN);                                                 \
+    Bytes pub(GSEC_ECDSA_P##C##_PUBLIC_LEN);                                  \
+    Bytes sig(GSEC_ECDSA_P##C##_SIG_LEN);                                     \
+    Bytes out(GSEC_ECDSA_P##C##_PUBLIC_LEN);                                  \
+    Bytes digest(64, 0x5c);                                                   \
+    measure(stack, p + "ecdsa keygen", [&]() {                                \
+      return gsec_ecdsa_p##C##_keygen(d.data(), pub.data()); });              \
+    measure(stack, p + "ecdsa public", [&]() {                                \
+      return gsec_ecdsa_p##C##_public(d.data(), out.data()); });              \
+    measure(stack, p + "ecdsa sign", [&]() {                                  \
+      return gsec_ecdsa_p##C##_sign(d.data(), "sample", 6, sig.data()); });   \
+    for (uint32_t hash : {GSEC_HMAC_SHA256, GSEC_HMAC_SHA384,                 \
+             GSEC_HMAC_SHA512}) {                                             \
+      const size_t n = hash == GSEC_HMAC_SHA256 ? 32u                         \
+          : hash == GSEC_HMAC_SHA384 ? 48u : 64u;                             \
+      measure(stack, p + "ecdsa sign_digest " + std::to_string(n), [&]() {    \
+        return gsec_ecdsa_p##C##_sign_digest(d.data(), hash, digest.data(),   \
+            n, sig.data()); });                                               \
+    }                                                                         \
+    measure(stack, p + "ecdh keygen", [&]() {                                 \
+      return gsec_ecdh_p##C##_keygen(d.data(), pub.data()); });               \
+    measure(stack, p + "ecdh public", [&]() {                                 \
+      return gsec_ecdh_p##C##_public(d.data(), out.data()); });               \
+    measure(stack, p + "ecdh", [&]() {                                        \
+      return gsec_ecdh_p##C(d.data(), pub.data(), out.data()); });            \
+  }
+
+CURVE(256)
+CURVE(384)
+CURVE(521)
+
+#define MLKEM(S)                                                              \
+  void mlkem_##S(gsectest::ScanStack & stack) {                               \
+    const std::string p = "mlkem" #S " ";                                     \
+    Bytes ek(GSEC_MLKEM##S##_EK_LEN);                                         \
+    Bytes dk(GSEC_MLKEM##S##_DK_LEN);                                         \
+    Bytes ct(GSEC_MLKEM##S##_CT_LEN);                                         \
+    Bytes ss(GSEC_MLKEM##S##_SS_LEN);                                         \
+    measure(stack, p + "keygen", [&]() {                                      \
+      return gsec_mlkem##S##_keygen(ek.data(), dk.data()); });                \
+    measure(stack, p + "encaps", [&]() {                                      \
+      return gsec_mlkem##S##_encaps(ek.data(), ek.size(), ct.data(),          \
+          ss.data()); });                                                     \
+    measure(stack, p + "decaps", [&]() {                                      \
+      return gsec_mlkem##S##_decaps(dk.data(), dk.size(), ct.data(),          \
+          ct.size(), ss.data()); });                                          \
+  }
+
+MLKEM(512)
+MLKEM(768)
+MLKEM(1024)
+
+#define MLDSA(S)                                                              \
+  void mldsa_##S(gsectest::ScanStack & stack) {                               \
+    const std::string p = "mldsa" #S " ";                                     \
+    Bytes seed(32);                                                           \
+    Bytes pk(GSEC_MLDSA##S##_PK_LEN);                                         \
+    Bytes sk(GSEC_MLDSA##S##_SK_LEN);                                         \
+    Bytes sig(GSEC_MLDSA##S##_SIG_LEN);                                       \
+    measure(stack, p + "keygen", [&]() {                                      \
+      return gsec_mldsa##S##_keygen(seed.data(), pk.data(), sk.data()); });   \
+    measure(stack, p + "keygen_from_seed", [&]() {                            \
+      return gsec_mldsa##S##_keygen_from_seed(seed.data(), pk.data(),         \
+          sk.data()); });                                                     \
+    measure(stack, p + "public", [&]() {                                      \
+      return gsec_mldsa##S##_public(sk.data(), sk.size(), pk.data()); });     \
+    measure(stack, p + "sign", [&]() {                                        \
+      return gsec_mldsa##S##_sign(sk.data(), sk.size(), "sample", 6, nullptr, \
+          0, sig.data()); });                                                 \
+    measure(stack, p + "sign_deterministic", [&]() {                          \
+      return gsec_mldsa##S##_sign_deterministic(sk.data(), sk.size(),         \
+          "sample", 6, nullptr, 0, sig.data()); });                           \
+  }
+
+MLDSA(44)
+MLDSA(65)
+MLDSA(87)
+
+void slhdsa(gsectest::ScanStack & stack) {
+  for (uint32_t set = 1; set <= GSEC_SLHDSA_SET_COUNT; set++) {
+    const std::string p = "slhdsa" + std::to_string(set) + " ";
+    Bytes seed(gsec_slhdsa_seed_len(set), 7);
+    Bytes pk(gsec_slhdsa_public_key_len(set));
+    Bytes sk(gsec_slhdsa_private_key_len(set));
+    Bytes sig(gsec_slhdsa_signature_len(set));
+    measure(stack, p + "keygen", [&]() {
+      return gsec_slhdsa_keygen(set, pk.data(), pk.size(), sk.data(),
+          sk.size()); });
+    measure(stack, p + "keygen_from_seed", [&]() {
+      return gsec_slhdsa_keygen_from_seed(set, seed.data(), seed.size(),
+          pk.data(), pk.size(), sk.data(), sk.size()); });
+    measure(stack, p + "public", [&]() {
+      return gsec_slhdsa_public(set, sk.data(), sk.size(), pk.data(),
+          pk.size()); });
+    measure(stack, p + "sign", [&]() {
+      return gsec_slhdsa_sign(set, sk.data(), sk.size(), "sample", 6, nullptr,
+          0, sig.data(), sig.size()); });
+    measure(stack, p + "sign_prehash", [&]() {
+      return gsec_slhdsa_sign_prehash(set, GSEC_SLHDSA_PREHASH_SHA512,
+          sk.data(), sk.size(), "sample", 6, nullptr, 0, sig.data(),
+          sig.size()); });
+  }
+}
+
+void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
+  std::vector<gsectest::VecCase> cases;
+  std::string error;
+  ASSERT_TRUE(gsectest::read_vec("rsa_crt.vec", "rsa_crt",
+      {"hash", "n", "e", "d", "dphi", "p", "q", "dp", "dq", "qinv", "msg",
+          "salt", "pkcs1", "pss", "hidden_dp", "hidden_dp_d", "hidden_dq",
+          "hidden_dq_d"},
+      {}, &cases, &error)) << error;
+  const gsectest::VecCase * found = nullptr;
+  for (const gsectest::VecCase & c : cases) {
+    if (c.name == key_name) {
+      found = &c;
+    }
+  }
+  ASSERT_NE(found, nullptr) << key_name;
+  const Bytes n = gsectest::vec_bytes(*found, "n");
+  const Bytes e = gsectest::vec_bytes(*found, "e");
+  const Bytes d = gsectest::vec_bytes(*found, "d");
+  const Bytes pp = gsectest::vec_bytes(*found, "p");
+  const Bytes q = gsectest::vec_bytes(*found, "q");
+  const Bytes dp = gsectest::vec_bytes(*found, "dp");
+  const Bytes dq = gsectest::vec_bytes(*found, "dq");
+  const Bytes qinv = gsectest::vec_bytes(*found, "qinv");
+  const GSEC_RsaPrivateParts parts = {n.data(), n.size(), e.data(), e.size(),
+      d.data(), d.size(), pp.data(), pp.size(), q.data(), q.size(), dp.data(),
+      dp.size(), dq.data(), dq.size(), qinv.data(), qinv.size()};
+  const std::string p = key_name + " ";
+  const uint32_t h = GSEC_RSA_SHA256;
+  Bytes out(n.size());
+  Bytes plain(32, 0x41);
+  Bytes pkcs1(n.size());
+  Bytes oaep(n.size());
+  const unsigned char salt[32] = {1, 2, 3};
+  size_t len = 0;
+  ASSERT_EQ(gsec_rsa_pkcs1_v15_encrypt(n.data(), n.size(), e.data(), e.size(),
+      plain.data(), plain.size(), pkcs1.data(), pkcs1.size()), GSEC_OK);
+  ASSERT_EQ(gsec_rsa_oaep_encrypt(h, n.data(), n.size(), e.data(), e.size(),
+      nullptr, 0, plain.data(), plain.size(), oaep.data(), oaep.size()),
+      GSEC_OK);
+
+  GSEC_RsaPrivateKey * key = nullptr;
+  measure(stack, p + "key_new", [&]() {
+    return gsec_rsa_private_key_new(&parts, &key); });
+  ASSERT_NE(key, nullptr);
+  measure(stack, p + "key pkcs1 sign", [&]() {
+    return gsec_rsa_private_key_pkcs1_v15_sign(key, h, "sample", 6,
+        out.data(), out.size()); });
+  measure(stack, p + "key pss sign", [&]() {
+    return gsec_rsa_private_key_pss_sign(key, h, h, "sample", 6, out.data(),
+        out.size(), salt, sizeof salt); });
+  measure(stack, p + "key pss sign_random", [&]() {
+    return gsec_rsa_private_key_pss_sign_random(key, h, h, "sample", 6,
+        out.data(), out.size()); });
+  measure(stack, p + "key decrypt", [&]() {
+    return gsec_rsa_private_key_pkcs1_v15_decrypt(key, pkcs1.data(),
+        pkcs1.size(), out.data(), out.size(), &len); });
+  measure(stack, p + "key decrypt_fixed", [&]() {
+    return gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(key, pkcs1.data(),
+        pkcs1.size(), out.data(), 32); });
+  measure(stack, p + "key oaep", [&]() {
+    return gsec_rsa_private_key_oaep_decrypt(key, h, h, nullptr, 0,
+        oaep.data(), oaep.size(), out.data(), out.size(), &len); });
+  measure(stack, p + "pkcs1 sign", [&]() {
+    return gsec_rsa_private_pkcs1_v15_sign(h, n.data(), n.size(), e.data(),
+        e.size(), d.data(), d.size(), "sample", 6, out.data(), out.size()); });
+  measure(stack, p + "pss sign", [&]() {
+    return gsec_rsa_private_pss_sign(h, h, n.data(), n.size(), e.data(),
+        e.size(), d.data(), d.size(), "sample", 6, out.data(), out.size(),
+        salt, sizeof salt); });
+  measure(stack, p + "pss sign_random", [&]() {
+    return gsec_rsa_private_pss_sign_random(h, h, n.data(), n.size(),
+        e.data(), e.size(), d.data(), d.size(), "sample", 6, out.data(),
+        out.size()); });
+  measure(stack, p + "decrypt", [&]() {
+    return gsec_rsa_pkcs1_v15_decrypt(n.data(), n.size(), e.data(), e.size(),
+        d.data(), d.size(), pkcs1.data(), pkcs1.size(), out.data(), out.size(),
+        &len); });
+  measure(stack, p + "decrypt_fixed", [&]() {
+    return gsec_rsa_pkcs1_v15_decrypt_fixed(n.data(), n.size(), e.data(),
+        e.size(), d.data(), d.size(), pkcs1.data(), pkcs1.size(), out.data(),
+        32); });
+  measure(stack, p + "oaep", [&]() {
+    return gsec_rsa_oaep_mgf_decrypt(h, h, n.data(), n.size(), e.data(),
+        e.size(), d.data(), d.size(), nullptr, 0, oaep.data(), oaep.size(),
+        out.data(), out.size(), &len); });
+  gsec_rsa_private_key_free(key);
+}
+
+}  // namespace
+
+#define DEPTH_TEST(name, body)                                                \
+  TEST(BurnDepth, name) {                                                     \
+    if (!probing()) {                                                         \
+      GTEST_SKIP() << "check-burn-depth runs this against a probe build";     \
+    }                                                                         \
+    gsectest::ScanStack stack(kStack);                                        \
+    body;                                                                     \
+  }
+
+DEPTH_TEST(Curves, curve_256(stack); curve_384(stack); curve_521(stack))
+DEPTH_TEST(Mlkem, mlkem_512(stack); mlkem_768(stack); mlkem_1024(stack))
+DEPTH_TEST(Mldsa, mldsa_44(stack); mldsa_65(stack); mldsa_87(stack))
+DEPTH_TEST(Slhdsa, slhdsa(stack))
+DEPTH_TEST(Rsa, rsa(stack, "balanced-2048"); rsa(stack, "p-shorter"))
+
+#else
+
+TEST(BurnDepth, Curves) {
+  GTEST_SKIP() << "needs a pthread stack the test owns";
+}
+
+#endif
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

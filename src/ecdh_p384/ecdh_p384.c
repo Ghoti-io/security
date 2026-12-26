@@ -103,6 +103,6 @@ GSEC_Result gsec_ecdh_p384(const void * scalar, const void * peer, void * out) {
   gsec_wipe(&point, sizeof point);
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
-  ec_burn();
+  p384_burn();
   return result;
 }

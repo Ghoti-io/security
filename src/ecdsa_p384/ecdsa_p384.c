@@ -82,6 +82,7 @@ GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
     gsec_wipe(scalar_copy, sizeof scalar_copy);
     gsec_wipe(&d, sizeof d);
     gsec_wipe(out, GSEC_ECDSA_P384_PUBLIC_LEN);
+    p384_burn();
     return GSEC_ERR_INVALID;
   }
   fe_p384_to_bytes(raw, &x);
@@ -92,6 +93,7 @@ GSEC_Result gsec_ecdsa_p384_public(const void * scalar, void * out) {
   gsec_wipe(&x, sizeof x);
   gsec_wipe(&y, sizeof y);
   gsec_wipe(raw, sizeof raw);
+  p384_burn();
   return GSEC_OK;
 }
 
@@ -227,7 +229,7 @@ GSEC_Result gsec_ecdsa_p384_sign_digest(const void * scalar, uint32_t hash,
   gsec_wipe(&d, sizeof d);
   gsec_wipe(&e, sizeof e);
   /* The scalar arithmetic left the nonce's inverse in its frames. */
-  ec_burn();
+  p384_burn();
   return result;
 }
 

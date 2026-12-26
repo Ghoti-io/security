@@ -49,6 +49,7 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/slhdsa.h>
 
+#include "../core/burn_probe.h"
 #include "../core/overlap.h"
 #include "../sha3/sha3.h"
 #include "slhdsa.h"
@@ -82,9 +83,7 @@ const SlhdsaParams * slhdsa_lookup(uint32_t set) {
 __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
-  unsigned char below[SCRUB_BYTES];
-
-  gsec_wipe(below, sizeof below);
+  GSEC_BURN_STACK(SCRUB_BYTES);
 }
 
 /* ----------------------------------------------------------------------- */

@@ -31,9 +31,13 @@
 
 #include "../core/internal_names.h"
 
-/** Wipe the stack below the caller, where the field operations it called kept
- *  their intermediate limbs. They are too small and too many to wipe one at a
- *  time. */
-void ec_burn(void);
+/** Wipe the stack below the caller, where the field and scalar operations it
+ *  called kept their intermediate limbs. They are too small and too many to
+ *  wipe one at a time. A curve has its own depth. A public function that
+ *  handles a secret calls this last, itself: a clear further down would miss
+ *  what the frames above it left. */
+void p256_burn(void);
+void p384_burn(void);
+void p521_burn(void);
 
 #endif /* GHOTI_IO_GSEC_EC_BURN_H */

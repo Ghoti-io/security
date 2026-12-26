@@ -27,7 +27,7 @@
 
 #include "rsa_key.h"
 
-#include <ghoti.io/security/secret.h>
+#include "../core/burn_probe.h"
 
 /* Deeper than anything a private call or the key constructor reaches below its
  * entry point: tests/unit/test_rsa_stack.cpp fails when a call reaches past it,
@@ -37,7 +37,5 @@
 #endif
 
 void rsa_burn(void) {
-  unsigned char below[RSA_BURN_BYTES];
-
-  gsec_wipe(below, sizeof below);
+  GSEC_BURN_STACK(RSA_BURN_BYTES);
 }

@@ -26,14 +26,25 @@
 
 #include "burn.h"
 
-#include <ghoti.io/security/secret.h>
+#include "../core/burn_probe.h"
 
-/* Deeper than the field and point operations go: check the stack scan of
- * test_ec_stack.cpp when a frame below a multiplication grows. */
-#define BURN_BYTES 4096u
+/* Each is deeper than anything a secret operation on its curve reaches below
+ * the public function, by at least a kilobyte, with GCC and Clang at -O0, -O1,
+ * -O2, -O3 and -Os: check-burn-depth fails otherwise. Measured on x86-64, the
+ * deepest calls used about 5.9 KB (P-256), 6.3 KB (P-384) and 6.8 KB (P-521),
+ * most of it with Clang at -O0. */
+#define P256_BURN_BYTES 6656u
+#define P384_BURN_BYTES 6656u
+#define P521_BURN_BYTES 7680u
 
-void ec_burn(void) {
-  unsigned char below[BURN_BYTES];
+void p256_burn(void) {
+  GSEC_BURN_STACK(P256_BURN_BYTES);
+}
 
-  gsec_wipe(below, sizeof below);
+void p384_burn(void) {
+  GSEC_BURN_STACK(P384_BURN_BYTES);
+}
+
+void p521_burn(void) {
+  GSEC_BURN_STACK(P521_BURN_BYTES);
 }

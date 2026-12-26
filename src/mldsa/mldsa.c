@@ -40,6 +40,7 @@
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/burn_probe.h"
 #include "../core/mask.h"
 #include "../core/overlap.h"
 #include "../sha3/sha3.h"
@@ -80,9 +81,7 @@ const MldsaParams mldsa87_params = {
 __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
-  unsigned char below[SCRUB_BYTES];
-
-  gsec_wipe(below, sizeof below);
+  GSEC_BURN_STACK(SCRUB_BYTES);
 }
 
 /* A copy of secret bytes made out of line, so a spill the compiler makes for

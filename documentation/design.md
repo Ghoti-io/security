@@ -127,12 +127,25 @@ each, and each public call that handles a secret then clears 12 KiB below its
 own frame, so signing, key generation and `gsec_slhdsa_public` need about
 **14 KB**, and verification about 7.
 
+For the elliptic curves each public private-key function, and the public key of
+a private key, ends by clearing below itself: 6,656 bytes for P-256 and P-384
+and 7,680 for P-521, the most a call reaches under either compiler from `-O0`
+to `-O3` and `-Os`, plus more than a kilobyte. So P-256 and P-384 need about
+**8 KB** (ECDH about 7.5) and P-521 about **10 KB** (ECDH about 9).
+
+`make check-burn-depth` holds these clears, and those of RSA, ML-KEM, ML-DSA
+and SLH-DSA, to the code: it builds the library so that each clear reports how
+far down it would write, runs every private-key call, and fails when one went
+within 1,024 bytes of that or past it, with GCC and Clang at each of those
+levels. A figure read from one compiler's `-fstack-usage` went stale without
+anything saying so.
+
 `gsec_selftest` needs the most: about **50 KB** with GCC at every level from
 `-O0` to `-O3`, and about **60 KB** with Clang at `-O0`. It holds a 17 KB SLH-DSA signature above the calls that make and check
 it. A small-stack program that runs the self-test first needs that much for it,
 whatever it goes on to call.
 
-A thread with an 8 or 16 KB stack cannot sign. That is a real
+A thread with an 8 or 16 KB stack cannot sign with RSA. That is a real
 configuration - a small embedded RTOS task, or a deliberately small
 pthread stack - so the number is recorded here rather than left to be
 discovered. The build carries `-fstack-clash-protection` and

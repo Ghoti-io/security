@@ -55,7 +55,6 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/mask.h"
-#include "burn.h"
 
 #include <string.h>
 
@@ -335,7 +334,6 @@ void EC(scalarmult_proj)(EC_POINT * out, const unsigned char scalar[EC_BYTES],
   gsec_wipe(table, sizeof table);
   gsec_wipe(&r, sizeof r);
   gsec_wipe(&t, sizeof t);
-  ec_burn();
 }
 
 void EC(scalarmult_base_proj)(EC_POINT * out,
@@ -367,7 +365,6 @@ void EC(scalarmult_base_proj)(EC_POINT * out,
   gsec_wipe(&r, sizeof r);
   gsec_wipe(&sum, sizeof sum);
   gsec_wipe(&t, sizeof t);
-  ec_burn();
 }
 
 /* y^2 = x^3 - 3 x + b. Public. */
@@ -414,7 +411,6 @@ int EC(point_affine)(EC_FE * x_out, EC_FE * y_out, const EC_POINT * p) {
   EF(mul)(y_out, &p->y, &inv);
   gsec_wipe(&inv, sizeof inv);
   gsec_wipe(zb, sizeof zb);
-  ec_burn();
   if (infinity) {
     gsec_wipe(x_out, sizeof *x_out);
     gsec_wipe(y_out, sizeof *y_out);

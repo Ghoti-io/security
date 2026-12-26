@@ -48,6 +48,7 @@
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/burn_probe.h"
 #include "../core/mask.h"
 #include "../core/overlap.h"
 #include "../sha3/sha3.h"
@@ -136,9 +137,7 @@ const uint16_t mlkem_gammas[128] = {
 __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
-  unsigned char below[MLKEM_SCRUB_BYTES];
-
-  gsec_wipe(below, sizeof below);
+  GSEC_BURN_STACK(MLKEM_SCRUB_BYTES);
 }
 
 /* A copy of secret bytes made out of line. At -O1 GCC expanded the 32-byte

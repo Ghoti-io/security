@@ -278,7 +278,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
-	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto
+	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -397,7 +397,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-ct-Os
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1083,6 +1083,40 @@ ifeq ($(OS_NAME), Linux)
 	done
 else
 	@printf 'check-stack-levels: skipped (Linux only)\n'
+endif
+
+# Each clear of the stack reaches past everything the private-key call used.
+# The scans above look for secrets they can name; this asks whether there was
+# anywhere left for one to be. In a build with GSEC_BURN_PROBE a clear reports
+# how far it would have written instead, and tests/unit/test_burn_depth.cpp
+# holds every private-key call to it, with a kilobyte to spare. Which compiler
+# and level builds the deepest frames differs from function to function, so
+# all of them are asked.
+BURN_LEVELS := O0 O1 O2 O3 Os
+
+check-burn-depth: ## Fail when a private-key call goes deeper than it clears
+ifeq ($(OS_NAME), Linux)
+	@for cc in $(CC) clang; do \
+	if ! command -v $$cc >/dev/null 2>&1; then \
+		printf 'check-burn-depth: no %s, it is not asked\n' $$cc >&2; continue; \
+	fi; \
+	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+	for level in $(BURN_LEVELS); do \
+		dir=./build/$(BUILD)-burn-$$(basename $$cc)-$$level; \
+		$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
+			EXTRA_CFLAGS="-$$level -DGSEC_BURN_PROBE" TEST_GATES= \
+			$$dir/apps/testBurn_depth$(EXE_EXTENSION) > /dev/null || exit 1; \
+		GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
+			$$dir/apps/testBurn_depth$(EXE_EXTENSION) > $$dir/burn.log 2>&1 \
+			|| { grep -v '^depth ' $$dir/burn.log; exit 1; }; \
+		grep -q '\[  PASSED  \] 5 tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
+			|| { cat $$dir/burn.log; printf 'check-burn-depth: the calls were not all measured with %s at -%s\n' $$cc $$level >&2; exit 1; }; \
+		printf 'check-burn-depth: %s private-key calls within their clears with %s at -%s\n' \
+			$$(grep -c '^depth ' $$dir/burn.log) $$cc $$level; \
+	done; \
+	done
+else
+	@printf 'check-burn-depth: skipped (Linux only)\n'
 endif
 
 # A caller who asks for -flto still gets an archive of plain machine code, and
