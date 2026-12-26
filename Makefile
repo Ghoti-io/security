@@ -768,10 +768,7 @@ endif
 # the other. It builds in a tree of its own.
 check-ct-clang: ## check-ct over the code clang generates
 ifeq ($(OS_NAME), Linux)
-	@if ! command -v clang >/dev/null 2>&1; then \
-		printf 'check-ct-clang: no clang, its code is not checked\n' >&2; \
-		exit 0; \
-	fi; \
+	@$(call need_compiler,check-ct-clang,clang); \
 	$(MAKE) --no-print-directory -s check-ct CC=clang \
 		BUILD_DIR=$(BUILD_DIR)/clang-ct
 else
@@ -813,10 +810,8 @@ endif
 # leave alone: GCC counted the CTR counter blocks' loop in the counter.
 check-ct-Os: ## check-ct over code compiled with -Os, by each compiler
 ifeq ($(OS_NAME), Linux)
-	@for cc in $(CC) clang; do \
-		if ! command -v $$cc >/dev/null 2>&1; then \
-			printf 'check-ct-Os: no %s, it is not asked\n' $$cc >&2; continue; \
-		fi; \
+	@for cc in $(GATE_COMPILERS); do \
+		$(call need_compiler,check-ct-Os,$$cc); \
 		out=$$($(MAKE) --no-print-directory -s check-ct CC=$$cc EXTRA_CFLAGS=-Os \
 			BUILD_DIR=$(BUILD_DIR)/Os-ct-$$(basename $$cc) 2>&1); rc=$$?; \
 		printf '%s\n' "$$out" | sed "s/^check-ct:/check-ct-Os ($$cc):/"; \
@@ -1055,6 +1050,14 @@ $(foreach pair,$(TEST_PAIRS),\
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
 
+# The compilers that the gates asking more than one of them ask. A gate fails
+# when one is missing, because a run without it has not checked what it says it
+# has; setting this is how to ask fewer on purpose.
+GATE_COMPILERS ?= $(CC) $(if $(findstring clang,$(shell $(CC) --version 2>/dev/null)),gcc,clang)
+need_compiler = command -v $(2) >/dev/null 2>&1 || { \
+	printf '%s: no %s, so its code is not checked. Install it, or set GATE_COMPILERS.\n' \
+		$(1) $(2) >&2; exit 1; }
+
 # The stack-residue scans look for secrets the compiler copied where no wipe
 # by name reaches, and what the compiler copies depends on the optimization
 # level: a copy of z that GCC made at -O1 was found by no build `make test`
@@ -1068,10 +1071,8 @@ STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack te
 
 check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)
-	@for cc in $(CC) clang; do \
-	if ! command -v $$cc >/dev/null 2>&1; then \
-		printf 'check-stack-levels: no %s, it is not asked\n' $$cc >&2; continue; \
-	fi; \
+	@for cc in $(GATE_COMPILERS); do \
+		$(call need_compiler,check-stack-levels,$$cc); \
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
 	for level in $(STACK_LEVELS); do \
 		dir=./build/$(BUILD)-stack-$$(basename $$cc)-$$level; \
@@ -1123,10 +1124,8 @@ endef
 
 check-burn-depth: ## Fail when a private-key call goes deeper than it clears
 ifeq ($(OS_NAME), Linux)
-	@for cc in $(CC) clang; do \
-	if ! command -v $$cc >/dev/null 2>&1; then \
-		printf 'check-burn-depth: no %s, it is not asked\n' $$cc >&2; continue; \
-	fi; \
+	@for cc in $(GATE_COMPILERS); do \
+	$(call need_compiler,check-burn-depth,$$cc); \
 	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
 	name=$$(basename $$cc); \
 	for level in $(BURN_LEVELS); do \
@@ -1157,10 +1156,8 @@ endif
 # that is not ELF at all. readelf reads every member of the archive in place.
 check-lto: ## Check that -flto in EXTRA_CFLAGS does not reach the library
 ifeq ($(OS_NAME), Linux)
-	@for cc in $(CC) clang; do \
-		if ! command -v $$cc >/dev/null 2>&1; then \
-			printf 'check-lto: no %s, it is not asked\n' $$cc >&2; continue; \
-		fi; \
+	@for cc in $(GATE_COMPILERS); do \
+		$(call need_compiler,check-lto,$$cc); \
 		case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
 		dir=./build/$(BUILD)-lto-$$(basename $$cc); \
 		lib=$$dir/apps/$(STATIC_TARGET); \
