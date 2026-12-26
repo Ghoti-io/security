@@ -229,8 +229,10 @@ There is a small program for each algorithm in [`examples/`](examples).
   stack it used before it returns: about 14 KB for scrypt and Argon2, 13 KB for
   RSA encryption, 8 KB for bcrypt, 6 KB for HMAC, HKDF, PBKDF2 and AES, 4 KB
   for the hashes, and 3 KB for ChaCha20-Poly1305, DES, RC2 and RC4.
-- **Registers are cleared when a call that handles a secret returns.** A signal,
-  debugger or core dump while the call is running still sees them;
+- **Registers are cleared when a call that handles a secret returns,** by GCC
+  and Clang builds for x86, Arm, RISC-V, PowerPC, s390x and 64-bit SPARC. MSVC
+  builds and other targets clear none. A signal, debugger or core dump while
+  the call is running still sees them;
   [the design document](documentation/design.md) says what else is not covered.
 - **Linking the static archive? Bind at load time.** Use `-Wl,-z,now`, or run
   with `LD_BIND_NOW=1`. With lazy binding, the dynamic loader can copy

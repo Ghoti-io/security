@@ -279,7 +279,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
-	check-registers check-stack-clear
+	check-registers check-registers-asm check-stack-clear
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -398,7 +398,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers check-stack-clear
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1237,6 +1237,22 @@ ifeq ($(OS_NAME), Linux)
 else
 	@printf 'check-registers: SKIPPED the other compilers, levels and the control (Linux only); make test runs the register test in this build\n'
 endif
+
+# The register test reads registers on the machine it runs on. This reads what
+# Clang writes for every target with a clear, and GCC for the host and for each
+# cross compiler installed: a clear the compiler dropped or never had is
+# missing there whatever machine this is.
+check-registers-asm: $(LIBVER_GEN) ## Fail when a target's register clear is missing from what was compiled
+ifeq ($(OS_NAME), Linux)
+	@python3 tools/check-registers-asm.py '$(CC)' $(GEN_DIR) $(CUTIL_CFLAGS)
+else
+	@printf 'check-registers-asm: SKIPPED (Linux only)\n'
+endif
+
+# Needs GCC cross compilers and qemu-user, so it is not one of TEST_GATES. It
+# says which targets it skipped, and fails if it could run none.
+check-registers-cross: $(LIBVER_GEN) ## Read the registers after a clear, on each target qemu can run
+	@python3 tools/check-registers-cross.py ./build/$(BUILD)-registers-cross $(GEN_DIR) $(CUTIL_CFLAGS)
 
 # A caller who asks for -flto still gets an archive of plain machine code, and
 # the stack scans pass over it. Each compiler is asked, because each has its own

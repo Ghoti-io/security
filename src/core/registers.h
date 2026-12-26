@@ -47,10 +47,12 @@
 void registers_clear(void);
 
 /** registers_clear(), then @p result. A public function that only forwards to
- *  its body ends `return registers_clear_then(body(...));`. The compiler makes
- *  that a jump, after its own epilogue, which at -Os pops stale stack words
- *  into scratch registers. The body is GSEC_OUT_OF_LINE, so that its frame is
- *  gone before the clear and does not stop the jump. */
+ *  its body ends `return registers_clear_then(body(...));`. With optimization
+ *  the compiler makes that a jump, after its own epilogue, which at -Os pops
+ *  stale stack words into scratch registers. The body is GSEC_OUT_OF_LINE, so
+ *  that its frame is gone before the clear and does not stop the jump. On
+ *  32-bit Arm and SPARC V9 it is written in assembly, and does part or all of
+ *  the clearing itself. */
 GSEC_Result registers_clear_then(GSEC_Result result);
 
 #endif /* GHOTI_IO_GSEC_CORE_REGISTERS_H */
