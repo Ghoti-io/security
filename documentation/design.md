@@ -128,10 +128,11 @@ own frame, so signing, key generation and `gsec_slhdsa_public` need about
 **14 KB**, and verification about 7.
 
 For the elliptic curves each public private-key function, and the public key of
-a private key, ends by clearing below itself: 6,656 bytes for P-256 and P-384
-and 7,680 for P-521, the most a call reaches under either compiler from `-O0`
-to `-O3` and `-Os`, plus more than a kilobyte. So P-256 and P-384 need about
-**8 KB** (ECDH about 7.5) and P-521 about **10 KB** (ECDH about 9).
+a private key, ends by clearing 9,728 bytes below itself. That is more than a
+kilobyte over the most a call reaches under either compiler from `-O0` to `-O3`
+and `-Os`, on x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest.
+So signing and the other private-key calls on P-256 and P-384 need about
+**11 KB**, and on P-521 about **12 KB**.
 
 `make check-burn-depth` holds these clears, and those of RSA, ML-KEM, ML-DSA
 and SLH-DSA, to the code: it builds the library so that each clear reports how

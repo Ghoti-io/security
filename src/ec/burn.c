@@ -30,12 +30,12 @@
 
 /* Each is deeper than anything a secret operation on its curve reaches below
  * the public function, by at least a kilobyte, with GCC and Clang at -O0, -O1,
- * -O2, -O3 and -Os: check-burn-depth fails otherwise. Measured on x86-64, the
- * deepest calls used about 5.9 KB (P-256), 6.3 KB (P-384) and 6.8 KB (P-521),
- * most of it with Clang at -O0. */
-#define P256_BURN_BYTES 6656u
-#define P384_BURN_BYTES 6656u
-#define P521_BURN_BYTES 7680u
+ * -O2, -O3 and -Os: check-burn-depth fails otherwise. The deepest by far is
+ * GCC at -O0 on arm64, where signing used about 8.6 KB (P-256), 9.0 KB (P-384)
+ * and 9.5 KB (P-521); an optimized build uses two thirds of that or less. */
+#define P256_BURN_BYTES 9728u
+#define P384_BURN_BYTES 9728u
+#define P521_BURN_BYTES 9728u
 
 void p256_burn(void) {
   GSEC_BURN_STACK(P256_BURN_BYTES);
