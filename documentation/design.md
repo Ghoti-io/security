@@ -304,7 +304,7 @@ library with `-DGSEC_KEEP_X18`.
 
 The register clear costs a few dozen instructions for each call that handles a
 secret. The larger cost on a small input is the stack clear. In 32-bit code on
-an Arm Cortex-A72, built by GCC 16.2.0 at `-O2`, a one-byte `gsec_sha256_update`
+an arm64 host, built by GCC 16.2.0 at `-O2`, a one-byte `gsec_sha256_update`
 takes 391 ns and took 29 ns before either clear; without the stack clear it is
 53 ns, and without the register clear 368 ns. A 16-byte HMAC-SHA-256 update goes
 from 252 ns to 818 ns. A caller that feeds a hash a few bytes at a time pays it
@@ -522,7 +522,7 @@ generator through an internal source of draws; no public function takes one.
 How long it takes. The time is the search's, so it varies widely from one key
 to the next. Measured one key of this library and one of OpenSSL 3.5.7 in
 turn, `EVP_PKEY_generate` with e of 65537, GCC 16.2.0 at `-O2`, one core of an
-AMD Ryzen 7 6800H, x86-64:
+an x86-64 laptop:
 
 | Modulus | Keys | This library, mean / median / 90th percentile | OpenSSL |
 | --- | --- | --- | --- |
