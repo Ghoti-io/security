@@ -556,12 +556,13 @@ GSEC_API GSEC_Result gsec_rsa_private_key_new(
  * least the square root of two times 2^(bits/2 - 1), so that the modulus is
  * exactly @p bits long, has p - 1 coprime to @p e, is not divisible by a small
  * prime, and passes as many rounds of the Miller-Rabin test with random bases
- * as FIPS 186-5 table B.1 asks for an error probability no larger than the
- * modulus's security strength: 5 rounds at 2048 bits, 4 at 3072 and 4096. The
- * primes are more than 2^(bits/2 - 100) apart. d is the inverse of @p e modulo
- * lcm(p - 1, q - 1) and is above 2^(bits/2). The key is then checked as
- * ::gsec_rsa_private_key_new checks one, which includes the pairwise
- * consistency test.
+ * as FIPS 186-5 table B.1 gives: 5 at 2048 bits and 4 at 3072 and 4096, for an
+ * error probability of at most 2^-112, 2^-128 and 2^-144. (NIST SP 800-56B
+ * Rev. 2 table 2 rates a 4096-bit modulus at 152 bits of security strength,
+ * more than the last of those.) The primes are more than 2^(bits/2 - 100)
+ * apart. d is the inverse of @p e modulo lcm(p - 1, q - 1) and is above
+ * 2^(bits/2). The key is then checked as ::gsec_rsa_private_key_new checks
+ * one, which includes the pairwise consistency test.
  *
  * The standard gives up on a prime after 5 nlen candidates for p or 10 nlen
  * for q, nlen being @p bits. An @p e with many small factors leaves fewer
@@ -575,7 +576,10 @@ GSEC_API GSEC_Result gsec_rsa_private_key_new(
  * The call takes as long as the search does, which varies widely from one key
  * to the next: see the design notes for figures. That time, and the memory
  * touched, depend on how many candidates were refused and at what step, and
- * not on the two primes that are kept.
+ * not on the two primes that are kept, with one small exception: a
+ * Miller-Rabin base that falls outside 2 to p - 2 is drawn again, as the
+ * standard has it, and how often that happens depends a little on how large
+ * the prime is.
  *
  * The call uses the stack a private-key call does, about 26 KB.
  *

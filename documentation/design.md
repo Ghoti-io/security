@@ -481,11 +481,12 @@ bit set. It is refused unless it is at least the square root of two times
 2^(bits/2 - 1), and, for q, further than 2^(bits/2 - 100) from p; then unless
 no odd prime below 8192 divides it, p - 1 shares no factor with e, and every
 round of Miller-Rabin passes, each with its own base drawn uniformly from
-2 to p - 2 (appendix B.3.1). The rounds are table B.1's for an error
-probability no larger than the security strength of the length: 5 at 2048
-bits, 4 at 3072 and at 4096. d is the inverse of e modulo lcm(p - 1, q - 1); a
-d of at most 2^(bits/2) is refused and both primes are drawn again. The finished
-key goes through the same check an imported one does: the congruences of the
+2 to p - 2 (appendix B.3.1). The rounds are table B.1's: 5 at 2048 bits and 4
+at 3072 and 4096, for an error probability of at most 2^-112, 2^-128 and
+2^-144. At 4096 bits that is less than the modulus's security strength, which
+NIST SP 800-56B Rev. 2 table 2 puts at 152 bits. d is the inverse of e modulo
+lcm(p - 1, q - 1); a d of at most 2^(bits/2) is refused and both primes are
+drawn again. The finished key goes through the same check an imported one does: the congruences of the
 private numbers, and a private operation that the public one undoes.
 
 The standard fails the procedure after 5 nlen candidates for p or 10 nlen for
@@ -504,7 +505,15 @@ What the time and the addresses show. A refused candidate is thrown away and
 nothing kept depends on it, so which test refused it is treated as public: the
 search declassifies each of those answers and branches on it. Every one of
 them is the same for the two primes that are kept, so they say nothing about
-them. Up to each answer, and in everything computed from p and q afterwards
+them, with one exception. A Miller-Rabin base outside 2 to p - 2 is drawn
+again, as appendix B.3.1 requires, and whether it was is declassified too. For
+a kept prime p of half the modulus's length that happens to a draw with
+probability 1 - (p - 3) / 2^(bits/2), from nearly 0 to about 0.29, so the
+number of redraws depends a little on how large p is. One generation gives an
+observer the 4 or 5 bases of each prime to estimate a bound on its top bits
+from, which narrows it very little.
+
+Up to each answer, and in everything computed from p and q afterwards
 (the greatest common divisor, the inversions, the divisions), the code has no
 branch and no address that depends on a value: the gcd is a binary one with a
 fixed number of steps, trial division multiplies by a reciprocal instead of

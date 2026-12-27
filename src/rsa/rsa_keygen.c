@@ -29,9 +29,15 @@
  * each such answer goes through rsa_publish, and the time of the search and
  * the branches on those answers show only that. For the two primes that are
  * kept every one of those answers is the same, so they show nothing about
- * them; up to each answer, and in everything computed from p and q after,
- * there is no branch and no address that depends on a value. n is public.
- * make check-ct holds this.
+ * them, with one exception: draw_base says whether a drawn base is in
+ * 2 .. w - 2, and draws again if it is not (FIPS 186-5 B.3.1 rejects it). A
+ * draw for a prime w is refused with probability 1 - (w - 3) / 2^(bits of w),
+ * from nearly 0 to about 0.29, so the number of redraws over its rounds says a
+ * little about how large w is: an observer of one generation has the 4 or 5
+ * bases of each prime to estimate a bound on its top bits from. Up to each
+ * answer, and in everything computed from p and q after, there is no branch
+ * and no address that depends on a value. n is public. make check-ct holds
+ * the latter; it takes the published answers as public.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -75,8 +81,9 @@
 #define SEARCH_TRIES 32
 
 /* The modulus lengths, and the rounds of Miller-Rabin each takes: FIPS 186-5
- * table B.1, the column whose error probability is the security strength of
- * the length (2^-112, 2^-128, and 2^-144, which is beyond 2^-128). */
+ * table B.1, for error probabilities of 2^-112, 2^-128 and 2^-144. The last
+ * is below the 152 bits of strength that NIST SP 800-56B Rev. 2 table 2 gives
+ * a 4096-bit modulus. */
 static int rounds_for(size_t bits) {
   switch (bits) {
   case 2048:
