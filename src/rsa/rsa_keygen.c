@@ -63,9 +63,16 @@
  * before the source is taken to be broken. A working one is outside with a
  * probability below 3/4, so this many in a row has one below 2^-200. */
 #define RANGE_TRIES 512u
-/* Keys thrown away for a d that is too small, which a random pair of primes
- * gives with a probability near 2^-(bits/2), before the same. */
-#define KEY_TRIES 4
+/*
+ * Runs of the whole procedure, from the first candidate for p, before the call
+ * is given up. A run fails when a prime's candidates reach the standard's
+ * limit, or when d is too small, which a random pair of primes gives with a
+ * probability near 2^-(bits/2). The limit is reached by about one run in 180
+ * for the exponent that leaves the fewest primes usable, the product of the
+ * odd primes through 53, so that this many in a row fail only with a
+ * probability below 2^-200.
+ */
+#define SEARCH_TRIES 32
 
 /* The modulus lengths, and the rounds of Miller-Rabin each takes: FIPS 186-5
  * table B.1, the column whose error probability is the security strength of
@@ -291,8 +298,9 @@ static GSEC_Result miller_rabin(const search * s, const bn * w, int * prime) {
 
 /*
  * A prime, FIPS 186-5 A.1.3 step 4, and with other, the first prime, step 5.
- * limit is the number of candidates in range that may be refused before the
- * search fails: 5 nlen for p and 10 nlen for q.
+ * limit is the number of candidates in range that may be refused: 5 nlen for p
+ * and 10 nlen for q. GSEC_ERR_MISMATCH is that many refused, for which the
+ * procedure is run again; GSEC_ERR_INTERNAL is a broken source.
  */
 GSEC_OUT_OF_LINE static GSEC_Result find_prime(const search * s, bn * w,
     const bn * other, size_t limit) {
@@ -331,7 +339,7 @@ GSEC_OUT_OF_LINE static GSEC_Result find_prime(const search * s, bn * w,
     }
     refused++;
   }
-  return GSEC_ERR_INTERNAL;
+  return GSEC_ERR_MISMATCH;
 }
 
 /* The limbs of 1 + k lambda: lambda's, and eight bytes for k. */
@@ -523,7 +531,7 @@ static GSEC_Result generate(GSEC_RsaPrivateKey * key, search * s,
 
   (void)bn_from_be(&s->e, e_bytes, e_len);
   make_sieve(s->sieve);
-  for (attempt = 0; attempt < KEY_TRIES; attempt++) {
+  for (attempt = 0; attempt < SEARCH_TRIES; attempt++) {
     result = find_prime(s, &p, NULL, 5u * bits);
     if (result == GSEC_OK) {
       result = find_prime(s, &q, &p, 10u * bits);
@@ -534,6 +542,8 @@ static GSEC_Result generate(GSEC_RsaPrivateKey * key, search * s,
     if (result != GSEC_ERR_MISMATCH) {
       break;
     }
+  }
+  if (result == GSEC_ERR_MISMATCH) {
     result = GSEC_ERR_INTERNAL;
   }
   /* SP 800-56B Rev. 2 section 6.3.1.3 steps 6 and 7: the congruences of the

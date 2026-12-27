@@ -563,6 +563,15 @@ GSEC_API GSEC_Result gsec_rsa_private_key_new(
  * ::gsec_rsa_private_key_new checks one, which includes the pairwise
  * consistency test.
  *
+ * The standard gives up on a prime after 5 nlen candidates for p or 10 nlen
+ * for q, nlen being @p bits. An @p e with many small factors leaves fewer
+ * primes usable, p - 1 having to be coprime to it: at the worst, for the
+ * product of the odd primes through 53, about 18 in 100, so that the search
+ * needs about 5.5 times as many candidates and about one run in 180 reaches
+ * the limit. The call then runs the procedure again from the start, as its
+ * caller would be free to, up to 32 runs in all, so that every exponent
+ * accepted here yields a key.
+ *
  * The call takes as long as the search does, which varies widely from one key
  * to the next: see the design notes for figures. That time, and the memory
  * touched, depend on how many candidates were refused and at what step, and
@@ -583,8 +592,8 @@ GSEC_API GSEC_Result gsec_rsa_private_key_new(
  *   ::GSEC_ERR_INVALID for a null @p key or an exponent that is even or below
  *   65537; ::GSEC_ERR_LIMIT for a longer exponent; ::GSEC_ERR_OOM;
  *   ::GSEC_ERR_IO when the kernel generator failed; or ::GSEC_ERR_INTERNAL
- *   when the search or the final check failed, which a working generator
- *   does not come to.
+ *   when the generator's draws led to no key or the final check failed, which
+ *   a working generator does not come to.
  */
 GSEC_API GSEC_Result gsec_rsa_keygen(size_t bits, const void * e,
     size_t e_len, GSEC_RsaPrivateKey ** key);

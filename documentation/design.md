@@ -483,13 +483,22 @@ no odd prime below 8192 divides it, p - 1 shares no factor with e, and every
 round of Miller-Rabin passes, each with its own base drawn uniformly from
 2 to p - 2 (appendix B.3.1). The rounds are table B.1's for an error
 probability no larger than the security strength of the length: 5 at 2048
-bits, 4 at 3072 and at 4096. The search gives up, with `GSEC_ERR_INTERNAL`,
-after the standard's 5 nlen candidates for p or 10 nlen for q, which a working
-generator does not come to; and after 512 draws in a row outside the range,
-which is a broken one. d is the inverse of e modulo lcm(p - 1, q - 1); a d of
-at most 2^(bits/2) is refused and both primes are drawn again. The finished
+bits, 4 at 3072 and at 4096. d is the inverse of e modulo lcm(p - 1, q - 1); a
+d of at most 2^(bits/2) is refused and both primes are drawn again. The finished
 key goes through the same check an imported one does: the congruences of the
 private numbers, and a private operation that the public one undoes.
+
+The standard fails the procedure after 5 nlen candidates for p or 10 nlen for
+q. That is not a sign of a broken generator: an e with many small factors
+leaves few primes p with p - 1 coprime to it, about 18 in 100 for the product
+of the odd primes through 53, which is below 2^64 and so accepted, and then
+about one run in 180 reaches the limit for p. The alternatives were to refuse
+an e that FIPS 186-5 allows, or to report an internal error for it one time in
+200. Instead the call runs the whole procedure again, which its caller would be
+free to do, up to 32 runs; each run keeps the standard's limits, and all 32 of
+them fail with a probability below 2^-200. A source that draws 512 times in a
+row outside the range is broken, and ends the call at once with
+`GSEC_ERR_INTERNAL`.
 
 What the time and the addresses show. A refused candidate is thrown away and
 nothing kept depends on it, so which test refused it is treated as public: the

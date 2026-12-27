@@ -269,6 +269,10 @@ TEST(RsaKeygen, EveryLengthMakesAKeyThatWorks) {
       {3072, {0x00, 0x01, 0x00, 0x03}, {0x01, 0x00, 0x03}},
       {4096, {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc5},
           {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc5}},
+      /* The product of the odd primes through 53, which leaves the fewest
+       * primes usable. */
+      {2048, {0xe2, 0x21, 0xf9, 0x7c, 0x30, 0xe9, 0x4e, 0x1d},
+          {0xe2, 0x21, 0xf9, 0x7c, 0x30, 0xe9, 0x4e, 0x1d}},
   };
   for (const auto & shape : shapes) {
     SCOPED_TRACE(shape.bits);
@@ -391,12 +395,62 @@ TEST(RsaKeygen, AFailedDrawAtAnyPointFailsTheCall) {
   }
 }
 
-/* A source that gives, for each kind, the same bytes every time. */
+/* A prime's candidates reaching the standard's limit fails that run of the
+ * procedure and not the call: a second run starts again at p. */
+TEST(RsaKeygen, ARunThatUsesUpItsCandidatesIsRunAgain) {
+  const Good good = good_pair();
+  const Good other = [] {
+    for (const auto & c : cases_of("rsa_keygen.vec", "rsa_keygen")) {
+      if (c.name == "d-too-small") {
+        return Good{field(c, "e"), field(c, "p"), field(c, "q")};
+      }
+    }
+    ADD_FAILURE() << "no pair";
+    return Good{};
+  }();
+  const Bytes composite(128, 0xff);
+  const Bytes usual = {0x01, 0x00, 0x01};
+  {
+    SCOPED_TRACE("p");
+    KeygenSource source;
+    source.offers.assign(5 * 2048, composite);
+    source.offers.push_back(good.p);
+    source.offers.push_back(good.q);
+    GSEC_RsaPrivateKey * key = nullptr;
+    ASSERT_EQ(generate(source, 2048, good.e, &key), GSEC_OK);
+    EXPECT_EQ(numbers_of(key).p, good.p);
+    EXPECT_EQ(source.next, source.offers.size());
+    gsec_rsa_private_key_free(key);
+  }
+  {
+    /* After 10 nlen refusals for q, the next offer is a new p and not the q
+     * that goes with the first. */
+    SCOPED_TRACE("q");
+    KeygenSource source;
+    source.offers = {good.p};
+    source.offers.insert(source.offers.end(), 10 * 2048, composite);
+    source.offers.push_back(other.p);
+    source.offers.push_back(other.q);
+    GSEC_RsaPrivateKey * key = nullptr;
+    /* The other pair was made for another exponent; 65537 takes it too. */
+    ASSERT_EQ(generate(source, 2048, usual, &key), GSEC_OK);
+    const Numbers got = numbers_of(key);
+    EXPECT_EQ(got.p, other.p);
+    EXPECT_EQ(got.q, other.q);
+    EXPECT_EQ(source.next, source.offers.size());
+    gsec_rsa_private_key_free(key);
+  }
+}
+
+/* A source that gives, for each kind, the same bytes every time. With first
+ * set, it gives that prime and then `after` others, over and over. */
 struct Stuck {
   Bytes prime;
   Bytes base;
   Bytes first;
+  size_t after = 0;
   size_t primes = 0;
+  bool gave_first = false;
   size_t bases = 0;
 
   static GSEC_Result draw(void * ctx, rsa_draw_kind kind, void * out,
@@ -404,12 +458,14 @@ struct Stuck {
     Stuck * s = static_cast<Stuck *>(ctx);
     const Bytes * from = &s->base;
     if (kind == RSA_DRAW_PRIME) {
-      from = s->primes == 0 && !s->first.empty() ? &s->first : &s->prime;
+      s->gave_first =
+          !s->first.empty() && s->primes % (s->after + 1) == 0;
+      from = s->gave_first ? &s->first : &s->prime;
       s->primes++;
     }
     else {
       s->bases++;
-      if (s->primes == 1 && !s->first.empty()) {
+      if (s->gave_first) {
         /* A base that passes the first prime's rounds. */
         std::memset(out, 0, n);
         static_cast<unsigned char *>(out)[n - 1] = 3;
@@ -441,25 +497,28 @@ TEST(RsaKeygen, ABrokenSourceEndsTheSearch) {
     EXPECT_EQ(s.primes, 512u);
   }
   {
-    /* In range and never prime: 2^1024 - 1. 5 nlen candidates for p. */
+    /* In range and never prime: 2^1024 - 1. 32 runs of 5 nlen candidates
+     * for p. */
     Stuck s;
     s.prime = Bytes(128, 0xff);
     EXPECT_EQ(s.run(), GSEC_ERR_INTERNAL);
-    EXPECT_EQ(s.primes, 10240u);
+    EXPECT_EQ(s.primes, 32u * 10240u);
   }
   {
     /* The same for q, which has 10 nlen. */
     Stuck s;
     s.first = good.p;
     s.prime = Bytes(128, 0xff);
+    s.after = 20480;
     EXPECT_EQ(s.run(), GSEC_ERR_INTERNAL);
-    EXPECT_EQ(s.primes, 1u + 20480u);
+    EXPECT_EQ(s.primes, 32u * (1u + 20480u));
   }
   {
     /* q never far enough from p. */
     Stuck s;
     s.first = good.p;
     s.prime = good.p;
+    s.after = 512;
     EXPECT_EQ(s.run(), GSEC_ERR_INTERNAL);
     EXPECT_EQ(s.primes, 1u + 512u);
   }
