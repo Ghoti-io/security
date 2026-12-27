@@ -362,7 +362,7 @@ Good good_pair() {
   return {};
 }
 
-/* A source that fails at one draw. */
+/* A source that fails at one draw and works again after it. */
 struct Failing {
   KeygenSource inner;
   size_t left;
@@ -370,10 +370,10 @@ struct Failing {
   static GSEC_Result draw(void * ctx, rsa_draw_kind kind, void * out,
       size_t n) {
     Failing * f = static_cast<Failing *>(ctx);
-    if (f->left == 0) {
+    /* Past zero the count wraps, so no later draw fails. */
+    if (f->left-- == 0) {
       return GSEC_ERR_IO;
     }
-    f->left--;
     return KeygenSource::draw(&f->inner, kind, out, n);
   }
 };
@@ -384,7 +384,9 @@ TEST(RsaKeygen, AFailedDrawAtAnyPointFailsTheCall) {
   for (size_t left = 0; left <= 12; left++) {
     SCOPED_TRACE(left);
     Failing source;
-    source.inner.offers = {good.p, good.q};
+    /* A second pair, so that a generator that went on after the failure would
+     * make a key. */
+    source.inner.offers = {good.p, good.q, good.p, good.q};
     source.left = left;
     GSEC_RsaPrivateKey * key = nullptr;
     const GSEC_Result result = rsa_keygen_internal(gsec_allocator_default(),
@@ -529,6 +531,43 @@ TEST(RsaKeygen, ABrokenSourceEndsTheSearch) {
     s.base = Bytes(128, 0);
     EXPECT_EQ(s.run(), GSEC_ERR_INTERNAL);
     EXPECT_EQ(s.bases, 512u);
+  }
+}
+
+/* FIPS 186-5 A.1.3 steps 4.4, 5.4 and 5.5: an offer that is too small, or for
+ * q too close to p, is drawn again and is not one of the candidates the limit
+ * counts. */
+TEST(RsaKeygen, AnOfferOutOfRangeIsNotCountedAgainstTheLimit) {
+  const Good good = good_pair();
+  const Bytes composite(128, 0xff);
+  const Bytes small(128, 0);
+  {
+    /* A run that gives up on p starts again at p, so an early end of one shows
+     * only in the number of draws: every other offer is too small, and each of
+     * the 32 runs still takes 5 nlen composites. */
+    SCOPED_TRACE("p");
+    Stuck s;
+    s.first = small;
+    s.prime = composite;
+    s.after = 1;
+    EXPECT_EQ(s.run(), GSEC_ERR_INTERNAL);
+    EXPECT_EQ(s.primes, 32u * 2u * 10240u);
+  }
+  /* For q, each way of being out of range on its own: with one fewer than the
+   * limit refused besides, the next offer is still taken in the same run. */
+  for (const Bytes & outside : {small, good.p}) {
+    SCOPED_TRACE(outside == small ? "q too small" : "q too close to p");
+    KeygenSource source;
+    source.offers = {good.p, outside};
+    source.offers.insert(source.offers.end(), 10 * 2048 - 1, composite);
+    source.offers.push_back(good.q);
+    GSEC_RsaPrivateKey * key = nullptr;
+    ASSERT_EQ(generate(source, 2048, good.e, &key), GSEC_OK);
+    const Numbers got = numbers_of(key);
+    gsec_rsa_private_key_free(key);
+    EXPECT_EQ(got.p, good.p);
+    EXPECT_EQ(got.q, good.q);
+    EXPECT_EQ(source.next, source.offers.size());
   }
 }
 
