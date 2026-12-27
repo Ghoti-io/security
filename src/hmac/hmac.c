@@ -242,9 +242,32 @@ GSEC_OUT_OF_LINE GSEC_Result hmac_update_body(
   return alg->update(inner_of(ctx), data, n);
 }
 
+/* Whether this update only copies into the inner hash's block. */
+static inline int hmac_buffers(const GSEC_Hmac * ctx, size_t n) {
+  if (ctx == NULL || !live(ctx)) {
+    return 0;
+  }
+  switch (ctx->hash) {
+    case GSEC_HMAC_SHA1:
+      return stack_clear_buffers(
+          ctx->inner.sha1.block_len, GSEC_SHA1_BLOCK_LEN, n);
+    case GSEC_HMAC_SHA256:
+      return stack_clear_buffers(
+          ctx->inner.sha256.block_len, GSEC_SHA256_BLOCK_LEN, n);
+    case GSEC_HMAC_SHA384:
+      return stack_clear_buffers(
+          ctx->inner.sha384.block_len, GSEC_SHA384_BLOCK_LEN, n);
+    case GSEC_HMAC_SHA512:
+      return stack_clear_buffers(
+          ctx->inner.sha512.block_len, GSEC_SHA512_BLOCK_LEN, n);
+    default:
+      return 0;
+  }
+}
+
 GSEC_Result gsec_hmac_update(GSEC_Hmac * ctx, const void * data, size_t n) {
-  return registers_clear_then(
-      stack_clear_mac_then(hmac_update_body(ctx, data, n)));
+  return registers_clear_then(stack_clear_mac_update_then(
+      hmac_buffers(ctx, n), hmac_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE GSEC_Result hmac_final_body(

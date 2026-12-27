@@ -63,6 +63,9 @@ struct SymmetricCall {
   Expect expect = Expect::ok;
   /** How many times the call clears the stack. */
   unsigned clears = 1;
+  /** The least a clear may reach: that of the whole family, for a call that
+   *  compresses and so must not be taken for one that only buffers. */
+  size_t clears_at_least = 0;
 };
 
 /** The buffers the calls work in. They do not move between a call's setups. */
@@ -124,7 +127,7 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
   auto add = [&calls](const std::string & name,
       std::function<void(int)> setup, std::function<GSEC_Result()> call,
       Expect expect = Expect::ok) {
-    calls.push_back({name, setup, call, expect, 1});
+    calls.push_back({name, setup, call, expect, 1, 0});
   };
 
   /* Hashes: of a key, or of anything else that is secret. 10 bytes stay in
@@ -147,12 +150,54 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
   HASH(md5, md5, md5)
 #undef HASH
 
-  const struct { uint32_t id; const char * name; size_t len; } hashes[] = {
-    {GSEC_HMAC_SHA1, "sha1", 20}, {GSEC_HMAC_SHA256, "sha256", 32},
-    {GSEC_HMAC_SHA384, "sha384", 48}, {GSEC_HMAC_SHA512, "sha512", 64}};
+  /* Updates that only fill the context's block, which clear less on 32-bit
+   * Arm (src/core/stack_clear.h): one byte, all a block takes but one, after
+   * part of one, and nothing; then the byte that completes the block and is
+   * compressed, and a refusal. The source is off by one to be unaligned. */
+#define BUFFERED(NAME, T, F, B, COUNT)                                        \
+  {                                                                           \
+    auto empty = [p](int w) { p->load(w); gsec_##T##_init(&p->F); };          \
+    auto part = [p](int w) { p->load(w); gsec_##T##_init(&p->F);              \
+        gsec_##NAME##_update(&p->F, p->in, 7); };                             \
+    add(#NAME " update one byte", empty, [p]() {                              \
+      return gsec_##NAME##_update(&p->F, p->in + 1, 1); });                   \
+    add(#NAME " update one short", empty, [p]() {                             \
+      return gsec_##NAME##_update(&p->F, p->in + 1, (B) - 1); });             \
+    add(#NAME " update rest of block", part, [p]() {                          \
+      return gsec_##NAME##_update(&p->F, p->in + 1, (B) - 8); });             \
+    add(#NAME " update completes block", part, [p]() {                        \
+      return gsec_##NAME##_update(&p->F, p->in + 1, (B) - 7); });             \
+    calls.back().clears_at_least = 3072;                                      \
+    add(#NAME " update over limit", [p](int w) { p->load(w);                  \
+        gsec_##T##_init(&p->F); gsec_##NAME##_update(&p->F, p->in, 7);        \
+        COUNT; },                                                             \
+      [p]() { return gsec_##NAME##_update(&p->F, p->in + 1, 1); },            \
+      Expect::refused);                                                       \
+    add(#NAME " update nothing", part, [p]() {                                \
+      return gsec_##NAME##_update(&p->F, p->in, 0); });                       \
+    add(#NAME " update no data", part, [p]() {                                \
+      return gsec_##NAME##_update(&p->F, nullptr, 1); }, Expect::refused);    \
+  }
+  BUFFERED(sha1, sha1, sha1, 64, p->sha1.nbits = UINT64_MAX - 1)
+  BUFFERED(sha256, sha256, sha256, 64, p->sha256.nbits = UINT64_MAX - 1)
+  BUFFERED(sha384, sha384, sha384, 128,
+      (p->sha384.nbits_hi = UINT64_MAX, p->sha384.nbits_lo = UINT64_MAX - 1))
+  BUFFERED(sha512, sha512, sha512, 128,
+      (p->sha512.nbits_hi = UINT64_MAX, p->sha512.nbits_lo = UINT64_MAX - 1))
+  BUFFERED(sha512_256, sha512_256, sha512_256, 128,
+      (p->sha512_256.nbits_hi = UINT64_MAX, p->sha512_256.nbits_lo = UINT64_MAX - 1))
+  BUFFERED(md5, md5, md5, 64, p->md5.nbits = UINT64_MAX - 1)
+#undef BUFFERED
+
+  const struct { uint32_t id; const char * name; size_t len; size_t block; }
+      hashes[] = {{GSEC_HMAC_SHA1, "sha1", 20, 64},
+          {GSEC_HMAC_SHA256, "sha256", 32, 64},
+          {GSEC_HMAC_SHA384, "sha384", 48, 128},
+          {GSEC_HMAC_SHA512, "sha512", 64, 128}};
   for (const auto & h : hashes) {
     const uint32_t id = h.id;
     const size_t dig = h.len;
+    const size_t block = h.block;
     const std::string n = std::string(" ") + h.name;
     /* A key within a block, and one that has to be hashed first. */
     for (size_t key_len : {size_t{32}, size_t{200}}) {
@@ -168,6 +213,23 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
     };
     add("hmac update" + n, keyed, [p]() {
       return gsec_hmac_update(&p->hmac, p->in, 200); });
+    auto partly = [p, keyed](int w) {
+      keyed(w);
+      gsec_hmac_update(&p->hmac, p->in, 7);
+    };
+    add("hmac update one byte" + n, keyed, [p]() {
+      return gsec_hmac_update(&p->hmac, p->in + 1, 1); });
+    add("hmac update one short" + n, keyed, [p, block]() {
+      return gsec_hmac_update(&p->hmac, p->in + 1, block - 1); });
+    add("hmac update rest of block" + n, partly, [p, block]() {
+      return gsec_hmac_update(&p->hmac, p->in + 1, block - 8); });
+    add("hmac update completes block" + n, partly, [p, block]() {
+      return gsec_hmac_update(&p->hmac, p->in + 1, block - 7); });
+    calls.back().clears_at_least = 5120;
+    add("hmac update nothing" + n, partly, [p]() {
+      return gsec_hmac_update(&p->hmac, p->in, 0); });
+    add("hmac update no data" + n, partly, [p]() {
+      return gsec_hmac_update(&p->hmac, nullptr, 1); }, Expect::refused);
     add("hmac final" + n, keyed, [p]() {
       return gsec_hmac_final(&p->hmac, p->out); });
     add("hmac verify" + n, [p, id](int w) {

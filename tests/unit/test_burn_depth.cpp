@@ -79,7 +79,7 @@ enum class Expect { ok, refused };
 /* Run one call and hold its last clear to its depth. */
 void measure(gsectest::ScanStack & stack, const std::string & name,
     const std::function<GSEC_Result()> & call, Expect expect = Expect::ok,
-    unsigned clears = 1) {
+    unsigned clears = 1, size_t clears_at_least = 0) {
   SCOPED_TRACE(name);
   GSEC_Result got = GSEC_ERR_INTERNAL;
   std::function<GSEC_Result()> wrapped = [&]() {
@@ -106,6 +106,8 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
   std::printf("depth %-28s need %6zu clears %u used %6zu cleared %6zu\n",
       name.c_str(), need, g_clears, used, cleared);
   EXPECT_EQ(g_clears, clears) << name << ": a clear was removed or added";
+  EXPECT_GE(cleared, clears_at_least)
+      << name << ": a call that compresses cleared as one that only buffers";
   EXPECT_GE(cleared, used + kMargin)
       << name << ": the call used " << used << " bytes and its clear reaches "
       << cleared;
@@ -427,7 +429,7 @@ void symmetric(gsectest::ScanStack & stack) {
     call.setup(0);
     measure(stack, call.name, call.call,
         call.expect == gsectest::Expect::ok ? Expect::ok : Expect::refused,
-        call.clears);
+        call.clears, call.clears_at_least);
     if (::testing::Test::HasFatalFailure()) {
       break;
     }

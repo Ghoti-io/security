@@ -206,6 +206,17 @@ refusal (`src/core/stack_clear.h`):
 | bcrypt | 7 KiB | 8 KB |
 | RSA encryption | 12 KiB | 13 KB |
 
+On 32-bit Arm, a hash or HMAC update whose bytes do not fill the block clears
+1.5 KiB and not its family's depth: it only copies them into the context, and
+the clear is most of what such a call costs there. Which clear is chosen from
+the lengths alone, which are public. The block is compressed out of line so
+that its schedule is not part of the frame of a call that does not compress;
+the deepest such call used 320 bytes below the public function (GCC at `-O0`),
+and the clear keeps the same 1,024 bytes past it that every other one does.
+`check-burn-depth` also builds that choice on the host
+(`-DGSEC_SHALLOW_UPDATE`) and requires a call that completes a block to clear
+its family's depth.
+
 A compiler leaves chaining values, message words, round keys and padded keys
 where no name reaches them: a register saved across a call, a value spilled
 for want of a register, at `-O0` every argument a helper was given. Before the
@@ -333,10 +344,13 @@ library with `-DGSEC_KEEP_X18`.
 The register clear costs a few dozen instructions for each call that handles a
 secret. The larger cost on a small input is the stack clear. In 32-bit code on
 an arm64 host, built by GCC 16.2.0 at `-O2`, a one-byte `gsec_sha256_update`
-takes 391 ns and took 29 ns before either clear; without the stack clear it is
-53 ns, and without the register clear 368 ns. A 16-byte HMAC-SHA-256 update goes
-from 252 ns to 818 ns. A caller that feeds a hash a few bytes at a time pays it
-for each call, and can avoid it by gathering its input first.
+takes 237 ns, of which all but 57 is the stack clear, and a one-byte
+HMAC-SHA-256 update 246 ns; with their families' 3 KiB and 5 KiB they took 393
+and 612. An update that completes a block pays the family's depth. A caller
+that feeds a hash a few bytes at a time pays the clear for each call, and can
+avoid it by gathering its input first. A signal delivered during an update that
+clears 1.5 KiB leaves less of its frame within the clear than during one that
+clears more.
 
 Three gates hold the table. `tests/unit/test_registers.cpp` fills every
 register with a pattern, calls each such function from assembly and reads every

@@ -58,6 +58,7 @@
 #define sha512_body GHOTIIO_SECURITY(sha512_body)
 #define sha512_final_body GHOTIIO_SECURITY(sha512_final_body)
 #define sha512_update_body GHOTIIO_SECURITY(sha512_update_body)
+#define stack_clear_buffered_then GHOTIIO_SECURITY(stack_clear_buffered_then)
 #define stack_clear_rsa_encrypt_then GHOTIIO_SECURITY(stack_clear_rsa_encrypt_then)
 #define stack_clear_aes_then GHOTIIO_SECURITY(stack_clear_aes_then)
 #define stack_clear_bcrypt_then GHOTIIO_SECURITY(stack_clear_bcrypt_then)

@@ -1133,7 +1133,7 @@ $(MAKE) --no-print-directory BUILD_DIR=$$dir CC="$$cc" CXX="$$cxx" \
 GSEC_BURN_DEPTH=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
 	$$dir/apps/testBurn_depth$(EXE_EXTENSION) --gtest_filter='$(3)' > $$dir/burn.log 2>&1 \
 	|| { grep -v '^depth ' $$dir/burn.log; exit 1; }; \
-grep -q '\[  PASSED  \] $(4) tests' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
+grep -q '\[  PASSED  \] $(4) test' $$dir/burn.log && ! grep -q SKIPPED $$dir/burn.log \
 	|| { cat $$dir/burn.log; printf 'check-burn-depth: the calls were not all measured with %s at -%s $(2)\n' $$cc $$level >&2; exit 1; }; \
 printf 'check-burn-depth: %s calls within their clears with %s at -%s $(2)\n' \
 	$$(grep -c '^depth ' $$dir/burn.log) $$cc $$level
@@ -1149,6 +1149,7 @@ ifeq ($(OS_NAME), Linux)
 	for level in $(BURN_LEVELS); do \
 		$(call burn_depth_run,,,*,8); \
 		$(call burn_depth_run,-portable,-DGSEC_NO_INT128,$(BURN_PORTABLE_FILTER),3); \
+		$(call burn_depth_run,-shallow,-DGSEC_SHALLOW_UPDATE,BurnDepth.Symmetric,1); \
 	done; \
 	done
 # A 32-bit build needs compilers that take -m32, and a 32-bit cutil and gtest

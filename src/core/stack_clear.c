@@ -37,6 +37,10 @@
 #define KDF_CLEAR_BYTES 13312u
 #define BCRYPT_CLEAR_BYTES 7168u
 #define RSA_ENCRYPT_CLEAR_BYTES 12288u
+/* Overridden only by check-burn-depth-arm, to see itself fail. */
+#ifndef GSEC_BUFFERED_CLEAR_BYTES
+#define GSEC_BUFFERED_CLEAR_BYTES 1536u
+#endif
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_hash_then(GSEC_Result result) {
   GSEC_BURN_STACK(HASH_CLEAR_BYTES);
@@ -70,6 +74,11 @@ GSEC_OUT_OF_LINE GSEC_Result stack_clear_kdf_then(GSEC_Result result) {
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_bcrypt_then(GSEC_Result result) {
   GSEC_BURN_STACK(BCRYPT_CLEAR_BYTES);
+  return result;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result stack_clear_buffered_then(GSEC_Result result) {
+  GSEC_BURN_STACK(GSEC_BUFFERED_CLEAR_BYTES);
   return result;
 }
 

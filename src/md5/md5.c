@@ -152,7 +152,9 @@ static void compress(GSEC_Md5 * ctx, const unsigned char block[64]) {
   gsec_wipe(&d, sizeof d);
 }
 
-static void absorb_block(GSEC_Md5 * ctx) {
+/* Out of line, so that the block's schedule is not part of the frame of an
+ * update that only copies, which clears less (src/core/stack_clear.h). */
+GSEC_OUT_OF_LINE static void absorb_block(GSEC_Md5 * ctx) {
   compress(ctx, ctx->block);
   gsec_wipe(ctx->block, sizeof ctx->block);
   ctx->block_len = 0;
@@ -221,9 +223,15 @@ GSEC_OUT_OF_LINE static GSEC_Result md5_update_body(
   return GSEC_OK;
 }
 
+/* Whether this update only copies into the context's block. */
+static inline int md5_buffers(const GSEC_Md5 * ctx, size_t n) {
+  return ctx != NULL && live(ctx) &&
+      stack_clear_buffers(ctx->block_len, GSEC_MD5_BLOCK_LEN, n);
+}
+
 GSEC_Result gsec_md5_update(GSEC_Md5 * ctx, const void * data, size_t n) {
-  return registers_clear_then(
-      stack_clear_hash_then(md5_update_body(ctx, data, n)));
+  return registers_clear_then(stack_clear_hash_update_then(
+      md5_buffers(ctx, n), md5_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result md5_final_body(

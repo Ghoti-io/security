@@ -48,6 +48,8 @@
 #include <ghoti.io/security/core.h>
 #include <ghoti.io/security/macros.h>
 
+#include <stddef.h>
+
 #include "internal_names.h"
 
 /** SHA-1, the SHA-2 family and MD5. */
@@ -66,5 +68,32 @@ GSEC_Result stack_clear_kdf_then(GSEC_Result result);
 GSEC_Result stack_clear_bcrypt_then(GSEC_Result result);
 /** RSA encryption: the key is public and the message is not. */
 GSEC_Result stack_clear_rsa_encrypt_then(GSEC_Result result);
+/** A hash or HMAC update that only copies into the context's block. */
+GSEC_Result stack_clear_buffered_then(GSEC_Result result);
+
+/** Whether @p n more bytes leave a block of @p block, @p block_len of it
+ *  used, short of full: the update then only copies, and compresses nothing.
+ *  Every value here is a length, and public. */
+static inline int stack_clear_buffers(
+    size_t block_len, size_t block, size_t n) {
+  return block_len < block && n < block - block_len;
+}
+
+/* The clear of a hash or HMAC update. On 32-bit Arm, where the clear is most
+ * of what a short update costs, one that only copies into the block clears
+ * less. Elsewhere every update clears its family's depth.
+ * GSEC_SHALLOW_UPDATE takes the Arm arm on any target, which is how
+ * check-burn-depth holds the choice on a host that is not Arm. */
+#if defined(__arm__) || defined(GSEC_SHALLOW_UPDATE)
+#define stack_clear_hash_update_then(buffers, call) \
+  ((buffers) ? stack_clear_buffered_then(call) : stack_clear_hash_then(call))
+#define stack_clear_mac_update_then(buffers, call) \
+  ((buffers) ? stack_clear_buffered_then(call) : stack_clear_mac_then(call))
+#else
+#define stack_clear_hash_update_then(buffers, call) \
+  ((void)sizeof(buffers), stack_clear_hash_then(call))
+#define stack_clear_mac_update_then(buffers, call) \
+  ((void)sizeof(buffers), stack_clear_mac_then(call))
+#endif
 
 #endif /* GHOTI_IO_GSEC_CORE_STACK_CLEAR_H */

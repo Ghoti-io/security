@@ -7,8 +7,8 @@ A clear is deep enough for the frames of the code that was measured, and 32-bit
 Arm frames are not those of the hosts `make test` runs on. So for each 32-bit
 Arm target check-cross-build.py builds, with each compiler at each level, this
 builds the depth test (tests/unit/test_burn_depth.cpp, with GSEC_BURN_PROBE)
-and each of the stack residue scans and runs them, under qemu or natively.
-Then it shows the depth test failing with RSA's clear cut to 64 bytes.
+and each of the stack residue scans and runs them, under qemu or natively. Then it shows the depth test failing with the clear of the
+buffering updates cut to 64 bytes.
 
 Each target needs a GCC C and C++ cross compiler, Clang if it is asked, and
 cutil and gtest built for that ABI behind pkg-config: ARM_PKG_CONFIG_HF and
@@ -41,7 +41,7 @@ spec.loader.exec_module(cross)
 ARM = [t for t in cross.TARGETS if t[0].startswith(("armhf", "armel"))]
 
 # The clear cut to this in the control, which has to fail.
-SHALLOW = "-DRSA_BURN_BYTES=64u"
+SHALLOW = "-DGSEC_BUFFERED_CLEAR_BYTES=64u"
 
 
 def build_and_run(where, target, compiler, level, jobs, wanted, scans=(),
@@ -149,15 +149,15 @@ def main():
     # The gate has to be able to fail.
     for compiler in compilers:
         result = build_and_run(where, targets[0], compiler, "O2", jobs,
-            "BurnDepth.Rsa", extra=SHALLOW)
+            "BurnDepth.Symmetric", extra=SHALLOW)
         if not (isinstance(result, str) and "the call used" in result):
             failed += 1
-            print("check-burn-depth-arm: with RSA's clear cut to 64"
-                " bytes, %s %s did not fail for it: %s"
+            print("check-burn-depth-arm: with the buffering updates' clear cut"
+                " to 64 bytes, %s %s did not fail for it: %s"
                 % (targets[0][0], compiler, result))
         else:
-            print("check-burn-depth-arm: with RSA's clear cut to 64"
-                " bytes, %s %s fails" % (targets[0][0], compiler))
+            print("check-burn-depth-arm: with the buffering updates' clear cut"
+                " to 64 bytes, %s %s fails" % (targets[0][0], compiler))
     return 1 if failed else 0
 
 

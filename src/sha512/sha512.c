@@ -184,8 +184,10 @@ static void compress(uint64_t state[8], const unsigned char block[128]) {
   gsec_wipe(s, sizeof s);
 }
 
-static void absorb_block(uint64_t state[8], unsigned char block[128],
-    size_t * block_len) {
+/* Out of line, so that the block's schedule is not part of the frame of an
+ * update that only copies, which clears less (src/core/stack_clear.h). */
+GSEC_OUT_OF_LINE static void absorb_block(uint64_t state[8],
+    unsigned char block[128], size_t * block_len) {
   compress(state, block);
   gsec_wipe(block, GSEC_SHA512_BLOCK_LEN);
   *block_len = 0;
@@ -339,9 +341,15 @@ GSEC_OUT_OF_LINE GSEC_Result sha512_update_body(
   return result;
 }
 
+/* Whether this update only copies into the context's block. */
+static inline int sha512_buffers(const GSEC_Sha512 * ctx, size_t n) {
+  return ctx != NULL && ctx->magic == GSEC_SHA512_MAGIC &&
+      stack_clear_buffers(ctx->block_len, GSEC_SHA512_BLOCK_LEN, n);
+}
+
 GSEC_Result gsec_sha512_update(GSEC_Sha512 * ctx, const void * data, size_t n) {
-  return registers_clear_then(
-      stack_clear_hash_then(sha512_update_body(ctx, data, n)));
+  return registers_clear_then(stack_clear_hash_update_then(
+      sha512_buffers(ctx, n), sha512_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE GSEC_Result sha384_update_body(
@@ -359,9 +367,15 @@ GSEC_OUT_OF_LINE GSEC_Result sha384_update_body(
   return result;
 }
 
+/* Whether this update only copies into the context's block. */
+static inline int sha384_buffers(const GSEC_Sha384 * ctx, size_t n) {
+  return ctx != NULL && ctx->magic == GSEC_SHA384_MAGIC &&
+      stack_clear_buffers(ctx->block_len, GSEC_SHA384_BLOCK_LEN, n);
+}
+
 GSEC_Result gsec_sha384_update(GSEC_Sha384 * ctx, const void * data, size_t n) {
-  return registers_clear_then(
-      stack_clear_hash_then(sha384_update_body(ctx, data, n)));
+  return registers_clear_then(stack_clear_hash_update_then(
+      sha384_buffers(ctx, n), sha384_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result sha512_256_update_body(
@@ -379,10 +393,16 @@ GSEC_OUT_OF_LINE static GSEC_Result sha512_256_update_body(
   return result;
 }
 
+/* Whether this update only copies into the context's block. */
+static inline int sha512_256_buffers(const GSEC_Sha512_256 * ctx, size_t n) {
+  return ctx != NULL && ctx->magic == GSEC_SHA512_256_MAGIC &&
+      stack_clear_buffers(ctx->block_len, GSEC_SHA512_256_BLOCK_LEN, n);
+}
+
 GSEC_Result gsec_sha512_256_update(
     GSEC_Sha512_256 * ctx, const void * data, size_t n) {
-  return registers_clear_then(
-      stack_clear_hash_then(sha512_256_update_body(ctx, data, n)));
+  return registers_clear_then(stack_clear_hash_update_then(
+      sha512_256_buffers(ctx, n), sha512_256_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE GSEC_Result sha512_final_body(

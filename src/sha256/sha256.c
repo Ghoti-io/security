@@ -142,7 +142,9 @@ static void compress(GSEC_Sha256 * ctx, const unsigned char block[64]) {
   gsec_wipe(s, sizeof s);
 }
 
-static void absorb_block(GSEC_Sha256 * ctx) {
+/* Out of line, so that the block's schedule is not part of the frame of an
+ * update that only copies, which clears less (src/core/stack_clear.h). */
+GSEC_OUT_OF_LINE static void absorb_block(GSEC_Sha256 * ctx) {
   compress(ctx, ctx->block);
   gsec_wipe(ctx->block, sizeof ctx->block);
   ctx->block_len = 0;
@@ -215,9 +217,15 @@ GSEC_OUT_OF_LINE GSEC_Result sha256_update_body(
   return GSEC_OK;
 }
 
+/* Whether this update only copies into the context's block. */
+static inline int sha256_buffers(const GSEC_Sha256 * ctx, size_t n) {
+  return ctx != NULL && live(ctx) &&
+      stack_clear_buffers(ctx->block_len, GSEC_SHA256_BLOCK_LEN, n);
+}
+
 GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
-  return registers_clear_then(
-      stack_clear_hash_then(sha256_update_body(ctx, data, n)));
+  return registers_clear_then(stack_clear_hash_update_then(
+      sha256_buffers(ctx, n), sha256_update_body(ctx, data, n)));
 }
 
 GSEC_OUT_OF_LINE GSEC_Result sha256_final_body(
