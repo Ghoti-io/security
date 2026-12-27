@@ -120,6 +120,46 @@ def carmichael():
             return n
 
 
+def passes(n, b):
+    """Whether n passes the Miller-Rabin test with the base b."""
+    d, a = n - 1, 0
+    while d % 2 == 0:
+        d //= 2
+        a += 1
+    x = pow(b, d, n)
+    if x in (1, n - 1):
+        return True
+    for _ in range(a - 1):
+        x = x * x % n
+        if x == n - 1:
+            return True
+    return False
+
+
+def strong_liar():
+    """A composite r (2 r - 1) in the range of a p, both factors prime, a base
+    it passes and a base that shows it composite. About a quarter of the bases
+    of such a number are of the first kind."""
+    low = math.isqrt(LOWEST // 2) + 1
+    high = math.isqrt((1 << HALF) // 2)
+    while True:
+        r = RANDOM.randrange(low, high) | 1
+        if any(r % s == 0 or (2 * r - 1) % s == 0 for s in SMALL):
+            continue
+        n = r * (2 * r - 1)
+        if (LOWEST <= n < 1 << HALF and math.gcd(n - 1, E) == 1 and
+                prime(r) and prime(2 * r - 1)):
+            break
+    liar = witness = None
+    while liar is None or witness is None:
+        b = RANDOM.randrange(2, n - 1)
+        if passes(n, b):
+            liar = liar or b
+        else:
+            witness = witness or b
+    return n, liar, witness
+
+
 def minimal(value):
     text = "%x" % value
     return "0" * (len(text) % 2) + text
@@ -178,6 +218,13 @@ def main():
     a, b, e = small_d()
     p2, q2 = anywhere(e), anywhere(e)
     lines += case("d-too-small", e, [a, b, p2, q2], (p2, q2))
+
+    # A composite that passes one base and not another. Last, so that the
+    # cases above keep the numbers they had.
+    n, liar, witness = strong_liar()
+    lines += case("strong-liar", E, [n, p, q], (p, q))
+    lines += ["liar %0*x" % (HALF // 4, liar),
+              "witness %0*x" % (HALF // 4, witness)]
     sys.stdout.write("\n".join(lines) + "\n")
 
 

@@ -87,7 +87,7 @@ std::vector<gsectest::VecCase> cases_of(const std::string & file,
   std::string error;
   EXPECT_TRUE(gsectest::read_vec(file, primitive,
                   {"bits", "e", "p", "q", "n", "d", "dp", "dq", "qinv",
-                      "offer", "expect"},
+                      "offer", "expect", "liar", "witness"},
                   {"offer"}, &cases, &error))
       << error;
   return cases;
@@ -195,7 +195,7 @@ TEST(RsaKeygen, TheEdgesOfEveryConditionOnAPrime) {
     }
     seen++;
   }
-  EXPECT_EQ(seen, 9u);
+  EXPECT_EQ(seen, 10u);
 }
 
 /* The square of x has its top bit set at twice the width: x is at least the
@@ -542,6 +542,123 @@ TEST(RsaKeygen, NoMemory) {
       GSEC_ERR_OOM);
   EXPECT_EQ(key, nullptr);
   EXPECT_EQ(source.next, 0u);
+}
+
+/* FIPS 186-5 B.3.1 steps 4.1 and 4.2: a base is in 2 .. w - 2. 1 and w - 1
+ * pass every odd w, so a generator that let them in would test less. */
+TEST(RsaKeygen, ABaseOutsideTwoToWMinusTwoIsDrawnAgain) {
+  const Good good = good_pair();
+  /* p is odd, so the last byte takes these small changes with no borrow. */
+  ASSERT_GE(good.p.back(), 3);
+  auto small = [&](unsigned char v) {
+    Bytes b(good.p.size(), 0);
+    b.back() = v;
+    return b;
+  };
+  auto less = [&](unsigned char by) {
+    Bytes b = good.p;
+    b.back() = static_cast<unsigned char>(b.back() - by);
+    return b;
+  };
+  KeygenSource source;
+  source.offers = {good.p, good.q};
+  /* Five that are refused, then the two ends of the range, which count as
+   * rounds. */
+  source.base_offers = {small(0), small(1), less(1), good.p,
+      Bytes(good.p.size(), 0xff), small(2), less(2)};
+  GSEC_RsaPrivateKey * key = nullptr;
+  ASSERT_EQ(generate(source, 2048, good.e, &key), GSEC_OK);
+  gsec_rsa_private_key_free(key);
+  EXPECT_EQ(source.next_base, source.base_offers.size());
+  EXPECT_EQ(source.bases, (std::vector<size_t>{5 + rounds(2048),
+                              rounds(2048)}));
+}
+
+/* A composite that passes some bases is refused by the first that shows it,
+ * in whichever round that is. */
+TEST(RsaKeygen, EveryRoundCanRefuseACandidate) {
+  const Good good = good_pair();
+  Bytes composite, liar, witness;
+  for (const auto & c : cases_of("rsa_keygen.vec", "rsa_keygen")) {
+    if (c.name == "strong-liar") {
+      std::vector<Bytes> offers;
+      for (const std::string & text : c.fields.at("offer")) {
+        offers.emplace_back();
+        ASSERT_TRUE(gsectest::vec_hex(text, &offers.back()));
+      }
+      composite = offers.front();
+      liar = field(c, "liar");
+      witness = field(c, "witness");
+    }
+  }
+  ASSERT_EQ(composite.size(), good.p.size());
+  ASSERT_EQ(liar.size(), good.p.size());
+  ASSERT_EQ(witness.size(), good.p.size());
+  for (size_t before = 0; before < rounds(2048); before++) {
+    SCOPED_TRACE(before);
+    KeygenSource source;
+    source.offers = {composite, good.p, good.q};
+    source.base_offers.assign(before, liar);
+    source.base_offers.push_back(witness);
+    GSEC_RsaPrivateKey * key = nullptr;
+    ASSERT_EQ(generate(source, 2048, good.e, &key), GSEC_OK);
+    EXPECT_EQ(numbers_of(key).p, good.p);
+    gsec_rsa_private_key_free(key);
+    EXPECT_EQ(source.bases.front(), before + 1);
+  }
+}
+
+/* An allocator that looks at a block as it is freed. */
+struct Looking {
+  size_t size = 0;
+  size_t freed = 0;
+  size_t left_over = 0;
+
+  static void * calloc_one(void * ctx, size_t n, size_t size) {
+    static_cast<Looking *>(ctx)->size = n * size;
+    return std::calloc(n, size);
+  }
+  static void free_one(void * ctx, void * block) {
+    Looking * l = static_cast<Looking *>(ctx);
+    const unsigned char * p = static_cast<unsigned char *>(block);
+    l->freed++;
+    for (size_t i = 0; i < l->size; i++) {
+      l->left_over += p[i] != 0;
+    }
+    std::free(block);
+  }
+};
+
+/* A generation that fails after d has been written into the key: the pair
+ * whose d is too small, and then no more candidates. */
+TEST(RsaKeygen, AFailedGenerationWipesTheKeyBeforeFreeingIt) {
+  std::vector<Bytes> offers;
+  Bytes e;
+  for (const auto & c : cases_of("rsa_keygen.vec", "rsa_keygen")) {
+    if (c.name == "d-too-small") {
+      for (const std::string & text : c.fields.at("offer")) {
+        offers.emplace_back();
+        ASSERT_TRUE(gsectest::vec_hex(text, &offers.back()));
+      }
+      e = field(c, "e");
+    }
+  }
+  ASSERT_EQ(offers.size(), 4u);
+  offers.resize(2);
+  Looking looking;
+  GSEC_Allocator alloc = *gsec_allocator_default();
+  alloc.ctx = &looking;
+  alloc.calloc_fn = Looking::calloc_one;
+  alloc.free_fn = Looking::free_one;
+  KeygenSource source;
+  source.offers = offers;
+  GSEC_RsaPrivateKey * key = nullptr;
+  EXPECT_EQ(rsa_keygen_internal(&alloc, KeygenSource::draw, &source, 2048,
+                e.data(), e.size(), &key),
+      GSEC_ERR_IO);
+  EXPECT_EQ(key, nullptr);
+  EXPECT_EQ(looking.freed, 1u);
+  EXPECT_EQ(looking.left_over, 0u);
 }
 
 TEST(RsaKeygen, ExportRefusals) {
