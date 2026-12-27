@@ -30,9 +30,8 @@
 
 /* Each is deeper than anything a secret operation on its curve reaches below
  * the public function, by a kilobyte or more: check-burn-depth measures it on
- * the host, and check-burn-depth-arm on 32-bit Arm, whose frames are deeper.
- * In Thumb-1 code, GCC with optimization builds frames for P-384 and P-521
- * signing several times those of any other target. */
+ * the host, and check-burn-depth-arm on 32-bit Arm, whose frames are deeper,
+ * as are those of s390x and PowerPC. */
 #if defined(__thumb__) && !defined(__thumb2__)
 #define P256_BURN_BYTES 14336u
 #define P384_BURN_BYTES 17408u
@@ -41,6 +40,23 @@
 #define P256_BURN_BYTES 14336u
 #define P384_BURN_BYTES 14336u
 #define P521_BURN_BYTES 14336u
+#elif defined(__s390x__)
+#define P256_BURN_BYTES 13312u
+#define P384_BURN_BYTES 21504u
+#define P521_BURN_BYTES 23552u
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define P256_BURN_BYTES 10752u
+#define P384_BURN_BYTES 10752u
+#define P521_BURN_BYTES 18432u
+#elif defined(__powerpc64__)
+#define P256_BURN_BYTES 10752u
+#define P384_BURN_BYTES 10752u
+#define P521_BURN_BYTES 12288u
+#elif defined(__powerpc__)
+/* What GCC without optimization needs; with it the calls stay far shallower. */
+#define P256_BURN_BYTES 15360u
+#define P384_BURN_BYTES 15360u
+#define P521_BURN_BYTES 15360u
 #else
 #define P256_BURN_BYTES 10752u
 #define P384_BURN_BYTES 10752u

@@ -143,6 +143,16 @@ x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest. So a private-key
 call needs about **11 KB** on the NIST curves and **9 KB** on X25519 and
 Ed25519.
 
+On s390x and PowerPC the NIST curves' frames are deeper, and their clears are
+their own:
+
+| Curve calls | Cleared, P-256 / P-384 / P-521 | A caller needs about |
+| --- | --- | --- |
+| s390x | 13 / 21 / 23 KiB | 15 / 23 / 25 KB |
+| 64-bit PowerPC, big-endian | 10.5 / 10.5 / 18 KiB | 12 / 12 / 20 KB |
+| 64-bit PowerPC, little-endian | 10.5 / 10.5 / 12 KiB | 12 / 12 / 13 KB |
+| 32-bit PowerPC | 15 KiB | 17 KB |
+
 A clear reaches only below the function that makes it. So a public function
 that handles a secret keeps nothing secret in its own frame: it calls an
 out-of-line body and then clears. Without that, GCC at `-Og` on arm64 left an
