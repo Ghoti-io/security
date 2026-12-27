@@ -398,7 +398,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-burn-depth-arm check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1157,6 +1157,9 @@ ifeq ($(OS_NAME), Linux)
 	@mkdir -p $(BUILD_DIR)
 	@printf 'int main(void) { return 0; }\n' > $(BUILD_DIR)/m32-probe.c; \
 	printf '#include <gtest/gtest.h>\nint main() { return RUN_ALL_TESTS(); }\n' > $(BUILD_DIR)/m32-probe.cpp; \
+	case $$($(CC) -dumpmachine) in arm*|i?86*) \
+		printf 'check-burn-depth: %s builds 32-bit code, which the levels above measured\n' '$(CC)' ;; \
+	*) \
 	if $(CC) -m32 $(BUILD_DIR)/m32-probe.c -o $(BUILD_DIR)/m32-probe $(LDFLAGS) $(CUTIL_LIBS) > $(BUILD_DIR)/m32-probe.log 2>&1 \
 		&& $(CXX) -m32 $(CXXFLAGS) $(BUILD_DIR)/m32-probe.cpp -o $(BUILD_DIR)/m32-probe-gtest $(LDFLAGS) $(TESTFLAGS) $(CUTIL_LIBS) >> $(BUILD_DIR)/m32-probe.log 2>&1; then \
 		cc='$(CC) -m32'; cxx='$(CXX) -m32'; name=m32; \
@@ -1164,11 +1167,22 @@ ifeq ($(OS_NAME), Linux)
 			$(call burn_depth_run,,,*,8); \
 		done; \
 	else \
-		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build a gtest program against cutil here, so 32-bit frames are NOT measured\n' '$(CC)'; \
-	fi
+		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build a gtest program against cutil here, so 32-bit x86 frames are NOT measured (32-bit Arm: make check-burn-depth-arm)\n' '$(CC)'; \
+	fi ;; \
+	esac
 else
 	@printf 'check-burn-depth: skipped (Linux only)\n'
 endif
+
+# The same two questions on 32-bit Arm, whose frames none of the above measures
+# unless the build itself is for it: every Arm target check-cross-build builds,
+# cross-compiled and run under qemu (or natively). It needs cutil and gtest
+# built for those targets, so like check-registers-cross it is not one of
+# TEST_GATES; tools/check-burn-depth-arm.py says what to set.
+ARM_TARGETS ?= all
+ARM_FILTER ?= *
+check-burn-depth-arm: ## Fail when a clear is too shallow on a 32-bit Arm target
+	@python3 tools/check-burn-depth-arm.py ./build/$(BUILD)-burn-arm '$(ARM_TARGETS)' '$(CROSS_COMPILERS)' '$(BURN_LEVELS)' '$(CROSS_JOBS)' '$(ARM_FILTER)' '$(STACK_SCAN_TESTS)'
 
 # The scan of what the symmetric calls leave has to fail against a library that
 # clears no stack, or its passing means nothing. `make test` runs it against

@@ -157,10 +157,37 @@ curves and RSA without a 128-bit product. It also holds each call to the number
 of clears it makes. Where one function that clears calls another, the inner
 clear reaches further down than the whole call, so the depth alone would not
 notice the outer one going missing, with its function's own frame left behind.
-A 32-bit build is measured only where the compilers take `-m32` and a 32-bit
-cutil and gtest are installed; elsewhere the gate prints that it was skipped.
+A 32-bit x86 build is measured only where the compilers take `-m32` and a
+32-bit cutil and gtest are installed; elsewhere the gate prints that it was
+skipped.
 A figure read from one compiler's `-fstack-usage` went stale without anything
 saying so.
+
+32-bit Arm frames are larger than the ones above, and in Thumb-1 code (armv5te
+or armv6 with `-mthumb`) GCC with optimization builds frames for P-384 and
+P-521 signing several times those of any other target. So the clears there are
+their own, and a caller needs more:
+
+| Calls, on 32-bit Arm | Cleared | A caller needs about |
+| --- | --- | --- |
+| P-256, P-384, P-521 private-key calls | 14 KiB | 15 KB |
+| P-384 in Thumb-1 code | 17 KiB | 18 KB |
+| P-521 in Thumb-1 code | 35 KiB | 36 KB |
+| ML-KEM | 11 KiB | 12 KB |
+
+`make check-burn-depth-arm` holds them: for the hard-float and soft-float
+targets `check-cross-build` builds, each in Arm and Thumb state, with GCC and
+Clang at each of the six levels, it runs the depth test and every stack residue
+scan under qemu (or natively), and then shows the depth test failing with a
+clear cut short. It needs cutil and gtest built for those targets, so it is not
+part of `make test`; `tools/check-burn-depth-arm.py` says what to set. Before
+it, no 32-bit Arm depth had been measured, and ECDSA signing on the NIST curves
+went past its clear, by as much as 23 KB, and left part of a nonce's inverse on
+the stack.
+
+What it cannot see: a processor's own behaviour under qemu where it was not run
+natively; a C library other than glibc, whose routines run below these frames;
+a compiler or option not tried; and a signal frame written during a call.
 
 The other calls that handle a secret (the hashes, HMAC, HKDF, PBKDF2,
 scrypt, Argon2, bcrypt, AES in every mode, ChaCha20-Poly1305, DES, RC2, RC4)
@@ -173,7 +200,8 @@ refusal (`src/core/stack_clear.h`):
 | SHA-1, SHA-2, MD5 | 3 KiB | 4 KB |
 | HMAC, HKDF, PBKDF2 | 5 KiB | 6 KB |
 | AES | 5 KiB | 6 KB |
-| ChaCha20-Poly1305, DES, RC2, RC4 | 2 KiB | 3 KB |
+| ChaCha20-Poly1305 | 2.5 KiB | 4 KB |
+| DES, RC2, RC4 | 2 KiB | 3 KB |
 | scrypt, Argon2 | 13 KiB | 14 KB |
 | bcrypt | 7 KiB | 8 KB |
 | RSA encryption | 12 KiB | 13 KB |

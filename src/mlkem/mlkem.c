@@ -76,8 +76,13 @@
  * Locals are wiped by name. A public call clears once, after everything it did
  * has returned, so the size has to reach past all of it by itself;
  * check-burn-depth fails when it does not. The deepest a call has been seen to
- * reach, on x86-64 and arm64, is about 9 KB. */
+ * reach is about 9 KB on x86-64 and arm64, and 9.4 KB on 32-bit Arm (Clang at
+ * -O3, in Thumb-2), which check-burn-depth-arm measures. */
+#if defined(__arm__)
+#define MLKEM_SCRUB_BYTES 11264u
+#else
 #define MLKEM_SCRUB_BYTES 10240u
+#endif
 
 typedef struct {
   uint16_t c[256];

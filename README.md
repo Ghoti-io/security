@@ -226,11 +226,13 @@ There is a small program for each algorithm in [`examples/`](examples).
 - **Private-key calls need stack, even ones that only refuse their arguments.**
   About 26 KB for RSA, 13 KB for SLH-DSA, 11 KB for ML-KEM, 11 KB for P-256,
   P-384 and P-521, 9 KB for X25519 and Ed25519, and 7 KB for ML-DSA. Of these,
-  only ML-DSA fits a thread with an 8 KB stack, and only just.
+  only ML-DSA fits a thread with an 8 KB stack, and only just. 32-bit Arm
+  needs more: 15 KB for P-256, P-384 and P-521, 12 KB for ML-KEM, and in
+  Thumb-1 code 18 KB for P-384 and 36 KB for P-521.
 - **So do the others, though less.** Each call that handles a secret clears the
   stack it used before it returns: about 14 KB for scrypt and Argon2, 13 KB for
   RSA encryption, 8 KB for bcrypt, 6 KB for HMAC, HKDF, PBKDF2 and AES, 4 KB
-  for the hashes, and 3 KB for ChaCha20-Poly1305, DES, RC2 and RC4.
+  for the hashes, 4 KB for ChaCha20-Poly1305, and 3 KB for DES, RC2 and RC4.
 - **Registers are cleared when a call that handles a secret returns,** by GCC
   and Clang builds for x86, Arm, RISC-V, PowerPC, s390x and 64-bit SPARC. MSVC
   builds and other targets clear none. A signal, debugger or core dump while

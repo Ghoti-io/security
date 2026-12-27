@@ -29,14 +29,24 @@
 #include "../core/burn_probe.h"
 
 /* Each is deeper than anything a secret operation on its curve reaches below
- * the public function, by at least a kilobyte, with GCC and Clang at -O0, -O1,
- * -O2, -O3, -Og and -Os: check-burn-depth fails otherwise. The deepest by far
- * is GCC at -O0 on arm64, where signing used about 8.5 KB (P-256), 8.9 KB
- * (P-384) and 9.4 KB (P-521); an optimized build uses two thirds of that or
- * less. */
+ * the public function, by a kilobyte or more: check-burn-depth measures it on
+ * the host, and check-burn-depth-arm on 32-bit Arm, whose frames are deeper.
+ * In Thumb-1 code, GCC with optimization builds frames for P-384 and P-521
+ * signing several times those of any other target. */
+#if defined(__thumb__) && !defined(__thumb2__)
+#define P256_BURN_BYTES 14336u
+#define P384_BURN_BYTES 17408u
+#define P521_BURN_BYTES 35840u
+#elif defined(__arm__)
+#define P256_BURN_BYTES 14336u
+#define P384_BURN_BYTES 14336u
+#define P521_BURN_BYTES 14336u
+#else
 #define P256_BURN_BYTES 10752u
 #define P384_BURN_BYTES 10752u
 #define P521_BURN_BYTES 10752u
+#endif
+
 /* X25519 and Ed25519, whose field elements are sixteen 64-bit limbs. The
  * deepest, an Ed25519 signature, used about 6.3 KB. */
 #define CURVE25519_BURN_BYTES 8192u
