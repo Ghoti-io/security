@@ -15,7 +15,7 @@
 #include <set>
 #include <string>
 
-/* CONVENTIONS.md section 5: GSEC_RESULT_COUNT closes the enum so a test can
+/* GSEC_RESULT_COUNT closes the enum so a test can
  * check the string table is complete. A new result without a string falls
  * through to "Unknown error" and is caught here. */
 TEST(Result, EveryCodeHasItsOwnString) {
