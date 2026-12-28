@@ -161,5 +161,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   if (!accepted(result)) {
     __builtin_trap();
   }
+  /* The digest forms, with a digest length taken from the input. */
+  const size_t dig_len = size == 0 ? 0 : data[0] % 66u;
+  const uint32_t hash = 1u + (size > 1 ? data[1] % 6u : 0);
+  unsigned char digest[65] = {0};
+  if (size > 0) {
+    memcpy(digest, data, size < dig_len ? size : dig_len);
+  }
+  result = gsec_rsa_private_pkcs1_v15_sign_digest(hash, kN, sizeof kN, kE,
+      sizeof kE, kD, sizeof kD, digest, dig_len, sig, sizeof sig);
+  if (!accepted(result) && result != GSEC_ERR_UNSUPPORTED) {
+    __builtin_trap();
+  }
+  result = gsec_rsa_private_pss_sign_digest(hash, GSEC_RSA_SHA1, kN,
+      sizeof kN, kE, sizeof kE, kD, sizeof kD, digest, dig_len, sig,
+      sizeof sig, msg, msg_len > 8 ? 8 : msg_len);
+  if (!accepted(result) && result != GSEC_ERR_UNSUPPORTED) {
+    __builtin_trap();
+  }
   return 0;
 }

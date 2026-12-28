@@ -634,6 +634,22 @@ void rsa(void) {
       salt.data(), salt.size());
   CALL(gsec_rsa_private_key_pss_sign_random, key, h, h, "sample", 6, out.data(),
       k);
+  const Bytes digest(32, 0x5a);
+  CALL(gsec_rsa_private_key_pkcs1_v15_sign_digest, key, h, digest.data(),
+      digest.size(), out.data(), k);
+  CALL(gsec_rsa_private_key_pss_sign_digest, key, h, h, digest.data(),
+      digest.size(), out.data(), k, salt.data(), salt.size());
+  CALL(gsec_rsa_private_key_pss_sign_digest_random, key, h, h, digest.data(),
+      digest.size(), out.data(), k);
+  CALL(gsec_rsa_private_pkcs1_v15_sign_digest, h, n.data(), k, e.data(),
+      e.size(), d.data(), d.size(), digest.data(), digest.size(), out.data(),
+      k);
+  CALL(gsec_rsa_private_pss_sign_digest, h, h, n.data(), k, e.data(), e.size(),
+      d.data(), d.size(), digest.data(), digest.size(), out.data(), k,
+      salt.data(), salt.size());
+  CALL(gsec_rsa_private_pss_sign_digest_random, h, h, n.data(), k, e.data(),
+      e.size(), d.data(), d.size(), digest.data(), digest.size(), out.data(),
+      k);
   CALL(gsec_rsa_private_key_pkcs1_v15_decrypt, key, pkcs1.data(), k, out.data(),
       k, &len);
   CALL(gsec_rsa_private_key_pkcs1_v15_decrypt_fixed, key, pkcs1.data(), k,
@@ -688,6 +704,12 @@ void rsa(void) {
   NULLS(gsec_rsa_private_pkcs1_v15_sign);
   NULLS(gsec_rsa_private_pss_sign);
   NULLS(gsec_rsa_private_pss_sign_random);
+  NULLS(gsec_rsa_private_key_pkcs1_v15_sign_digest);
+  NULLS(gsec_rsa_private_key_pss_sign_digest);
+  NULLS(gsec_rsa_private_key_pss_sign_digest_random);
+  NULLS(gsec_rsa_private_pkcs1_v15_sign_digest);
+  NULLS(gsec_rsa_private_pss_sign_digest);
+  NULLS(gsec_rsa_private_pss_sign_digest_random);
   NULLS(gsec_rsa_pkcs1_v15_decrypt);
   NULLS(gsec_rsa_pkcs1_v15_decrypt_fixed);
   NULLS(gsec_rsa_oaep_mgf_decrypt);

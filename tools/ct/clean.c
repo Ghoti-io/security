@@ -849,6 +849,19 @@ int main(void) {
       return 24;
     }
     gsec_wipe(sig, sizeof sig);
+    {
+      static const unsigned char digest[GSEC_SHA256_DIGEST_LEN] = {0x72};
+
+      if (gsec_rsa_private_pkcs1_v15_sign_digest(GSEC_RSA_SHA256, n, sizeof n,
+              e, sizeof e, d, sizeof d, digest, sizeof digest, sig,
+              sizeof sig) != GSEC_OK ||
+          gsec_rsa_private_pss_sign_digest(GSEC_RSA_SHA256, GSEC_RSA_SHA256, n,
+              sizeof n, e, sizeof e, d, sizeof d, digest, sizeof digest, sig,
+              sizeof sig, salt, sizeof salt) != GSEC_OK) {
+        return 61;
+      }
+      gsec_wipe(sig, sizeof sig);
+    }
     if (gsec_rsa_pkcs1_v15_encrypt(n, sizeof n, e, sizeof e, message,
         sizeof message, sig, sizeof sig) != GSEC_OK) {
       return 32;
@@ -949,6 +962,7 @@ int main(void) {
       0x28, 0x9d, 0xc2, 0xdf, 0xf6, 0x43, 0xfc, 0xea
     };
     static const unsigned char message[1] = {0x72};
+    static const unsigned char key_digest[GSEC_SHA256_DIGEST_LEN] = {0x72};
     static const unsigned char salt[8] = {
       0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11
     };
@@ -977,6 +991,11 @@ int main(void) {
         gsec_rsa_private_key_pss_sign(key, GSEC_RSA_SHA256, GSEC_RSA_SHA256,
             message, sizeof message, sig, sizeof sig, salt,
             sizeof salt) != GSEC_OK ||
+        gsec_rsa_private_key_pkcs1_v15_sign_digest(key, GSEC_RSA_SHA256,
+            key_digest, sizeof key_digest, sig, sizeof sig) != GSEC_OK ||
+        gsec_rsa_private_key_pss_sign_digest(key, GSEC_RSA_SHA256,
+            GSEC_RSA_SHA256, key_digest, sizeof key_digest, sig, sizeof sig,
+            salt, sizeof salt) != GSEC_OK ||
         gsec_rsa_public_key_pkcs1_v15_encrypt(pub, message, sizeof message,
             sig, sizeof sig) != GSEC_OK) {
       failed = 69;

@@ -59,40 +59,73 @@ static const unsigned char DI_SHA512[] = {
   0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40
 };
 
-GSEC_Result rsa_hash_one(uint32_t id, const void * data, size_t n,
-    unsigned char out[GSEC_SHA512_DIGEST_LEN], size_t * hlen,
+GSEC_Result rsa_digest_info(uint32_t id, size_t * hlen,
     const unsigned char ** prefix, size_t * prefix_len) {
-  GSEC_Result result;
-
   if (id == GSEC_RSA_MD5) {
     *hlen = GSEC_MD5_DIGEST_LEN;
     *prefix = DI_MD5;
     *prefix_len = sizeof DI_MD5;
-    result = md5_body(data, n, out);
   } else if (id == GSEC_RSA_SHA1) {
     *hlen = GSEC_SHA1_DIGEST_LEN;
     *prefix = DI_SHA1;
     *prefix_len = sizeof DI_SHA1;
-    result = sha1_body(data, n, out);
   } else if (id == GSEC_RSA_SHA256) {
     *hlen = GSEC_SHA256_DIGEST_LEN;
     *prefix = DI_SHA256;
     *prefix_len = sizeof DI_SHA256;
-    result = sha256_body(data, n, out);
   } else if (id == GSEC_RSA_SHA384) {
     *hlen = GSEC_SHA384_DIGEST_LEN;
     *prefix = DI_SHA384;
     *prefix_len = sizeof DI_SHA384;
-    result = sha384_body(data, n, out);
   } else if (id == GSEC_RSA_SHA512) {
     *hlen = GSEC_SHA512_DIGEST_LEN;
     *prefix = DI_SHA512;
     *prefix_len = sizeof DI_SHA512;
-    result = sha512_body(data, n, out);
   } else {
     return GSEC_ERR_INVALID;
   }
+  return GSEC_OK;
+}
+
+GSEC_Result rsa_hash_one(uint32_t id, const void * data, size_t n,
+    unsigned char out[GSEC_SHA512_DIGEST_LEN], size_t * hlen,
+    const unsigned char ** prefix, size_t * prefix_len) {
+  GSEC_Result result = rsa_digest_info(id, hlen, prefix, prefix_len);
+
+  if (result != GSEC_OK) {
+    return result;
+  }
+  if (id == GSEC_RSA_MD5) {
+    result = md5_body(data, n, out);
+  } else if (id == GSEC_RSA_SHA1) {
+    result = sha1_body(data, n, out);
+  } else if (id == GSEC_RSA_SHA256) {
+    result = sha256_body(data, n, out);
+  } else if (id == GSEC_RSA_SHA384) {
+    result = sha384_body(data, n, out);
+  } else {
+    result = sha512_body(data, n, out);
+  }
   return result;
+}
+
+GSEC_Result rsa_take_digest(uint32_t id, const void * data, size_t n,
+    int hashed, unsigned char out[GSEC_SHA512_DIGEST_LEN], size_t * hlen,
+    const unsigned char ** prefix, size_t * prefix_len) {
+  GSEC_Result result;
+
+  if (!hashed) {
+    return rsa_hash_one(id, data, n, out, hlen, prefix, prefix_len);
+  }
+  result = rsa_digest_info(id, hlen, prefix, prefix_len);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  if (n != *hlen) {
+    return GSEC_ERR_INVALID;
+  }
+  memcpy(out, data, n);
+  return GSEC_OK;
 }
 
 static void strip_zeros(const unsigned char ** p, size_t * n) {

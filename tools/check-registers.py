@@ -45,6 +45,9 @@ NO_SECRET = {
         "gsec_rsa_pkcs1_v15_verify", "gsec_rsa_pss_verify",
         "gsec_rsa_public_key_pkcs1_v15_verify",
         "gsec_rsa_public_key_pss_verify",
+        "gsec_rsa_pkcs1_v15_verify_digest", "gsec_rsa_pss_verify_digest",
+        "gsec_rsa_public_key_pkcs1_v15_verify_digest",
+        "gsec_rsa_public_key_pss_verify_digest",
     ],
     "known answers, which are published": [
         "gsec_selftest",

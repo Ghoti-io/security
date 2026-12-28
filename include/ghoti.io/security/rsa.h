@@ -41,6 +41,15 @@
  * caller's, the same rule as every other nonce in this library. A
  * modulus past 4096 bits is rejected.
  *
+ * Each sign and verify operation also comes in a digest form, ending in
+ * _digest, which takes the digest of the message and not the message: for a
+ * caller that hashes a large or external document itself, or is handed the
+ * hash. The digest must be exactly as long as the digest of the hash named,
+ * and any other length is ::GSEC_ERR_INVALID. For the same input it gives the
+ * result of the message form, byte for byte where no randomness is drawn. The
+ * library cannot tell which hash made a digest, so the caller must name the one
+ * that did.
+ *
  * A call that takes the private key uses about 26 KB of stack, and needs all
  * of it even when it refuses its arguments, because it clears the stack below
  * itself before it returns, whatever it did. That includes making a private
@@ -199,6 +208,36 @@ GSEC_API GSEC_Result gsec_rsa_pss_verify(uint32_t hash, uint32_t mgf_hash,
     size_t salt_len);
 
 /**
+ * @brief ::gsec_rsa_pkcs1_v15_verify over a digest of the message.
+ *
+ * MD5 and SHA-1 digests are accepted, so an old signature can be identified
+ * before it is rejected, and so is a key of any length up to the limit,
+ * shorter than 2048 bits included. A caller that must not rely on such a
+ * signature refuses the hash or the length itself.
+ *
+ * @param hash The hash that made @p digest.
+ * @param digest The digest. It is never NULL.
+ * @param digest_len Its length, which must be that hash's.
+ * @return The results of ::gsec_rsa_pkcs1_v15_verify, and
+ *   ::GSEC_ERR_INVALID for a wrong @p digest_len. The other arguments are
+ *   that function's.
+ */
+GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_verify_digest(uint32_t hash,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    const void * digest, size_t digest_len, const void * sig, size_t sig_len);
+
+/**
+ * @brief ::gsec_rsa_pss_verify over a digest of the message.
+ *
+ * @p digest and @p digest_len are as ::gsec_rsa_pkcs1_v15_verify_digest takes
+ * them, and the other arguments and results are ::gsec_rsa_pss_verify's.
+ */
+GSEC_API GSEC_Result gsec_rsa_pss_verify_digest(uint32_t hash,
+    uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
+    size_t e_len, const void * digest, size_t digest_len, const void * sig,
+    size_t sig_len, size_t salt_len);
+
+/**
  * @brief Sign with RSASSA-PKCS1-v1_5.
  *
  * A new RSA signature is ::gsec_rsa_private_pss_sign_random.
@@ -293,6 +332,49 @@ GSEC_API GSEC_Result gsec_rsa_private_pss_sign_random(uint32_t hash,
     uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
     size_t e_len, const void * d, size_t d_len, const void * msg,
     size_t msg_len, void * sig, size_t sig_len);
+
+/**
+ * @brief ::gsec_rsa_private_pkcs1_v15_sign over a digest of the message.
+ *
+ * MD5 and SHA-1 are ::GSEC_ERR_UNSUPPORTED, as for a message. @p digest may
+ * alias @p sig. The other arguments are that function's.
+ *
+ * @param hash The hash that made @p digest.
+ * @param digest The digest. It is never NULL.
+ * @param digest_len Its length, which must be that hash's; any other is
+ *   ::GSEC_ERR_INVALID, and @p sig is wiped.
+ * @return The results of ::gsec_rsa_private_pkcs1_v15_sign.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_pkcs1_v15_sign_digest(uint32_t hash,
+    const void * n, size_t n_len, const void * e, size_t e_len,
+    const void * d, size_t d_len, const void * digest, size_t digest_len,
+    void * sig, size_t sig_len);
+
+/**
+ * @brief ::gsec_rsa_private_pss_sign over a digest of the message.
+ *
+ * @p digest and @p digest_len are as
+ * ::gsec_rsa_private_pkcs1_v15_sign_digest takes them; the salt is the
+ * caller's, and the other arguments and results are
+ * ::gsec_rsa_private_pss_sign's.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_pss_sign_digest(uint32_t hash,
+    uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
+    size_t e_len, const void * d, size_t d_len, const void * digest,
+    size_t digest_len, void * sig, size_t sig_len, const void * salt,
+    size_t salt_len);
+
+/**
+ * @brief ::gsec_rsa_private_pss_sign_random over a digest of the message.
+ *
+ * The salt is from the kernel generator and is as long as the digest.
+ * @p digest and @p digest_len are as
+ * ::gsec_rsa_private_pkcs1_v15_sign_digest takes them.
+ */
+GSEC_API GSEC_Result gsec_rsa_private_pss_sign_digest_random(uint32_t hash,
+    uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
+    size_t e_len, const void * d, size_t d_len, const void * digest,
+    size_t digest_len, void * sig, size_t sig_len);
 
 /**
  * @brief Encrypt with RSAES-PKCS1-v1_5.
@@ -511,6 +593,17 @@ GSEC_API GSEC_Result gsec_rsa_public_key_pss_verify(
     const void * msg, size_t msg_len, const void * sig, size_t sig_len,
     size_t salt_len);
 
+/** ::gsec_rsa_pkcs1_v15_verify_digest with a key object. */
+GSEC_API GSEC_Result gsec_rsa_public_key_pkcs1_v15_verify_digest(
+    const GSEC_RsaPublicKey * key, uint32_t hash, const void * digest,
+    size_t digest_len, const void * sig, size_t sig_len);
+
+/** ::gsec_rsa_pss_verify_digest with a key object. */
+GSEC_API GSEC_Result gsec_rsa_public_key_pss_verify_digest(
+    const GSEC_RsaPublicKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * digest, size_t digest_len, const void * sig, size_t sig_len,
+    size_t salt_len);
+
 /** ::gsec_rsa_pkcs1_v15_encrypt with a key object. */
 GSEC_API GSEC_Result gsec_rsa_public_key_pkcs1_v15_encrypt(
     const GSEC_RsaPublicKey * key, const void * msg, size_t msg_len,
@@ -654,6 +747,22 @@ GSEC_API GSEC_Result gsec_rsa_private_key_pss_sign(
 GSEC_API GSEC_Result gsec_rsa_private_key_pss_sign_random(
     const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
     const void * msg, size_t msg_len, void * sig, size_t sig_len);
+
+/** ::gsec_rsa_private_pkcs1_v15_sign_digest with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign_digest(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, const void * digest,
+    size_t digest_len, void * sig, size_t sig_len);
+
+/** ::gsec_rsa_private_pss_sign_digest with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pss_sign_digest(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * digest, size_t digest_len, void * sig, size_t sig_len,
+    const void * salt, size_t salt_len);
+
+/** ::gsec_rsa_private_pss_sign_digest_random with a key object. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pss_sign_digest_random(
+    const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
+    const void * digest, size_t digest_len, void * sig, size_t sig_len);
 
 /** ::gsec_rsa_pkcs1_v15_decrypt with a key object. */
 GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(

@@ -355,6 +355,28 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
   measure(stack, p + "key pss sign_random", [&]() {
     return gsec_rsa_private_key_pss_sign_random(key, h, h, "sample", 6,
         out.data(), out.size()); });
+  const Bytes digest(32, 0x5a);
+  measure(stack, p + "key pkcs1 sign_digest", [&]() {
+    return gsec_rsa_private_key_pkcs1_v15_sign_digest(key, h, digest.data(),
+        digest.size(), out.data(), out.size()); });
+  measure(stack, p + "key pss sign_digest", [&]() {
+    return gsec_rsa_private_key_pss_sign_digest(key, h, h, digest.data(),
+        digest.size(), out.data(), out.size(), salt, sizeof salt); });
+  measure(stack, p + "key pss sign_digest_random", [&]() {
+    return gsec_rsa_private_key_pss_sign_digest_random(key, h, h,
+        digest.data(), digest.size(), out.data(), out.size()); });
+  measure(stack, p + "pkcs1 sign_digest", [&]() {
+    return gsec_rsa_private_pkcs1_v15_sign_digest(h, n.data(), n.size(),
+        e.data(), e.size(), d.data(), d.size(), digest.data(), digest.size(),
+        out.data(), out.size()); });
+  measure(stack, p + "pss sign_digest", [&]() {
+    return gsec_rsa_private_pss_sign_digest(h, h, n.data(), n.size(),
+        e.data(), e.size(), d.data(), d.size(), digest.data(), digest.size(),
+        out.data(), out.size(), salt, sizeof salt); });
+  measure(stack, p + "pss sign_digest_random", [&]() {
+    return gsec_rsa_private_pss_sign_digest_random(h, h, n.data(), n.size(),
+        e.data(), e.size(), d.data(), d.size(), digest.data(), digest.size(),
+        out.data(), out.size()); });
   measure(stack, p + "key decrypt", [&]() {
     return gsec_rsa_private_key_pkcs1_v15_decrypt(key, pkcs1.data(),
         pkcs1.size(), out.data(), out.size(), &len); });

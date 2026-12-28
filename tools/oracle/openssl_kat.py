@@ -1815,6 +1815,45 @@ def diff_rsa_keys():
                     "-rawin", "-digest", hash_name, "-sigfile", sig_path,
                     "-pkeyopt", "rsa_padding_mode:pss",
                     "-pkeyopt", "rsa_pss_saltlen:32")
+            # The digest forms, against OpenSSL handed the same digest.
+            digest = hashlib.new(hash_name, b"sample").digest()
+            digest_path = os.path.join(scratch, "digest")
+            with open(digest_path, "wb") as handle:
+                handle.write(digest)
+            n_hex, e_hex, d_hex = numbers[0], numbers[1], numbers[2]
+            for got in (
+                    library(binary, "key-sign-pkcs1-digest", hash_name,
+                            *numbers, digest.hex()),
+                    library(binary, "sign-pkcs1-digest", hash_name, n_hex,
+                            e_hex, d_hex, digest.hex())):
+                if bytes.fromhex(got) != openssl(
+                        "pkeyutl", "-sign", "-inkey", key, "-in", digest_path,
+                        "-pkeyopt", "digest:" + hash_name):
+                    sys.stderr.write("rsa-%s PKCS#1 digest signature differs\n"
+                                     % bits)
+                    return 1
+            library(binary, "pkcs1-digest", hash_name, n_hex, e_hex,
+                    digest.hex(), want.hex())
+            for got in (
+                    library(binary, "key-sign-pss-digest", hash_name, hash_name,
+                            "11" * 32, *numbers, digest.hex()),
+                    library(binary, "sign-pss-digest", hash_name, hash_name,
+                            "11" * 32, n_hex, e_hex, d_hex, digest.hex())):
+                with open(sig_path, "wb") as handle:
+                    handle.write(bytes.fromhex(got))
+                openssl("pkeyutl", "-verify", "-inkey", key, "-in",
+                        digest_path, "-sigfile", sig_path,
+                        "-pkeyopt", "digest:" + hash_name,
+                        "-pkeyopt", "rsa_padding_mode:pss",
+                        "-pkeyopt", "rsa_pss_saltlen:32")
+            theirs = openssl(
+                "pkeyutl", "-sign", "-inkey", key, "-in", digest_path,
+                "-pkeyopt", "digest:" + hash_name,
+                "-pkeyopt", "rsa_padding_mode:pss",
+                "-pkeyopt", "rsa_pss_saltlen:32")
+            library(binary, "pss-digest", hash_name, hash_name, "32", n_hex,
+                    e_hex, digest.hex(), theirs.hex())
+            print("rsa-key %s digest sign verify" % bits)
             for mode, options in (
                     ("oaep", ["-pkeyopt", "rsa_padding_mode:oaep",
                               "-pkeyopt", "rsa_oaep_md:" + hash_name,

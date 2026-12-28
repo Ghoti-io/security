@@ -211,13 +211,32 @@
   GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_decrypt_fixed)
 #define gsec_rsa_pkcs1_v15_encrypt GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_encrypt)
 #define gsec_rsa_pkcs1_v15_verify GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_verify)
+#define gsec_rsa_pkcs1_v15_verify_digest                                       \
+  GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_verify_digest)
+#define gsec_rsa_private_key_pkcs1_v15_sign_digest                             \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_sign_digest)
+#define gsec_rsa_private_key_pss_sign_digest                                   \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pss_sign_digest)
+#define gsec_rsa_private_key_pss_sign_digest_random                            \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pss_sign_digest_random)
 #define gsec_rsa_private_pkcs1_v15_sign GHOTIIO_SECURITY(gsec_rsa_private_pkcs1_v15_sign)
+#define gsec_rsa_private_pkcs1_v15_sign_digest                                 \
+  GHOTIIO_SECURITY(gsec_rsa_private_pkcs1_v15_sign_digest)
 #define gsec_rsa_private_pss_sign GHOTIIO_SECURITY(gsec_rsa_private_pss_sign)
+#define gsec_rsa_private_pss_sign_digest                                       \
+  GHOTIIO_SECURITY(gsec_rsa_private_pss_sign_digest)
+#define gsec_rsa_private_pss_sign_digest_random                                \
+  GHOTIIO_SECURITY(gsec_rsa_private_pss_sign_digest_random)
 #define gsec_rsa_private_pss_sign_random                                       \
   GHOTIIO_SECURITY(gsec_rsa_private_pss_sign_random)
 #define gsec_rsa_pss_verify GHOTIIO_SECURITY(gsec_rsa_pss_verify)
+#define gsec_rsa_pss_verify_digest GHOTIIO_SECURITY(gsec_rsa_pss_verify_digest)
 #define gsec_rsa_public_key_new GHOTIIO_SECURITY(gsec_rsa_public_key_new)
 #define gsec_rsa_public_key_free GHOTIIO_SECURITY(gsec_rsa_public_key_free)
+#define gsec_rsa_public_key_pkcs1_v15_verify_digest                            \
+  GHOTIIO_SECURITY(gsec_rsa_public_key_pkcs1_v15_verify_digest)
+#define gsec_rsa_public_key_pss_verify_digest                                  \
+  GHOTIIO_SECURITY(gsec_rsa_public_key_pss_verify_digest)
 #define gsec_rsa_public_key_size GHOTIIO_SECURITY(gsec_rsa_public_key_size)
 #define gsec_rsa_public_key_pkcs1_v15_verify                                   \
   GHOTIIO_SECURITY(gsec_rsa_public_key_pkcs1_v15_verify)

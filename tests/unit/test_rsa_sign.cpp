@@ -12,6 +12,12 @@
 
 #include "test_helpers.h"
 
+#include <ghoti.io/security/md5.h>
+#include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha256.h>
+#include <ghoti.io/security/sha384.h>
+#include <ghoti.io/security/sha512.h>
+
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -272,6 +278,281 @@ TEST(RsaSign, KnownAnswersAreThePrivateExponent) {
     EXPECT_EQ(again, sig);
   }
   EXPECT_EQ(refused, 2u);
+}
+
+namespace {
+
+struct HashInfo {
+  uint32_t id;
+  size_t len;
+};
+
+const HashInfo kHashes[] = {{GSEC_RSA_MD5, 16}, {GSEC_RSA_SHA1, 20},
+    {GSEC_RSA_SHA256, 32}, {GSEC_RSA_SHA384, 48}, {GSEC_RSA_SHA512, 64}};
+
+std::vector<unsigned char> digest_of(uint32_t id,
+    const std::vector<unsigned char> & msg) {
+  unsigned char out[64] = {0};
+  GSEC_Result made = GSEC_ERR_INVALID;
+  size_t len = 0;
+  switch (id) {
+  case GSEC_RSA_MD5:
+    made = gsec_md5(bytes(msg), msg.size(), out);
+    len = 16;
+    break;
+  case GSEC_RSA_SHA1:
+    made = gsec_sha1(bytes(msg), msg.size(), out);
+    len = 20;
+    break;
+  case GSEC_RSA_SHA256:
+    made = gsec_sha256(bytes(msg), msg.size(), out);
+    len = 32;
+    break;
+  case GSEC_RSA_SHA384:
+    made = gsec_sha384(bytes(msg), msg.size(), out);
+    len = 48;
+    break;
+  default:
+    made = gsec_sha512(bytes(msg), msg.size(), out);
+    len = 64;
+    break;
+  }
+  EXPECT_EQ(made, GSEC_OK);
+  return std::vector<unsigned char>(out, out + len);
+}
+
+/* A generated 2048-bit key: room for every digest and salt. */
+struct Keys {
+  std::vector<unsigned char> buf;
+  GSEC_RsaPrivateParts parts;
+  GSEC_RsaPrivateKey * priv = nullptr;
+  GSEC_RsaPublicKey * pub = nullptr;
+
+  Keys() {
+    buf.resize(GSEC_RSA_PRIVATE_KEY_EXPORT_MAX);
+    EXPECT_EQ(gsec_rsa_keygen(2048, nullptr, 0, &priv), GSEC_OK);
+    EXPECT_EQ(gsec_rsa_private_key_export(priv, buf.data(), buf.size(),
+                  &parts),
+        GSEC_OK);
+    EXPECT_EQ(gsec_rsa_public_key_new(parts.n, parts.n_len, parts.e,
+                  parts.e_len, &pub),
+        GSEC_OK);
+  }
+  ~Keys() {
+    gsec_rsa_private_key_free(priv);
+    gsec_rsa_public_key_free(pub);
+  }
+};
+
+}  /* namespace */
+
+/* Every digest form, against its message form, for every hash it takes. */
+TEST(RsaDigest, GivesTheSameResultAsTheMessageForm) {
+  Keys k;
+  ASSERT_NE(k.priv, nullptr);
+  const GSEC_RsaPrivateParts & p = k.parts;
+  const std::vector<unsigned char> msg = {'a', 'b', 'c', 'd'};
+  const size_t len = p.n_len;
+  std::vector<unsigned char> want(len);
+  std::vector<unsigned char> got(len);
+  const unsigned char salt[20] = {5, 4, 3, 2, 1};
+
+  for (const HashInfo & h : kHashes) {
+    SCOPED_TRACE(h.id);
+    const std::vector<unsigned char> dig = digest_of(h.id, msg);
+    ASSERT_EQ(dig.size(), h.len);
+    const bool signs = h.id != GSEC_RSA_MD5 && h.id != GSEC_RSA_SHA1;
+    const GSEC_Result expected = signs ? GSEC_OK : GSEC_ERR_UNSUPPORTED;
+
+    /* PKCS#1 v1.5: signing is deterministic, so the bytes are compared. */
+    EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(k.priv, h.id, msg.data(),
+                  msg.size(), want.data(), len),
+        expected);
+    std::memset(got.data(), 0xa5, len);
+    EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(k.priv, h.id,
+                  dig.data(), dig.size(), got.data(), len),
+        expected);
+    EXPECT_EQ(got, want);
+    std::memset(got.data(), 0xa5, len);
+    EXPECT_EQ(gsec_rsa_private_pkcs1_v15_sign_digest(h.id, p.n, p.n_len, p.e,
+                  p.e_len, p.d, p.d_len, dig.data(), dig.size(), got.data(),
+                  len),
+        expected);
+    EXPECT_EQ(got, want);
+    if (signs) {
+      /* PSS with the caller's salt is deterministic too. */
+      ASSERT_EQ(gsec_rsa_private_key_pss_sign(k.priv, h.id, h.id, msg.data(),
+                    msg.size(), want.data(), len, salt, sizeof salt),
+          GSEC_OK);
+      ASSERT_EQ(gsec_rsa_private_key_pss_sign_digest(k.priv, h.id, h.id,
+                    dig.data(), dig.size(), got.data(), len, salt,
+                    sizeof salt),
+          GSEC_OK);
+      EXPECT_EQ(got, want);
+      ASSERT_EQ(gsec_rsa_private_pss_sign_digest(h.id, h.id, p.n, p.n_len,
+                    p.e, p.e_len, p.d, p.d_len, dig.data(), dig.size(),
+                    got.data(), len, salt, sizeof salt),
+          GSEC_OK);
+      EXPECT_EQ(got, want);
+      /* A random salt is as long as the digest, and both verifiers take it. */
+      for (int one_shot = 0; one_shot < 2; one_shot++) {
+        const GSEC_Result made = one_shot
+            ? gsec_rsa_private_pss_sign_digest_random(h.id, h.id, p.n,
+                  p.n_len, p.e, p.e_len, p.d, p.d_len, dig.data(), dig.size(),
+                  got.data(), len)
+            : gsec_rsa_private_key_pss_sign_digest_random(k.priv, h.id, h.id,
+                  dig.data(), dig.size(), got.data(), len);
+        ASSERT_EQ(made, GSEC_OK);
+        EXPECT_EQ(gsec_rsa_public_key_pss_verify(k.pub, h.id, h.id,
+                      msg.data(), msg.size(), got.data(), len, h.len),
+            GSEC_OK);
+        EXPECT_EQ(gsec_rsa_public_key_pss_verify_digest(k.pub, h.id, h.id,
+                      dig.data(), dig.size(), got.data(), len, h.len),
+            GSEC_OK);
+        EXPECT_EQ(gsec_rsa_pss_verify_digest(h.id, h.id, p.n, p.n_len, p.e,
+                      p.e_len, dig.data(), dig.size(), got.data(), len, h.len),
+            GSEC_OK);
+      }
+      ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_sign(k.priv, h.id, msg.data(),
+                    msg.size(), want.data(), len),
+          GSEC_OK);
+      EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify_digest(k.pub, h.id,
+                    dig.data(), dig.size(), want.data(), len),
+          GSEC_OK);
+      EXPECT_EQ(gsec_rsa_pkcs1_v15_verify_digest(h.id, p.n, p.n_len, p.e,
+                    p.e_len, dig.data(), dig.size(), want.data(), len),
+          GSEC_OK);
+      std::vector<unsigned char> other = dig;
+      other[0] ^= 1u;
+      EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify_digest(k.pub, h.id,
+                    other.data(), other.size(), want.data(), len),
+          GSEC_ERR_MISMATCH);
+    }
+  }
+}
+
+/* An old MD5 or SHA-1 signature, and one by a key shorter than 2048 bits,
+ * verifies through the digest form as through the message form. */
+TEST(RsaDigest, VerifiesTheSignaturesTheMessageFormVerifies) {
+  std::string error;
+  std::vector<Case> cases;
+  ASSERT_TRUE(parse_file(load_file(), &cases, &error)) << error;
+  size_t short_keys = 0;
+  size_t old_hashes = 0;
+  for (const Case & item : cases) {
+    SCOPED_TRACE(item.name);
+    const std::vector<unsigned char> dig = digest_of(item.hash, item.msg);
+    const GSEC_Result result = item.pss
+        ? gsec_rsa_pss_verify_digest(item.hash, item.mgf, item.n.data(),
+              item.n.size(), item.e.data(), item.e.size(), dig.data(),
+              dig.size(), item.sig.data(), item.sig.size(), item.salt.size())
+        : gsec_rsa_pkcs1_v15_verify_digest(item.hash, item.n.data(),
+              item.n.size(), item.e.data(), item.e.size(), dig.data(),
+              dig.size(), item.sig.data(), item.sig.size());
+    EXPECT_EQ(result, GSEC_OK);
+    short_keys += item.n.size() < 256u;
+    old_hashes += item.hash == GSEC_RSA_MD5 || item.hash == GSEC_RSA_SHA1;
+  }
+  EXPECT_GT(short_keys, 0u);
+  EXPECT_GT(old_hashes, 0u);
+}
+
+TEST(RsaDigest, RefusesADigestOfTheWrongLength) {
+  Keys k;
+  ASSERT_NE(k.priv, nullptr);
+  const GSEC_RsaPrivateParts & p = k.parts;
+  const size_t len = p.n_len;
+  const std::vector<unsigned char> digest(65, 0x11);
+  std::vector<unsigned char> sig(len);
+  const std::vector<unsigned char> zero(len);
+
+  for (const HashInfo & h : kHashes) {
+    if (h.id == GSEC_RSA_MD5 || h.id == GSEC_RSA_SHA1) {
+      continue;
+    }
+    SCOPED_TRACE(h.id);
+    for (size_t wrong : {size_t{0}, h.len - 1u, h.len + 1u}) {
+      SCOPED_TRACE(wrong);
+      std::memset(sig.data(), 0xa5, len);
+      EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(k.priv, h.id,
+                    digest.data(), wrong, sig.data(), len),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(sig, zero);
+      std::memset(sig.data(), 0xa5, len);
+      EXPECT_EQ(gsec_rsa_private_pkcs1_v15_sign_digest(h.id, p.n, p.n_len,
+                    p.e, p.e_len, p.d, p.d_len, digest.data(), wrong,
+                    sig.data(), len),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(sig, zero);
+      EXPECT_EQ(gsec_rsa_private_key_pss_sign_digest(k.priv, h.id, h.id,
+                    digest.data(), wrong, sig.data(), len, nullptr, 0),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_private_pss_sign_digest(h.id, h.id, p.n, p.n_len,
+                    p.e, p.e_len, p.d, p.d_len, digest.data(), wrong,
+                    sig.data(), len, nullptr, 0),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_private_key_pss_sign_digest_random(k.priv, h.id,
+                    h.id, digest.data(), wrong, sig.data(), len),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_private_pss_sign_digest_random(h.id, h.id, p.n,
+                    p.n_len, p.e, p.e_len, p.d, p.d_len, digest.data(), wrong,
+                    sig.data(), len),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify_digest(k.pub, h.id,
+                    digest.data(), wrong, sig.data(), len),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_pkcs1_v15_verify_digest(h.id, p.n, p.n_len, p.e,
+                    p.e_len, digest.data(), wrong, sig.data(), len),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_public_key_pss_verify_digest(k.pub, h.id, h.id,
+                    digest.data(), wrong, sig.data(), len, 0),
+          GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_pss_verify_digest(h.id, h.id, p.n, p.n_len, p.e,
+                    p.e_len, digest.data(), wrong, sig.data(), len, 0),
+          GSEC_ERR_INVALID);
+    }
+    /* No digest at all, at any length, and an unknown hash. */
+    std::memset(sig.data(), 0xa5, len);
+    EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(k.priv, h.id,
+                  nullptr, 0, sig.data(), len),
+        GSEC_ERR_INVALID);
+    EXPECT_EQ(sig[0], 0xa5);
+    EXPECT_EQ(gsec_rsa_pkcs1_v15_verify_digest(h.id, p.n, p.n_len, p.e,
+                  p.e_len, nullptr, h.len, sig.data(), len),
+        GSEC_ERR_INVALID);
+  }
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(k.priv, 99,
+                digest.data(), 32, sig.data(), len),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_pkcs1_v15_verify_digest(99, p.n, p.n_len, p.e, p.e_len,
+                digest.data(), 32, sig.data(), len),
+      GSEC_ERR_INVALID);
+  /* A null key object. */
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(nullptr,
+                GSEC_RSA_SHA256, digest.data(), 32, sig.data(), len),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_rsa_public_key_pkcs1_v15_verify_digest(nullptr,
+                GSEC_RSA_SHA256, digest.data(), 32, sig.data(), len),
+      GSEC_ERR_INVALID);
+}
+
+/* The digest may sit where the signature goes. */
+TEST(RsaDigest, TheDigestMayAliasTheSignature) {
+  Keys k;
+  ASSERT_NE(k.priv, nullptr);
+  const size_t len = k.parts.n_len;
+  const std::vector<unsigned char> digest(32, 0x5c);
+  std::vector<unsigned char> want(len);
+  ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(k.priv,
+                GSEC_RSA_SHA256, digest.data(), digest.size(), want.data(),
+                len),
+      GSEC_OK);
+  std::vector<unsigned char> buf(len);
+  std::memcpy(buf.data(), digest.data(), digest.size());
+  EXPECT_EQ(gsec_rsa_private_key_pkcs1_v15_sign_digest(k.priv,
+                GSEC_RSA_SHA256, buf.data(), digest.size(), buf.data(), len),
+      GSEC_OK);
+  EXPECT_EQ(buf, want);
 }
 
 TEST(RsaSign, PssRefusesACollidingMessageHash) {

@@ -30,7 +30,9 @@
  * `rsa_verify sign-pss <hash> <mgf> <hexsalt|-> <hexn> <hexe> <hexd>
  * <hexmsg|->`, and the signature is hex on stdout. hash and mgf are md5,
  * sha1, sha256, sha384, or sha512. `key-sign-pkcs1` and `key-sign-pss` sign
- * with a key object made from n, e, d, p, q, dP, dQ and qInv. A modulus or signature past 520 bytes,
+ * with a key object made from n, e, d, p, q, dP, dQ and qInv. Any of these
+ * words with `-digest` after it takes the digest of the message, in hex, where
+ * the message goes. A modulus or signature past 520 bytes,
  * and a message past 1 MiB, exit 1 and print nothing. Bad hex exits 2.
  */
 
@@ -199,7 +201,7 @@ static int load_key(char ** argv, GSEC_RsaPrivateKey ** key) {
 
 /* `key-sign-pkcs1 <hash> n e d p q dp dq qinv msg` and `key-sign-pss <hash>
  * <mgf> <hexsalt|-> n e d p q dp dq qinv msg`. */
-static int key_sign(int argc, char ** argv, int pss) {
+static int key_sign(int argc, char ** argv, int pss, int digest) {
   unsigned char sig[GSEC_RSA_MODULUS_MAX];
   unsigned char saltbuf[520];
   unsigned char * message = NULL;
@@ -232,9 +234,15 @@ static int key_sign(int argc, char ** argv, int pss) {
     return rc;
   }
   k = gsec_rsa_private_key_size(key);
-  if (pss) {
+  if (pss && digest) {
+    result = gsec_rsa_private_key_pss_sign_digest(key, hash, mgf, message, mn,
+        sig, k, saltn == 0 ? NULL : saltbuf, saltn);
+  } else if (pss) {
     result = gsec_rsa_private_key_pss_sign(key, hash, mgf, message, mn, sig, k,
         saltn == 0 ? NULL : saltbuf, saltn);
+  } else if (digest) {
+    result = gsec_rsa_private_key_pkcs1_v15_sign_digest(key, hash, message, mn,
+        sig, k);
   } else {
     result = gsec_rsa_private_key_pkcs1_v15_sign(key, hash, message, mn, sig,
         k);
@@ -268,6 +276,7 @@ int main(int argc, char ** argv) {
   unsigned long salt = 0;
   int rc;
   int pss;
+  int digest;
   int sign_pkcs;
   int sign_pss;
   GSEC_Result result;
@@ -278,11 +287,18 @@ int main(int argc, char ** argv) {
         "usage: rsa_verify pkcs1|sign-pkcs1 ... | rsa_verify pss|sign-pss ...\n");
     return 2;
   }
+  /* A mode ending in -digest takes the digest of the message where the others
+   * take the message. */
+  digest = strlen(argv[1]) > 7u &&
+      strcmp(argv[1] + strlen(argv[1]) - 7u, "-digest") == 0;
+  if (digest) {
+    argv[1][strlen(argv[1]) - 7u] = '\0';
+  }
   if (strcmp(argv[1], "key-sign-pkcs1") == 0) {
-    return key_sign(argc, argv, 0);
+    return key_sign(argc, argv, 0, digest);
   }
   if (strcmp(argv[1], "key-sign-pss") == 0) {
-    return key_sign(argc, argv, 1);
+    return key_sign(argc, argv, 1, digest);
   }
   sign_pkcs = strcmp(argv[1], "sign-pkcs1") == 0;
   sign_pss = strcmp(argv[1], "sign-pss") == 0;
@@ -332,9 +348,15 @@ int main(int argc, char ** argv) {
       return rc;
     }
     drop_zeros(nbuf, &nn);
-    if (sign_pss) {
+    if (sign_pss && digest) {
+      result = gsec_rsa_private_pss_sign_digest(hash, mgf, nbuf, nn, ebuf, en,
+          dbuf, dn, message, mn, sbuf, nn, saltn == 0 ? NULL : saltbuf, saltn);
+    } else if (sign_pss) {
       result = gsec_rsa_private_pss_sign(hash, mgf, nbuf, nn, ebuf, en, dbuf,
           dn, message, mn, sbuf, nn, saltn == 0 ? NULL : saltbuf, saltn);
+    } else if (digest) {
+      result = gsec_rsa_private_pkcs1_v15_sign_digest(hash, nbuf, nn, ebuf, en,
+          dbuf, dn, message, mn, sbuf, nn);
     } else {
       result = gsec_rsa_private_pkcs1_v15_sign(hash, nbuf, nn, ebuf, en, dbuf,
           dn, message, mn, sbuf, nn);
@@ -383,8 +405,11 @@ int main(int argc, char ** argv) {
       free(message);
       return rc;
     }
-    result = gsec_rsa_pss_verify(hash, mgf, nbuf, nn, ebuf, en, message, mn,
-        sbuf, sn, (size_t)salt);
+    result = digest
+        ? gsec_rsa_pss_verify_digest(hash, mgf, nbuf, nn, ebuf, en, message,
+              mn, sbuf, sn, (size_t)salt)
+        : gsec_rsa_pss_verify(hash, mgf, nbuf, nn, ebuf, en, message, mn, sbuf,
+              sn, (size_t)salt);
   } else {
     if (argc != 7 || !hash_id(argv[2], &hash)) {
       return 2;
@@ -407,8 +432,11 @@ int main(int argc, char ** argv) {
       free(message);
       return rc;
     }
-    result = gsec_rsa_pkcs1_v15_verify(hash, nbuf, nn, ebuf, en, message, mn,
-        sbuf, sn);
+    result = digest
+        ? gsec_rsa_pkcs1_v15_verify_digest(hash, nbuf, nn, ebuf, en, message,
+              mn, sbuf, sn)
+        : gsec_rsa_pkcs1_v15_verify(hash, nbuf, nn, ebuf, en, message, mn,
+              sbuf, sn);
   }
   gsec_wipe(nbuf, sizeof nbuf);
   gsec_wipe(ebuf, sizeof ebuf);

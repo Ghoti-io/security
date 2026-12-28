@@ -41,6 +41,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The digest length of a hash id and the DigestInfo that goes before one.
+ * ::GSEC_ERR_INVALID for an id that is not a hash. */
+GSEC_Result rsa_digest_info(uint32_t id, size_t * hlen,
+    const unsigned char ** prefix, size_t * prefix_len);
+
+/* The digest a signature is over. When @p hashed is set, data is that digest
+ * and n must be the id's digest length, else ::GSEC_ERR_INVALID; otherwise data
+ * is the message and is hashed. out is written only on ::GSEC_OK. */
+GSEC_Result rsa_take_digest(uint32_t id, const void * data, size_t n,
+    int hashed, unsigned char out[GSEC_SHA512_DIGEST_LEN], size_t * hlen,
+    const unsigned char ** prefix, size_t * prefix_len);
+
 GSEC_Result rsa_hash_one(uint32_t id, const void * data, size_t n,
     unsigned char out[GSEC_SHA512_DIGEST_LEN], size_t * hlen,
     const unsigned char ** prefix, size_t * prefix_len);

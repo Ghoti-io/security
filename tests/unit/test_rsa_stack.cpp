@@ -234,6 +234,10 @@ enum What {
   kDecryptFixedOneShot,
   kDecryptOaepOneShot,
   kExport,
+  kSignPkcs1Digest,
+  kSignPssDigest,
+  kSignOneShotDigest,
+  kSignPssOneShotDigest,
   kCalls
 };
 
@@ -252,6 +256,7 @@ void one_call(void * arg) {
   Call * c = static_cast<Call *>(arg);
   const Key & k = *c->k;
   static const char message[] = "sample";
+  static const unsigned char digest[GSEC_SHA256_DIGEST_LEN] = {9, 8, 7};
   unsigned char * out = c->out->data();
   size_t len = 0;
   switch (c->what) {
@@ -272,6 +277,25 @@ void one_call(void * arg) {
   case kSignPkcs1:
     c->result = gsec_rsa_private_key_pkcs1_v15_sign(c->made, GSEC_RSA_SHA256,
         message, 6, out, k.n.size());
+    break;
+  case kSignPkcs1Digest:
+    c->result = gsec_rsa_private_key_pkcs1_v15_sign_digest(c->made,
+        GSEC_RSA_SHA256, digest, sizeof digest, out, k.n.size());
+    break;
+  case kSignPssDigest:
+    c->result = gsec_rsa_private_key_pss_sign_digest_random(c->made,
+        GSEC_RSA_SHA256, GSEC_RSA_SHA256, digest, sizeof digest, out,
+        k.n.size());
+    break;
+  case kSignOneShotDigest:
+    c->result = gsec_rsa_private_pkcs1_v15_sign_digest(GSEC_RSA_SHA256,
+        k.n.data(), k.n.size(), k.e.data(), k.e.size(), k.d.data(),
+        k.d.size(), digest, sizeof digest, out, k.n.size());
+    break;
+  case kSignPssOneShotDigest:
+    c->result = gsec_rsa_private_pss_sign_digest_random(GSEC_RSA_SHA256,
+        GSEC_RSA_SHA256, k.n.data(), k.n.size(), k.e.data(), k.e.size(),
+        k.d.data(), k.d.size(), digest, sizeof digest, out, k.n.size());
     break;
   case kSignPss:
     c->result = gsec_rsa_private_key_pss_sign_random(c->made, GSEC_RSA_SHA256,
@@ -456,7 +480,7 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
        * signature, taken back from it, or the ciphertext. */
       Bytes m = *call.cipher;
       if (what == kSignPkcs1 || what == kSignPss || what == kSignOneShot ||
-          what == kSignPssOneShot) {
+          what == kSignPssOneShot || what >= kSignPkcs1Digest) {
         bn s, back;
         ASSERT_EQ(bn_from_be(&s, out.data(), out.size()), 1);
         bn_modexp(&back, &s, made->pub.e, made->pub.e_len, &made->pub.n);
