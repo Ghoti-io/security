@@ -62,6 +62,9 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
       "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25",
       "v26", "v27", "v28", "v29", "v30", "v31");
 #endif
+  /* Every register the statement writes is named. Left out, x18 is one the
+   * compiler may keep a value in across it: with -fstack-protector-all Clang
+   * kept the stack guard there, and the function then aborted as overrun. */
   __asm__ __volatile__(XZR(0) XZR(1) XZR(2) XZR(3) XZR(4) XZR(5) XZR(6) XZR(7)
           XZR(8) XZR(9) XZR(10) XZR(11) XZR(12) XZR(13) XZR(14) XZR(15) XZR(16)
               XZR(17)
@@ -70,7 +73,12 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
 #endif
                       ::
                           : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
-      "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
+      "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17"
+#if defined(GSEC_CLEAR_X18)
+      ,
+      "x18"
+#endif
+  );
 }
 
 #else

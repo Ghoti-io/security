@@ -350,6 +350,9 @@ library with `-DGSEC_KEEP_X18`.
   own to wipe, and its own code may leave either in a register.
 - A function of an embedder's that the library calls, an allocator for one,
   may save registers while a call is running.
+- Built with `-fstack-protector-all` and no optimization, a public function's
+  own epilogue reloads the stack guard into one register after the clear. That
+  is the guard and nothing of the call.
 
 The register clear costs a few dozen instructions for each call that handles a
 secret. The larger cost on a small input is the stack clear. In 32-bit code on

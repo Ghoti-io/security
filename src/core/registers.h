@@ -38,13 +38,25 @@
 #define GSEC_OUT_OF_LINE
 #endif
 
+/* The clear and the function that ends a public call with it take no stack
+ * protector, whose epilogue would load the guard into registers just zeroed.
+ * Neither has a buffer to overrun. */
+#if defined(__has_attribute)
+#if __has_attribute(no_stack_protector)
+#define GSEC_NO_PROTECTOR __attribute__((no_stack_protector))
+#endif
+#endif
+#if !defined(GSEC_NO_PROTECTOR)
+#define GSEC_NO_PROTECTOR
+#endif
+
 /** Zero every register that a function may destroy: what a callee must
  *  preserve holds its caller's value again by the time it returns, and every
  *  other register may still hold what the call computed. In a file of its own,
  *  so that no caller can see into it: a compiler must then assume that every
  *  register a call may destroy is destroyed. documentation/design.md says what
  *  this does not reach. */
-void registers_clear(void);
+GSEC_NO_PROTECTOR void registers_clear(void);
 
 /** registers_clear(), then @p result. A public function that only forwards to
  *  its body ends `return registers_clear_then(body(...));`. With optimization
@@ -53,6 +65,6 @@ void registers_clear(void);
  *  that its frame is gone before the clear and does not stop the jump. On
  *  32-bit Arm and SPARC V9 it is written in assembly, and does part or all of
  *  the clearing itself. */
-GSEC_Result registers_clear_then(GSEC_Result result);
+GSEC_NO_PROTECTOR GSEC_Result registers_clear_then(GSEC_Result result);
 
 #endif /* GHOTI_IO_GSEC_CORE_REGISTERS_H */

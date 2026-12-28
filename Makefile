@@ -1262,6 +1262,10 @@ ifeq ($(OS_NAME), Linux)
 			"$$(sed -n 's/^registers: //p' $$dir/registers.log)"; \
 	done; \
 	level=O2; \
+	$(call registers_run,-protector,-fstack-protector-all); \
+	[ $$status -eq 0 ] && ! grep -q SKIPPED $$dir/registers.log \
+		|| { cat $$dir/registers.log; printf 'check-registers: registers not cleared, or not checked, with %s at -%s -fstack-protector-all\n' $$cc $$level >&2; exit 1; }; \
+	printf 'check-registers: cleared with %s at -%s -fstack-protector-all\n' $$cc $$level; \
 	$(call registers_run,-unclear,-DGSEC_NO_REGISTER_CLEAR); \
 	failed=$$(grep -c '^\[  FAILED  \] Registers\.[A-Za-z0-9]* ([0-9]* ms)' $$dir/registers.log); \
 	[ $$status -ne 0 ] && [ $$failed -eq $(REGISTER_TESTS) ] \
