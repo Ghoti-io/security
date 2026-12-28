@@ -30,8 +30,8 @@
 
 /* Each is deeper than anything a secret operation on its curve reaches below
  * the public function, by a kilobyte or more: check-burn-depth measures it on
- * the host, and check-burn-depth-arm on 32-bit Arm, whose frames are deeper,
- * as are those of s390x and PowerPC. */
+ * the host, and check-burn-depth-cross on every other target. 32-bit Arm,
+ * s390x and PowerPC have deeper frames and figures of their own. */
 #if defined(__thumb__) && !defined(__thumb2__)
 #define P256_BURN_BYTES 14336u
 #define P384_BURN_BYTES 17408u
@@ -69,6 +69,16 @@
 #define CURVE25519_BURN_BYTES 8448u
 #else
 #define CURVE25519_BURN_BYTES 8192u
+#endif
+
+/* For check-burn-depth-cross, to see its checks fail. */
+#ifdef GSEC_CURVE_CLEAR_BYTES
+#undef P256_BURN_BYTES
+#undef P384_BURN_BYTES
+#undef P521_BURN_BYTES
+#define P256_BURN_BYTES GSEC_CURVE_CLEAR_BYTES
+#define P384_BURN_BYTES GSEC_CURVE_CLEAR_BYTES
+#define P521_BURN_BYTES GSEC_CURVE_CLEAR_BYTES
 #endif
 
 void p256_burn(void) {

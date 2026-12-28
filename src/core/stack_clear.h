@@ -90,10 +90,12 @@ static inline int stack_clear_buffers(
 #define stack_clear_mac_update_then(buffers, call) \
   ((buffers) ? stack_clear_buffered_then(call) : stack_clear_mac_then(call))
 #else
+/* The helper is named where the compiler still counts a use and never calls
+ * it: named only in sizeof, Clang warns that it is not needed. */
 #define stack_clear_hash_update_then(buffers, call) \
-  ((void)sizeof(buffers), stack_clear_hash_then(call))
+  ((void)(0 && (buffers)), stack_clear_hash_then(call))
 #define stack_clear_mac_update_then(buffers, call) \
-  ((void)sizeof(buffers), stack_clear_mac_then(call))
+  ((void)(0 && (buffers)), stack_clear_mac_then(call))
 #endif
 
 #endif /* GHOTI_IO_GSEC_CORE_STACK_CLEAR_H */

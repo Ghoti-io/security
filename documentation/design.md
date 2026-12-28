@@ -135,9 +135,29 @@ and Clang on x86-64 and GCC on arm64 at `-O0` to `-O3`, `-Og` and `-Os`,
 including a few hundred bytes of the measuring caller.
 `make check-burn-depth` prints the figure for each call.
 
+Some targets' frames are deeper, and their clears are larger. These are the
+clears that differ by target, in KiB, apart from the curves', given below:
+
+| Target | ML-KEM | ML-DSA | RSA private | SHA, MD5 | HMAC, HKDF, PBKDF2 | ChaCha20 | DES, RC2, RC4 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| x86-64, arm64, RISC-V, 32-bit PowerPC | 10 | 5 | 24 | 3 | 5 | 2.5 | 2 |
+| 32-bit x86, 32-bit Arm, 32-bit Windows | 11 | 5 | 24 | 3 | 5 | 2.5 | 2 |
+| 64-bit Windows | 11 | 5 | 24 | 3 | 5 | 2.5 | 2.25 |
+| s390x | 10.25 | 5 | 24.25 | 3.5 | 5.75 | 2.5 | 3.25 |
+| 64-bit PowerPC, big-endian | 11 | 5 | 25 | 3.25 | 5.25 | 2.5 | 3 |
+| 64-bit PowerPC, little-endian | 10.5 | 5 | 24.75 | 3.25 | 5 | 2.5 | 2.75 |
+| SPARC V9 | 10.5 | 5.25 | 24.75 | 4 | 6 | 3 | 3.5 |
+
+A caller needs a kilobyte or two more than the clear. On SPARC V9 it needs
+about 6 KB more still: every clear also zeroes the register windows, in 5,456
+bytes of frames below its own, because a function that has returned leaves what
+it held in its window until the window is written to the stack, which may be
+anywhere. So no public call that handles a secret needs less than 8 KB there,
+and a private-key call on the NIST curves needs about 17 KB.
+
 For the elliptic curves each public private-key function, and the public key of
 a private key, ends by clearing below itself: 10,752 bytes for P-256, P-384 and
-P-521, and 8,192 for X25519 and Ed25519. That is more than a kilobyte over the
+P-521, and 8,192 for X25519 and Ed25519 (8,448 on SPARC V9). That is more than a kilobyte over the
 most a call reaches under either compiler at `-O0` to `-O3`, `-Og` and `-Os`, on
 x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest. So a private-key
 call needs about **11 KB** on the NIST curves and **9 KB** on X25519 and
@@ -173,9 +193,9 @@ skipped.
 A figure read from one compiler's `-fstack-usage` went stale without anything
 saying so.
 
-32-bit Arm frames are larger than the ones above, and in Thumb-1 code (armv5te
+32-bit Arm frames are deeper on the curves too, and in Thumb-1 code (armv5te
 or armv6 with `-mthumb`) GCC with optimization builds frames for P-384 and
-P-521 signing several times those of any other target. So the clears there are
+P-521 signing that are the deepest of any target. So the clears there are
 their own, and a caller needs more:
 
 | Calls, on 32-bit Arm | Cleared | A caller needs about |
@@ -185,19 +205,25 @@ their own, and a caller needs more:
 | P-521 in Thumb-1 code | 35 KiB | 36 KB |
 | ML-KEM | 11 KiB | 12 KB |
 
-`make check-burn-depth-arm` holds them: for the hard-float and soft-float
-targets `check-cross-build` builds, each in Arm and Thumb state, with GCC and
-Clang at each of the six levels, it runs the depth test and every stack residue
-scan under qemu (or natively), and then shows the depth test failing with a
-clear cut short. It needs cutil and gtest built for those targets, so it is not
-part of `make test`; `tools/check-burn-depth-arm.py` says what to set. Before
-it, no 32-bit Arm depth had been measured, and ECDSA signing on the NIST curves
-went past its clear, by as much as 23 KB, and left part of a nonce's inverse on
-the stack.
+`make check-burn-depth-cross` holds every target's clears: for each target
+`check-cross-build` builds, both MinGW targets among them, with GCC and Clang
+at each of the six levels, with `-funroll-loops`, and with
+`-fstack-protector-all` at `-O0` and `-O2`, it runs the depth test and every
+stack residue scan under qemu or Wine (or natively), and then shows both
+failing with the clears cut short. It needs cutil and gtest built for those
+targets, so it is not part of `make test`; `tools/check-burn-depth-cross.py`
+says what to set. Before it, no depth outside x86-64 and arm64 had been
+measured, and ECDSA signing on the NIST curves went past its clear on 32-bit
+Arm, s390x and PowerPC, leaving part of a nonce's inverse on the stack.
 
-What it cannot see: a processor's own behaviour under qemu where it was not run
-natively; a C library other than glibc, whose routines run below these frames;
-a compiler or option not tried; and a signal frame written during a call.
+Clang emits no stack probes for 32-bit Arm. A frame larger than the guard
+page, as these clears are, can there step past the guard of a stack that is too
+small for it, so give a thread at least the figures above.
+
+What it cannot see: a processor's own behaviour under qemu or Wine where it was
+not run natively; a C library other than glibc (and, on Windows, any but the
+one Wine provides), whose routines run below these frames; macOS and MSVC; a
+compiler or option not tried; and a signal frame written during a call.
 
 The other calls that handle a secret (the hashes, HMAC, HKDF, PBKDF2,
 scrypt, Argon2, bcrypt, AES in every mode, ChaCha20-Poly1305, DES, RC2, RC4)
@@ -221,8 +247,9 @@ On 32-bit Arm, a hash or HMAC update whose bytes do not fill the block clears
 the clear is most of what such a call costs there. Which clear is chosen from
 the lengths alone, which are public. The block is compressed out of line so
 that its schedule is not part of the frame of a call that does not compress;
-the deepest such call used 320 bytes below the public function (GCC at `-O0`),
-and the clear keeps the same 1,024 bytes past it that every other one does.
+the clear keeps the same 1,024 bytes past the deepest such call that every other
+one does, so `check-burn-depth` fails a build in which one uses more than 512
+bytes below the public function.
 `check-burn-depth` also builds that choice on the host
 (`-DGSEC_SHALLOW_UPDATE`) and requires a call that completes a block to clear
 its family's depth.
@@ -323,7 +350,7 @@ not of this shape. What is zeroed:
 | RISC-V | t0 to t6 and a0 to a7 (to a5 and t2 in the embedded profile), ft0 to ft11 and fa0 to fa7 in a build with floating-point registers, and, on Linux where the processor has the vector extension, v0 to v31. |
 | PowerPC | r0, r3 to r12, the count register, f0 to f13, and, on Linux where the processor has them, v0 to v19, the VSX registers over f0 to f13, and the second doubleword of those over f14 to f31. |
 | s390x | r0 to r5, f0 to f7, and, on Linux where the processor has the vector facility, v0 to v7, v16 to v31 and the unpreserved half of v8 to v15. |
-| SPARC V9 | g1 to g5, o1 to o5 and every floating-point register; o0 carries the result. g6 and g7 belong to the system. Not the register windows below the caller's. |
+| SPARC V9 | g1 to g5, o1 to o5 and every floating-point register; o0 carries the result. g6 and g7 belong to the system. The register windows below the caller's are zeroed too. |
 | Anything else, MSVC included | **Nothing.** |
 
 The table is for GCC and Clang. Apart from the last row, each target's clear is
@@ -358,7 +385,10 @@ and under a shadow call stack the program then crashes.
   the guard's address or a copy of the result, and nothing of the call.
 
 The register clear costs a few dozen instructions for each call that handles a
-secret. The larger cost on a small input is the stack clear. In 32-bit code on
+secret. On SPARC V9 it also takes thirty-one register windows in turn, so that
+no window holds what a returned function left in it, and on a processor with
+eight windows most of those are a trap to the operating system each way. The
+stack clear does the same there, so a call pays for that twice. The larger cost on a small input is the stack clear. In 32-bit code on
 an arm64 host, built by GCC 16.2.0 at `-O2`, a one-byte `gsec_sha256_update`
 takes 237 ns, of which all but 57 is the stack clear, and a one-byte
 HMAC-SHA-256 update 246 ns; with their families' 3 KiB and 5 KiB they took 393

@@ -385,11 +385,16 @@ $(OBJ_DIR)/tests/%.o: tests/unit/%.cpp $(FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(INCLUDE) -Itests -DGSEC_TEST_DATA=\"$(TEST_DATA)\" -c $< -MMD -MP -MF $(@:.o=.d) -o $@
 
+# Built ahead of the tests, which link the archive. check-burn-depth-cross
+# empties it on Windows: its probe build leaves a symbol for the test to define,
+# which a DLL cannot.
+TEST_AFTER ?= $(APP_DIR)/$(TARGET)
+
 define test-executable-rule
 TEST_OBJ_$1 := $(OBJ_DIR)/tests/$(basename $(notdir $1)).o
 
 $(APP_DIR)/$2$(EXE_EXTENSION): $$(TEST_OBJ_$1) $(TEST_HELPER_OBJ) \
-		$(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
+		$(APP_DIR)/$(STATIC_TARGET) | $(TEST_AFTER)
 	@mkdir -p $$(@D)
 	$(CXX) $(CXXFLAGS) -o $$@ $$(TEST_OBJ_$1) $(TEST_HELPER_OBJ) $(LDFLAGS) $(TEST_LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS) $(TESTFLAGS)
 endef
@@ -404,7 +409,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-burn-depth-arm check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-burn-depth-cross check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1174,22 +1179,22 @@ ifeq ($(OS_NAME), Linux)
 			$(call burn_depth_run,,,*,8); \
 		done; \
 	else \
-		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build a gtest program against cutil here, so 32-bit x86 frames are NOT measured (32-bit Arm: make check-burn-depth-arm)\n' '$(CC)'; \
+		printf 'check-burn-depth: SKIPPED the 32-bit build: %s -m32 cannot build a gtest program against cutil here, so 32-bit x86 frames are NOT measured (make check-burn-depth-cross CROSS_TARGETS=i686 measures them)\n' '$(CC)'; \
 	fi ;; \
 	esac
 else
 	@printf 'check-burn-depth: skipped (Linux only)\n'
 endif
 
-# The same two questions on 32-bit Arm, whose frames none of the above measures
-# unless the build itself is for it: every Arm target check-cross-build builds,
-# cross-compiled and run under qemu (or natively). It needs cutil and gtest
-# built for those targets, so like check-registers-cross it is not one of
-# TEST_GATES; tools/check-burn-depth-arm.py says what to set.
-ARM_TARGETS ?= all
-ARM_FILTER ?= *
-check-burn-depth-arm: ## Fail when a clear is too shallow on a 32-bit Arm target
-	@python3 tools/check-burn-depth-arm.py ./build/$(BUILD)-burn-arm '$(ARM_TARGETS)' '$(CROSS_COMPILERS)' '$(BURN_LEVELS)' '$(CROSS_JOBS)' '$(ARM_FILTER)' '$(STACK_SCAN_TESTS)'
+# The same two questions on every target check-cross-build builds, whose frames
+# are not the host's: cross-compiled and run under qemu or wine. It needs cutil
+# and gtest built for those targets, so like check-registers-cross it is not one
+# of TEST_GATES; tools/check-burn-depth-cross.py says what to set.
+BURN_CROSS_LEVELS ?= $(BURN_LEVELS) O3-unroll O0-protector O2-protector
+BURN_CROSS_FILTER ?= *
+BURN_CROSS_SCANS ?= $(STACK_SCAN_TESTS) testStack_scan
+check-burn-depth-cross: ## Fail when a clear is too shallow on any target the library claims
+	@python3 tools/check-burn-depth-cross.py ./build/$(BUILD)-burn-cross '$(CC)' '$(CROSS_TARGETS)' '$(CROSS_COMPILERS)' '$(BURN_CROSS_LEVELS)' '$(CROSS_JOBS)' '$(BURN_CROSS_FILTER)' '$(BURN_CROSS_SCANS)' $(if $(PREFIX),PREFIX='$(PREFIX)')
 
 # The scan of what the symmetric calls leave has to fail against a library that
 # clears no stack, or its passing means nothing. `make test` runs it against
