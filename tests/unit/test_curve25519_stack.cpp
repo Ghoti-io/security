@@ -54,7 +54,7 @@
 #endif
 #endif
 
-#if !defined(_WIN32) && !defined(GSEC_UNDER_ASAN)
+#if !defined(GSEC_UNDER_ASAN)
 
 #include "stack_scan.h"
 
@@ -199,7 +199,7 @@ TEST(Curve25519Stack, NoSecretIsLeftOnTheStack) {
 #else
 
 TEST(Curve25519Stack, NoSecretIsLeftOnTheStack) {
-  GTEST_SKIP() << "needs a pthread stack the test owns";
+  GTEST_SKIP() << "needs a stack the test can read";
 }
 
 #endif

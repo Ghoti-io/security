@@ -50,7 +50,7 @@ extern "C" {
 #include <unistd.h>
 #endif
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 #include "stack_scan.h"
 #endif
 
@@ -843,7 +843,7 @@ TEST(Slhdsa, AGeneratorFailureWipesEveryOutput) {
 
 /* ---- the stack ----------------------------------------------------------- */
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 
 namespace {
 
@@ -1105,10 +1105,25 @@ TEST(Slhdsa, ASecretCallClearsTheStackBelowIt) {
       Residue r{&s, &key, call};
       stack.run(one_call, &r);
       ASSERT_TRUE(r.ok);
+      Bytes left(stack.data(), stack.data() + stack.top());
+#if defined(__sparc__) && defined(__arch64__)
+      /* registers_clear_then zeroes the register windows after the clear, in
+       * frames that lie in the cleared bytes, and each holds its caller's
+       * frame pointer: an address in this stack, less the 2047 of the bias.
+       * Such a word is not something the call left. */
+      const uint64_t bottom = reinterpret_cast<uintptr_t>(stack.data());
+      for (size_t at = (8 - bottom % 8) % 8; at + 8 <= left.size(); at += 8) {
+        uint64_t word;
+        std::memcpy(&word, left.data() + at, 8);
+        if (word + 2047 >= bottom && word + 2047 <= bottom + left.size()) {
+          std::memset(left.data() + at, 0, 8);
+        }
+      }
+#endif
       size_t longest = 0;
       size_t run = 0;
       for (size_t at = stack.deepest(); at < stack.top(); at++) {
-        run = stack.data()[at] == 0 ? run + 1 : 0;
+        run = left[at] == 0 ? run + 1 : 0;
         longest = std::max(longest, run);
       }
       EXPECT_GE(longest, size_t{12288});
@@ -1117,11 +1132,11 @@ TEST(Slhdsa, ASecretCallClearsTheStackBelowIt) {
 }
 #else
 TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves "
       "locals off the stack";
 }
 TEST(Slhdsa, ASecretCallClearsTheStackBelowIt) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves "
       "locals off the stack";
 }
 #endif

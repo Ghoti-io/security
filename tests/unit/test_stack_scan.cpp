@@ -27,7 +27,7 @@
 
 #include <gtest/gtest.h>
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 
 #include "stack_scan.h"
 
@@ -56,7 +56,7 @@ TEST(StackScan, SeesWhatACallLeavesAtEveryDepth) {
 #else
 
 TEST(StackScan, SeesWhatACallLeavesAtEveryDepth) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves locals "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves locals "
       "off it";
 }
 

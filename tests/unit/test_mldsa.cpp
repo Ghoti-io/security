@@ -36,7 +36,7 @@ extern "C" {
 #include <unistd.h>
 #endif
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 #include "stack_scan.h"
 #endif
 
@@ -1044,7 +1044,7 @@ TEST(Mldsa, WorkingMemoryIsWipedFreedAndItsAbsenceReported) {
 
 /* ---- the stack ----------------------------------------------------------- */
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 
 namespace {
 
@@ -1161,7 +1161,7 @@ TEST(Mldsa, NoSecretIsLeftOnTheStack) {
 }
 #else
 TEST(Mldsa, NoSecretIsLeftOnTheStack) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves "
       "locals off the stack";
 }
 #endif

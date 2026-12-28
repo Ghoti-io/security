@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 
 #include "stack_scan.h"
 #include "symmetric_calls.h"
@@ -97,7 +97,7 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
     ASSERT_NE(got, GSEC_OK);
   }
   ASSERT_NE(g_reach, 0u) << "the call cleared nothing";
-  const uintptr_t base = reinterpret_cast<uintptr_t>(stack.data());
+  const uintptr_t base = stack.base();
   const size_t used = stack.top() - stack.deepest();
   const size_t cleared = base + stack.top() - g_reach;
   /* What the call needs of its caller's stack: its own frames, or a clear
@@ -461,7 +461,7 @@ DEPTH_TEST(Symmetric, symmetric(stack))
 #else
 
 TEST(BurnDepth, Curves) {
-  GTEST_SKIP() << "needs a pthread stack the test owns";
+  GTEST_SKIP() << "needs a stack the test can read: Linux or Windows";
 }
 
 #endif

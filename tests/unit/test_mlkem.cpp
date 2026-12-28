@@ -38,7 +38,7 @@ extern "C" {
 #include <unistd.h>
 #endif
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 #include "stack_scan.h"
 #endif
 
@@ -892,7 +892,6 @@ TEST_P(Mlkem, GeneratorFailureWipesEveryOutput) {
 }
 #else
 TEST_P(Mlkem, GeneratorFailureWipesEveryOutput) {
-  const Set & ps = GetParam();
   GTEST_SKIP() << "the generator is replaced through the Linux getrandom";
 }
 #endif
@@ -964,7 +963,7 @@ TEST_P(Mlkem, DecapsulationKeyIsReadModuloQ) {
       ss.data()), GSEC_ERR_CORRUPT);
 }
 
-#if !defined(_WIN32) && !defined(GSEC_TEST_ASAN)
+#if !defined(GSEC_TEST_ASAN)
 namespace {
 
 constexpr size_t kStack = 512 * 1024;
@@ -1020,13 +1019,22 @@ Bytes prf(const unsigned char s[32], unsigned char b, unsigned eta) {
 
 /* Outputs live off the painted stack, so a copy of a secret found on it is
  * residue. */
+unsigned char g_ek[MLKEM_MAX_EK_LEN];
+unsigned char g_dk[MLKEM_MAX_DK_LEN];
+unsigned char g_ct[MLKEM_MAX_CT_LEN];
+unsigned char g_key[kSs];
+
+/* The call alone: what it computed is compared in outputs_match, after the
+ * stack and the registers have been read. A comparison here reads words at a
+ * time, past the end of what it compares and into a neighbor, and leaves
+ * them in registers the scan reads on SPARC. */
 void one_call(void * arg) {
   Residue * r = static_cast<Residue *>(arg);
   const Set & ps = *r->ps;
-  static unsigned char ek[MLKEM_MAX_EK_LEN];
-  static unsigned char dk[MLKEM_MAX_DK_LEN];
-  static unsigned char ct[MLKEM_MAX_CT_LEN];
-  static unsigned char key[kSs];
+  unsigned char * ek = g_ek;
+  unsigned char * dk = g_dk;
+  unsigned char * ct = g_ct;
+  unsigned char * key = g_key;
   switch (r->call) {
   case 0:
     mlkem_keygen_internal(ps.p,
@@ -1050,20 +1058,32 @@ void one_call(void * arg) {
     /* The public calls draw the fixture's d || z and m, so the needles the
      * fixture gives are what these calls really held. */
     r->ok = supply(r->dz.data(), r->dz.size()) &&
-        ps.keygen(ek, dk) == GSEC_OK &&
-        std::equal(ek, ek + ps.ek, r->f->ek.begin());
+        ps.keygen(ek, dk) == GSEC_OK;
     break;
   case 5:
     r->ok = supply(r->f->m.data(), r->f->m.size()) &&
-        ps.encaps(r->f->ek.data(), ps.ek, ct, key) == GSEC_OK &&
-        std::equal(ct, ct + ps.ct, r->f->ct.begin());
+        ps.encaps(r->f->ek.data(), ps.ek, ct, key) == GSEC_OK;
     break;
   case 6:
     mlkem_decaps_internal(ps.p, r->f->dk.data(), r->f->ct.data(), key);
-    r->ok = std::equal(key, key + kSs, r->f->key.begin());
+    r->ok = true;
     break;
   default:
     break;
+  }
+}
+
+/* Whether a call that draws, or recovers, what the fixture holds gave it. */
+bool outputs_match(const Residue & r) {
+  switch (r.call) {
+  case 4:
+    return std::equal(g_ek, g_ek + r.ps->ek, r.f->ek.begin());
+  case 5:
+    return std::equal(g_ct, g_ct + r.ps->ct, r.f->ct.begin());
+  case 6:
+    return std::equal(g_key, g_key + kSs, r.f->key.begin());
+  default:
+    return true;
   }
 }
 
@@ -1197,6 +1217,7 @@ void scan_set(const Set & ps) {
     stack.run(one_call, &r);
     ASSERT_FALSE(::testing::Test::HasFatalFailure());
     ASSERT_TRUE(r.ok);
+    ASSERT_TRUE(outputs_match(r));
     /* The deepest bytes the call reached are its callees' frames, and they
      * hold what no needle names: return addresses, saved registers, spilled
      * temporaries, and at -O0 every scalar a loop kept, products of secret
@@ -1206,7 +1227,18 @@ void scan_set(const Set & ps) {
      * address and saved registers in the lowest few dozen bytes; the
      * kilobyte above those 128 must be zero, and it is not when the clear is
      * missing or does not reach as deep as the callees went. */
-    size_t from = std::min(stack.deepest() + size_t(128), stack.top());
+#if defined(__sparc__) && defined(__arch64__)
+    /* The clear zeroes the register windows last, in frames below its bytes,
+     * 5,456 of them, each with a frame pointer in it. */
+    constexpr size_t kBelow = 6144;
+#elif defined(__s390x__) || defined(__powerpc64__)
+    /* The frames of the clear's call to gsec_wipe are over a hundred bytes
+     * each here. */
+    constexpr size_t kBelow = 320;
+#else
+    constexpr size_t kBelow = 128;
+#endif
+    size_t from = std::min(stack.deepest() + kBelow, stack.top());
     size_t to = std::min(from + size_t(1024), stack.top());
     size_t residue = static_cast<size_t>(std::count_if(stack.data() + from,
         stack.data() + to, [](unsigned char c) { return c != 0; }));
@@ -1241,7 +1273,7 @@ TEST(MlkemStack, NoSecretIsLeftOnTheStack) {
 }
 #else
 TEST(MlkemStack, NoSecretIsLeftOnTheStack) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves "
       "locals off the stack";
 }
 #endif

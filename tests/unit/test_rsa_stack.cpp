@@ -46,7 +46,7 @@
 #endif
 #endif
 
-#if !defined(_WIN32) && !defined(GSEC_UNDER_ASAN)
+#if !defined(GSEC_UNDER_ASAN)
 
 #include <ghoti.io/security/hmac.h>
 #include <ghoti.io/security/sha256.h>
@@ -103,10 +103,32 @@ using gsectest::Needles;
 
 constexpr size_t kStack = 256 * 1024;
 /* The frames above the clear: the one that makes the call and the public
- * function's own. */
+ * function's own, which on s390x, 64-bit PowerPC and 64-bit Windows can pass
+ * 1 KiB. On SPARC V9
+ * registers_clear_then zeroes the register windows from the public function
+ * down, 5,456 bytes, after the clear, and each frame it takes there has a
+ * frame pointer in it, which is not zero. */
+#if defined(__sparc__) && defined(__arch64__)
+constexpr size_t kAbove = 6656;
+#elif defined(__s390x__)
+constexpr size_t kAbove = 1792;
+#elif defined(__powerpc64__) || defined(_WIN64)
+constexpr size_t kAbove = 1536;
+#else
 constexpr size_t kAbove = 1024;
+#endif
+#if defined(__sparc__) && defined(__arch64__)
+/* The clear zeroes the register windows last, in frames below its bytes, 5,456
+ * of them, each with a frame pointer in it, which is not zero. */
+constexpr size_t kBelow = 6144;
+#elif defined(__s390x__) || defined(__powerpc64__)
+/* The frames below it: those of the clear's own call to gsec_wipe, over a
+ * hundred bytes each here. */
+constexpr size_t kBelow = 320;
+#else
 /* The frames below it: those of the clear's own call to gsec_wipe. */
 constexpr size_t kBelow = 128;
+#endif
 
 struct Key {
   Bytes n, e, d, p, q, dp, dq, qinv;
@@ -559,7 +581,7 @@ TEST(RsaStack, NoSecretIsLeftOnTheStack) {
 #else
 
 TEST(RsaStack, NoSecretIsLeftOnTheStack) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves "
       "locals off the stack";
 }
 

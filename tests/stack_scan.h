@@ -23,6 +23,23 @@
  * itself and the call: the exit path runs in that, above the end of the scan.
  * test_stack_scan.cpp holds the scan to seeing bytes left at every depth.
  *
+ * SPARC holds a function's registers in a window, and the window of one that
+ * has returned keeps its values until another function takes it and, needing
+ * the room, has them written into its own frame, which may be a shallow one
+ * that no clear reaches. So there the call starts with the windows zeroed, as
+ * it starts with the stack painted, and what the windows hold when it returns
+ * is copied to the bottom of the buffer and scanned with the stack. Reading
+ * that many windows comes round to those of the live frames under the call,
+ * so the windows are read before the call too, and a word it did not change
+ * is not its leftover.
+ *
+ * Windows has no way to hand a thread its stack. There the thread paints the
+ * stack below the frame that makes the call, makes the call, and copies what
+ * is below that frame into the buffer before anything else runs there. One
+ * thread makes every call of a ScanStack, so that each finds its stack at the
+ * same addresses: with a thread for each, the addresses alternated, and a byte
+ * of a pointer into the stack read as a byte that depends on a secret.
+ *
  * Copyright 2026 by Corey Pennycuff
  */
 
@@ -35,13 +52,83 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(_WIN32)
+#include <windows.h>
+/* A macro for "struct", and a name the tests use. */
+#undef interface
+#else
 #include <pthread.h>
+#endif
 #include <string>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace gsectest {
+
+#if defined(__sparc__) && defined(__arch64__)
+/* One window more than the most that SPARC V9 has beyond the one in use. */
+constexpr size_t kWindows = 31;
+/* %l0-%l7, %o0-%o5 and %o7. */
+constexpr size_t kWindowWords = 15;
+
+#define GSEC_WINDOW_EACH(text) ".rept 31\n\t" text ".endr\n\t"
+
+/* The windows are written to the stack as more are taken than the processor
+ * has, each at its own frame. The passes below take theirs from a buffer of
+ * their own, so that nothing is written on the stack under test but the
+ * registers of the frames that are already live. %sp is biased by 2047 and the
+ * address it stands for is a multiple of 16. Both passes are part of the
+ * function that makes the call: a function of their own would have its window
+ * written where the call's frames were. */
+constexpr size_t kSideStack = 32 * 1024;
+
+__attribute__((always_inline)) inline uintptr_t windows_side_sp() {
+  static __thread unsigned char side[kSideStack] __attribute__((aligned(16)));
+  return reinterpret_cast<uintptr_t>(side + kSideStack - 512) - 2047;
+}
+
+#define GSEC_WINDOW_DOWN                                                       \
+  "sub %[sp], %%sp, %%g2\n\tsave %%sp, %%g2, %%sp\n\t"
+
+/* Zero every window but those of the live frames. */
+__attribute__((always_inline)) inline void windows_zero() {
+  __asm__ __volatile__(GSEC_WINDOW_DOWN
+      /* This one too, or the restores below would bring it back as it was. */
+      "clr %%l0\n\tclr %%l1\n\tclr %%l2\n\tclr %%l3\n\t"
+      "clr %%l4\n\tclr %%l5\n\tclr %%l6\n\tclr %%l7\n\t"
+      "clr %%o0\n\tclr %%o1\n\tclr %%o2\n\tclr %%o3\n\t"
+      "clr %%o4\n\tclr %%o5\n\tclr %%o7\n\t"
+      GSEC_WINDOW_EACH("save %%sp, -176, %%sp\n\t"
+          "clr %%l0\n\tclr %%l1\n\tclr %%l2\n\tclr %%l3\n\t"
+          "clr %%l4\n\tclr %%l5\n\tclr %%l6\n\tclr %%l7\n\t"
+          "clr %%o0\n\tclr %%o1\n\tclr %%o2\n\tclr %%o3\n\t"
+          "clr %%o4\n\tclr %%o5\n\tclr %%o7\n\t")
+      GSEC_WINDOW_EACH("restore\n\t") "restore\n\t"
+      :: [sp] "r"(windows_side_sp()) : "g2", "memory");
+}
+
+/* Copy what those windows hold to out, without writing them first. */
+__attribute__((always_inline)) inline void windows_read(uint64_t * out) {
+  register uint64_t * at __asm__("g1") = out;
+  __asm__ __volatile__(GSEC_WINDOW_DOWN
+      GSEC_WINDOW_EACH("save %%sp, -176, %%sp\n\t"
+          "stx %%l0, [%%g1 + 0]\n\tstx %%l1, [%%g1 + 8]\n\t"
+          "stx %%l2, [%%g1 + 16]\n\tstx %%l3, [%%g1 + 24]\n\t"
+          "stx %%l4, [%%g1 + 32]\n\tstx %%l5, [%%g1 + 40]\n\t"
+          "stx %%l6, [%%g1 + 48]\n\tstx %%l7, [%%g1 + 56]\n\t"
+          "stx %%o0, [%%g1 + 64]\n\tstx %%o1, [%%g1 + 72]\n\t"
+          "stx %%o2, [%%g1 + 80]\n\tstx %%o3, [%%g1 + 88]\n\t"
+          "stx %%o4, [%%g1 + 96]\n\tstx %%o5, [%%g1 + 104]\n\t"
+          "stx %%o7, [%%g1 + 112]\n\t"
+          "add %%g1, 120, %%g1\n\t")
+      GSEC_WINDOW_EACH("restore\n\t") "restore\n\t"
+      : "+r"(at) : [sp] "r"(windows_side_sp()) : "g2", "memory");
+}
+
+#undef GSEC_WINDOW_DOWN
+#undef GSEC_WINDOW_EACH
+#endif
 
 /** What a scan looks for: a name and the bytes. */
 using Needles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
@@ -78,18 +165,60 @@ inline void add_number(Needles & out, const std::string & what,
 
 class ScanStack {
  public:
+#if defined(_WIN32)
+  /* The copy is a little longer than what was painted: the painter's own
+   * frame is between that and the frame that makes the call. */
+  explicit ScanStack(size_t n) : mem_(n + kSlack), painted_(n) {}
+
+  ~ScanStack() {
+    if (thread_ != nullptr) {
+      entry_.fn = nullptr;
+      SetEvent(go_);
+      WaitForSingleObject(thread_, INFINITE);
+      CloseHandle(thread_);
+      CloseHandle(go_);
+      CloseHandle(done_);
+    }
+  }
+
+  ScanStack(const ScanStack &) = delete;
+  ScanStack & operator=(const ScanStack &) = delete;
+#else
   explicit ScanStack(size_t n) : mem_(n) {}
+#endif
 
   /** Paint the buffer, run fn(arg) alone on a thread that uses it as its
    *  stack, and wait for it. */
   void run(void (*fn)(void *), void * arg) {
     std::fill(mem_.begin(), mem_.end(), kPaint);
     fragments_.clear();
-    Entry entry{fn, arg, 0, 0};
-    pthread_attr_t attr;
-    pthread_t thread;
     top_ = 0;
     deepest_ = 0;
+#if defined(_WIN32)
+    if (thread_ == nullptr) {
+      go_ = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+      done_ = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+      ASSERT_NE(go_, nullptr);
+      ASSERT_NE(done_, nullptr);
+      thread_ = CreateThread(nullptr, painted_ + kExitRoom, start, this,
+          STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+      ASSERT_NE(thread_, nullptr);
+    }
+    entry_ = Entry{fn, arg, painted_, mem_.data(), mem_.size(), 0, 0};
+    ASSERT_TRUE(SetEvent(go_));
+    ASSERT_EQ(WaitForSingleObject(done_, INFINITE), WAIT_OBJECT_0);
+    const Entry entry = entry_;
+    ASSERT_GT(entry.frame, entry.low) << "the thread did not paint";
+    ASSERT_LE(entry.frame - entry.low, mem_.size())
+        << "the painter's frame is larger than the room kept for it";
+    base_ = entry.low;
+    top_ = entry.frame - entry.low;
+#else
+    Entry entry{};
+    entry.fn = fn;
+    entry.arg = arg;
+    pthread_attr_t attr;
+    pthread_t thread;
     ASSERT_EQ(pthread_attr_init(&attr), 0);
     ASSERT_EQ(pthread_attr_setstack(&attr, mem_.data(), mem_.size()), 0);
     ASSERT_EQ(pthread_create(&thread, &attr, start, &entry), 0);
@@ -98,6 +227,7 @@ class ScanStack {
     uintptr_t base = reinterpret_cast<uintptr_t>(mem_.data());
     ASSERT_GT(entry.frame, base) << "the thread did not use this stack";
     ASSERT_LT(entry.frame, base + mem_.size());
+    base_ = base;
     top_ = entry.frame - base;
     ASSERT_LE(top_, mem_.size() - kExitRoom)
         << "the compiler dropped the room for the thread's exit path";
@@ -106,11 +236,26 @@ class ScanStack {
     ASSERT_GE(entry.self, base + top_);
     ASSERT_LT(entry.self, base + mem_.size());
 #endif
+#endif
     while (deepest_ < top_ && mem_[deepest_] == kPaint) {
       deepest_++;
     }
     ASSERT_LT(deepest_, top_) << "the call did not run here";
+#if defined(__sparc__) && defined(__arch64__)
+    ASSERT_LE(sizeof entry.windows, deepest_)
+        << "no room below the call for its register windows";
+    for (size_t i = 0; i < kWindows * kWindowWords; i++) {
+      if (entry.windows[i] == entry.before[i]) {
+        entry.windows[i] = 0;
+      }
+    }
+    std::memcpy(mem_.data(), entry.windows, sizeof entry.windows);
+#endif
   }
+
+  /** The address the call's stack had at offset zero: data() itself, or on
+   *  Windows where the copy came from. */
+  uintptr_t base() const { return base_; }
 
   /** The offset of the lowest byte the call wrote. */
   size_t deepest() const { return deepest_; }
@@ -141,16 +286,79 @@ class ScanStack {
    * more than it has been seen to use. */
   static constexpr size_t kExitRoom = 32 * 1024;
 
+#if defined(_WIN32)
+  static constexpr size_t kSlack = 4096;
+
+  struct Entry {
+    void (*fn)(void *);
+    void * arg;
+    size_t painted;
+    unsigned char * copy;
+    size_t room;
+    uintptr_t frame;
+    uintptr_t low;
+  };
+
+  /* Its own frame, so it is gone, and the call's starts where it did, when
+   * the call is made. alloca touches each page on the way down. */
+  __attribute__((noinline)) static uintptr_t paint(size_t n) {
+    volatile unsigned char * p =
+        static_cast<volatile unsigned char *>(__builtin_alloca(n));
+    for (size_t i = 0; i < n; i++) {
+      p[i] = kPaint;
+    }
+    return reinterpret_cast<uintptr_t>(p);
+  }
+
+  __attribute__((noinline)) static void call(Entry * entry) {
+    entry->frame = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    entry->low = paint(entry->painted);
+    entry->fn(entry->arg);
+    /* Byte by byte and here: a call to copy it would write on it. */
+    const volatile unsigned char * from =
+        reinterpret_cast<const volatile unsigned char *>(entry->low);
+    size_t n = entry->frame - entry->low;
+    if (n > entry->room) {
+      return;
+    }
+    for (size_t i = 0; i < n; i++) {
+      entry->copy[i] = from[i];
+    }
+  }
+
+  static DWORD WINAPI start(void * p) {
+    ScanStack * stack = static_cast<ScanStack *>(p);
+    for (;;) {
+      if (WaitForSingleObject(stack->go_, INFINITE) != WAIT_OBJECT_0 ||
+          stack->entry_.fn == nullptr) {
+        return 0;
+      }
+      call(&stack->entry_);
+      SetEvent(stack->done_);
+    }
+  }
+#else
   struct Entry {
     void (*fn)(void *);
     void * arg;
     uintptr_t frame;
     uintptr_t self;
+#if defined(__sparc__) && defined(__arch64__)
+    uint64_t before[kWindows * kWindowWords];
+    uint64_t windows[kWindows * kWindowWords];
+#endif
   };
 
   __attribute__((noinline)) static void call(Entry * entry) {
     entry->frame = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+#if defined(__sparc__) && defined(__arch64__)
+    windows_zero();
+    windows_read(entry->before);
+#endif
     entry->fn(entry->arg);
+#if defined(__sparc__) && defined(__arch64__)
+    windows_read(entry->windows);
+#endif
     /* Not a tail call: fn's frames must be below the recorded one. */
     __asm__ __volatile__("" ::: "memory");
   }
@@ -163,11 +371,18 @@ class ScanStack {
      * arm64 otherwise kept only the byte that is used. */
     __asm__ __volatile__("" : : "r"(exit_room) : "memory");
     entry->self = (uintptr_t)pthread_self();
+#if defined(__sparc__) && defined(__arch64__)
+    /* So the frame that makes the call starts with its registers zeroed, and
+     * not with what a new thread was given of its parent's. */
+    windows_zero();
+#endif
     call(entry);
     /* Read after the call, so the room is still there while it runs. */
     (void)exit_room[0];
     return nullptr;
   }
+
+#endif
 
   static uint64_t word(const unsigned char * p) {
     uint64_t w;
@@ -179,6 +394,14 @@ class ScanStack {
   mutable std::unordered_set<uint64_t> fragments_;
   size_t top_ = 0;
   size_t deepest_ = 0;
+  uintptr_t base_ = 0;
+#if defined(_WIN32)
+  size_t painted_;
+  Entry entry_{};
+  HANDLE thread_ = nullptr;
+  HANDLE go_ = nullptr;
+  HANDLE done_ = nullptr;
+#endif
 };
 
 /** A call that leaves bytes on its stack: the control a scan is shown before

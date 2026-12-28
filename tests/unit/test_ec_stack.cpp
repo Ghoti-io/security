@@ -73,7 +73,7 @@ extern "C" {
 #endif
 #endif
 
-#if !defined(_WIN32) && !defined(GSEC_UNDER_ASAN)
+#if !defined(GSEC_UNDER_ASAN)
 
 #include "stack_scan.h"
 
@@ -439,7 +439,7 @@ TEST(EcStack, NoSecretIsLeftOnTheStack) {
 #else
 
 TEST(EcStack, NoSecretIsLeftOnTheStack) {
-  GTEST_SKIP() << "needs a pthread stack the test owns, and ASan moves "
+  GTEST_SKIP() << "needs a stack the test can read, and ASan moves "
       "locals off the stack";
 }
 
