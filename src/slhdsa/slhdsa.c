@@ -85,7 +85,7 @@ const SlhdsaParams * slhdsa_lookup(uint32_t set) {
 __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
-  GSEC_BURN_STACK(SCRUB_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_SLHDSA, SCRUB_BYTES));
 }
 
 /* ----------------------------------------------------------------------- */

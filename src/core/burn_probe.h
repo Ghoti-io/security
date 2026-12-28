@@ -45,6 +45,30 @@
 
 #include "registers.h"
 
+/* The families of stack clear, each with its own size. check-burn-depth-cross
+ * builds with GSEC_PLANT_SHALLOW set to one of them, which cuts that family's
+ * clear alone to 64 bytes, to see the test that holds it fail. */
+#define GSEC_CLEAR_HASH 1
+#define GSEC_CLEAR_MAC 2
+#define GSEC_CLEAR_AES 3
+#define GSEC_CLEAR_CHACHA 4
+#define GSEC_CLEAR_CIPHER 5
+#define GSEC_CLEAR_KDF 6
+#define GSEC_CLEAR_BCRYPT 7
+#define GSEC_CLEAR_BUFFERED 8
+#define GSEC_CLEAR_RSA_ENCRYPT 9
+#define GSEC_CLEAR_CURVES 10
+#define GSEC_CLEAR_CURVE25519 11
+#define GSEC_CLEAR_RSA 12
+#define GSEC_CLEAR_MLKEM 13
+#define GSEC_CLEAR_MLDSA 14
+#define GSEC_CLEAR_SLHDSA 15
+#ifndef GSEC_PLANT_SHALLOW
+#define GSEC_PLANT_SHALLOW 0
+#endif
+#define GSEC_CLEAR_SIZE(family, bytes) \
+  ((family) == GSEC_PLANT_SHALLOW ? 64u : (bytes))
+
 #if defined(GSEC_NO_STACK_CLEAR)
 
 /* Nothing is cleared. Only check-stack-clear builds this, to see the scan of

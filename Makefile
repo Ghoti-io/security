@@ -1194,7 +1194,7 @@ BURN_CROSS_LEVELS ?= $(BURN_LEVELS) O3-unroll O0-protector O2-protector
 BURN_CROSS_FILTER ?= *
 BURN_CROSS_SCANS ?= $(STACK_SCAN_TESTS) testStack_scan
 check-burn-depth-cross: ## Fail when a clear is too shallow on any target the library claims
-	@python3 tools/check-burn-depth-cross.py ./build/$(BUILD)-burn-cross '$(CC)' '$(CROSS_TARGETS)' '$(CROSS_COMPILERS)' '$(BURN_CROSS_LEVELS)' '$(CROSS_JOBS)' '$(BURN_CROSS_FILTER)' '$(BURN_CROSS_SCANS)' $(if $(PREFIX),PREFIX='$(PREFIX)')
+	@python3 tools/check-burn-depth-cross.py ./build/$(BUILD)-burn-cross '$(CC)' '$(CROSS_TARGETS)' '$(CROSS_COMPILERS)' '$(BURN_CROSS_LEVELS)' '$(CROSS_JOBS)' '$(BURN_CROSS_FILTER)' '$(BURN_CROSS_SCANS)' '$(STACK_SCAN_TESTS) testStack_scan' $(if $(PREFIX),PREFIX='$(PREFIX)')
 
 # The scan of what the symmetric calls leave has to fail against a library that
 # clears no stack, or its passing means nothing. `make test` runs it against

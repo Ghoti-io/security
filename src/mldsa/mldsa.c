@@ -87,7 +87,7 @@ const MldsaParams mldsa87_params = {
 __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
-  GSEC_BURN_STACK(SCRUB_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_MLDSA, SCRUB_BYTES));
 }
 
 /* A copy of secret bytes made out of line, so a spill the compiler makes for

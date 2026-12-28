@@ -209,12 +209,17 @@ their own, and a caller needs more:
 `check-cross-build` builds, both MinGW targets among them, with GCC and Clang
 at each of the six levels, with `-funroll-loops`, and with
 `-fstack-protector-all` at `-O0` and `-O2`, it runs the depth test and every
-stack residue scan under qemu or Wine (or natively), and then shows both
-failing with the clears cut short. It needs cutil and gtest built for those
-targets, so it is not part of `make test`; `tools/check-burn-depth-cross.py`
-says what to set. Before it, no depth outside x86-64 and arm64 had been
-measured, and ECDSA signing on the NIST curves went past its clear on 32-bit
-Arm, s390x and PowerPC, leaving part of a nonce's inverse on the stack.
+stack residue scan under qemu or Wine (or natively), and SLH-DSA's test that a
+call zeroes the stack below it. It then cuts each family of clear short on its
+own and requires that family's depth test to fail (the buffering updates'
+clear on 32-bit Arm, the only place it is used), and requires the
+elliptic-curve and SLH-DSA stack tests to fail likewise. A run narrowed to
+fewer targets, compilers, levels or tests reports itself as partial. It needs
+cutil and gtest built for those targets, so it is not part of `make test`;
+`tools/check-burn-depth-cross.py` says what to set. Before it, no depth
+outside x86-64 and arm64 had been measured, and ECDSA signing on the NIST
+curves went past its clear on 32-bit Arm, s390x and PowerPC, leaving part of a
+nonce's inverse on the stack.
 
 Clang emits no stack probes for 32-bit Arm. A frame larger than the guard
 page, as these clears are, can there step past the guard of a stack that is too

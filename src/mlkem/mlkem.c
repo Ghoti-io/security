@@ -145,7 +145,7 @@ const uint16_t mlkem_gammas[128] = {
 __attribute__((noinline))
 #endif
 static void scrub_stack(void) {
-  GSEC_BURN_STACK(MLKEM_SCRUB_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_MLKEM, MLKEM_SCRUB_BYTES));
 }
 
 /* r - q when r >= q, for r < 2q. */

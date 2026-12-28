@@ -68,52 +68,50 @@
 #define KDF_CLEAR_BYTES 13312u
 #define BCRYPT_CLEAR_BYTES 7168u
 #define RSA_ENCRYPT_CLEAR_BYTES 12288u
-/* Overridden only by check-burn-depth-cross, to see itself fail. */
-#ifndef GSEC_BUFFERED_CLEAR_BYTES
-#define GSEC_BUFFERED_CLEAR_BYTES 1536u
-#endif
+#define BUFFERED_CLEAR_BYTES 1536u
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_hash_then(GSEC_Result result) {
-  GSEC_BURN_STACK(HASH_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_HASH, HASH_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_mac_then(GSEC_Result result) {
-  GSEC_BURN_STACK(MAC_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_MAC, MAC_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_aes_then(GSEC_Result result) {
-  GSEC_BURN_STACK(AES_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_AES, AES_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_chacha_then(GSEC_Result result) {
-  GSEC_BURN_STACK(CHACHA_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_CHACHA, CHACHA_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_cipher_then(GSEC_Result result) {
-  GSEC_BURN_STACK(CIPHER_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_CIPHER, CIPHER_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_kdf_then(GSEC_Result result) {
-  GSEC_BURN_STACK(KDF_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_KDF, KDF_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_bcrypt_then(GSEC_Result result) {
-  GSEC_BURN_STACK(BCRYPT_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_BCRYPT, BCRYPT_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_buffered_then(GSEC_Result result) {
-  GSEC_BURN_STACK(GSEC_BUFFERED_CLEAR_BYTES);
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_BUFFERED, BUFFERED_CLEAR_BYTES));
   return result;
 }
 
 GSEC_OUT_OF_LINE GSEC_Result stack_clear_rsa_encrypt_then(GSEC_Result result) {
-  GSEC_BURN_STACK(RSA_ENCRYPT_CLEAR_BYTES);
+  GSEC_BURN_STACK(
+      GSEC_CLEAR_SIZE(GSEC_CLEAR_RSA_ENCRYPT, RSA_ENCRYPT_CLEAR_BYTES));
   return result;
 }

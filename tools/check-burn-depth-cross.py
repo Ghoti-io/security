@@ -8,9 +8,12 @@ differ from target to target by more than a factor of two. So for each target
 check-cross-build.py builds, with each compiler at each level, this builds the
 depth test (tests/unit/test_burn_depth.cpp, with GSEC_BURN_PROBE) and each of
 the stack residue scans, and runs them natively, under qemu or under wine.
-Then, on each target and with each compiler, it shows both kinds of check
-failing: the depth test with the curves' clears and the buffering updates'
-cut to 64 bytes, and the elliptic-curve scan with the curves' cut to 64 bytes.
+Then, on each target and with each compiler, it shows the checks failing: for
+each family of clear, one build with that family's clear alone cut to 64 bytes,
+in which the depth test of that family has to fail on its own calls, and the
+elliptic-curve and SLH-DSA stack tests with their clears cut the same way. The
+clear of a buffering update is a family only on 32-bit Arm, where alone it is
+used.
 
 Each foreign target needs a GCC C and C++ cross compiler, Clang if it is asked,
 a runner, and cutil and gtest built for its ABI behind pkg-config. The host's
@@ -29,10 +32,12 @@ make itself has to find a cutil before it runs anything, so PKG_CONFIG_PATH
 must name one: any of the targets' will do.
 
 Usage: check-burn-depth-cross.py BUILD_DIR TARGETS COMPILERS LEVELS JOBS
-       FILTER SCANS [MAKE-VARIABLE=VALUE...]
+       FILTER SCANS ALL-SCANS [MAKE-VARIABLE=VALUE...]
 
 FILTER is the depth test's, "*" for all of it. SCANS names the scan programs;
-"none" builds and runs only the depth test, which is not the gate.
+"none" builds and runs only the depth test. A run with fewer targets,
+compilers, levels, tests or scans than the whole gate says that it is partial
+and what it left out.
 """
 
 import concurrent.futures
@@ -63,9 +68,43 @@ LEVEL_FLAGS = {
 # The tests in test_burn_depth.cpp. Fewer passing under "*" is a failure.
 DEPTH_TESTS = 8
 
-# What the controls plant: the clears cut to 64 bytes.
-SHALLOW = "-DGSEC_CURVE_CLEAR_BYTES=64u -DGSEC_BUFFERED_CLEAR_BYTES=64u"
-SHALLOW_SCAN = "testEc_stack"
+# The whole gate, against which a run says what it left out.
+ALL_COMPILERS = ["gcc", "clang"]
+ALL_LEVELS = ["O0", "O1", "O2", "O3", "Og", "Os", "O3-unroll", "O0-protector",
+    "O2-protector"]
+
+# The controls: each family of clear, its number in src/core/burn_probe.h, the
+# depth tests that hold it, and the calls that each have to fail for the depth
+# when that family's clear alone is cut.
+FAMILIES = [
+    ("hash", 1, "Symmetric", [r"(sha|md5)"]),
+    ("mac", 2, "Symmetric", [r"(hmac|hkdf|pbkdf2)"]),
+    ("aes", 3, "Symmetric", [r"aes"]),
+    ("chacha", 4, "Symmetric", [r"chacha20"]),
+    ("cipher", 5, "Symmetric", [r"(des|rc2|rc4)"]),
+    ("kdf", 6, "Symmetric", [r"argon2", r"scrypt"]),
+    ("bcrypt", 7, "Symmetric", [r"bcrypt"]),
+    ("buffered", 8, "Symmetric", [r"(sha|md5)[^:]* update",
+        r"hmac update"]),
+    ("rsa-encrypt", 9, "Symmetric", [r"rsa"]),
+    ("curves", 10, "Curves", [r"p256", r"p384", r"p521"]),
+    ("curve25519", 11, "X25519:BurnDepth.Ed25519", [r"x25519", r"ed25519"]),
+    ("rsa", 12, "Rsa", [r"(balanced-2048|p-shorter)", r"rsa keygen"]),
+    ("mlkem", 13, "Mlkem", [r"mlkem"]),
+    ("mldsa", 14, "Mldsa", [r"mldsa"]),
+    ("slhdsa", 15, "Slhdsa", [r"slhdsa"]),
+]
+# The stack tests seen to fail too: program, the family cut, and what a failure
+# for it prints.
+SCAN_CONTROLS = [
+    ("testEc_stack", 10, r"left |secret left"),
+    ("testSlhdsa", 15, r"ASecretCallClearsTheStackBelowIt"),
+]
+
+# What a scan program runs: its residue tests, and SLH-DSA's test that a call
+# zeroes the stack below it, with the number of tests expected.
+SCAN_FILTER = {"testSlhdsa":
+    ("*LeftOnTheStack*:*ClearsTheStackBelowIt", 2)}
 
 QEMU = {"i686": "i386", "arm": "arm", "aarch64": "aarch64",
     "riscv64": "riscv64", "s390x": "s390x", "sparc64": "sparc64",
@@ -165,7 +204,7 @@ class Toolchain:
 
 
 def build_and_run(where, toolchain, label, level, wanted, scans, extra="",
-        depth=True):
+        depth=True, options=()):
     """(found, failures). `found` is what the depth test measured."""
     directory = where / label
     made_environment = toolchain.environment()
@@ -211,8 +250,10 @@ def build_and_run(where, toolchain, label, level, wanted, scans, extra="",
                 if wanted == "*":
                     expected = DEPTH_TESTS
             elif program != "testStack_scan":
-                command.append("--gtest_filter=*LeftOnTheStack*")
-                expected = 1
+                only, expected = SCAN_FILTER.get(program,
+                    ("*LeftOnTheStack*", 1))
+                command.append("--gtest_filter=" + only)
+            command += options
             ran = limited(command, run_environment)
             out = ran.stdout.replace("\r", "")
             log = tree / (program + ".log")
@@ -233,6 +274,12 @@ def build_and_run(where, toolchain, label, level, wanted, scans, extra="",
                 if line.startswith(("left ", "killed: "))
                 or "Which is:" in line or "the call used" in line
                 or "SKIPPED" in line or "secret left" in line]
+            count = int(passed.group(1)) if passed else None
+            if count == 0:
+                complaints.append("no test was run")
+            elif expected is not None and count not in (None, expected):
+                complaints.append("%d tests passed where %d are expected"
+                    % (count, expected))
             failures.append("%s fails (status %d, %s):\n    %s" % (program,
                 ran.returncode, log, "\n    ".join(complaints[:8])))
         if not failures:
@@ -241,21 +288,62 @@ def build_and_run(where, toolchain, label, level, wanted, scans, extra="",
     return found, failures
 
 
-def control(where, toolchain, label, scans):
-    """Why the planted shallow clears were not caught, or nothing."""
-    wrong = []
-    _, failures = build_and_run(where, toolchain, label + "-shallow", "O2",
-        "BurnDepth.Curves:BurnDepth.Symmetric", [], extra=SHALLOW)
-    if not any("the call used" in f for f in failures):
-        wrong.append("the depth test did not fail for the depth: %s"
-            % (failures or "it passed"))
-    if scans:
-        _, failures = build_and_run(where, toolchain, label + "-shallow-scan",
-            "O0", "*", [SHALLOW_SCAN], extra=SHALLOW, depth=False)
-        if not any("left " in f or "secret left" in f for f in failures):
-            wrong.append("%s did not find a secret: %s"
-                % (SHALLOW_SCAN, failures or "it passed"))
-    return wrong
+def plant(number):
+    return "-DGSEC_PLANT_SHALLOW=%d" % number
+
+
+def control_depth(where, toolchain, label, family):
+    """Why one family's clear, planted shallow, was not caught, or nothing."""
+    name, number, tests, calls = family
+    directory = where / ("%s-shallow-%s" % (label, name))
+    # SLH-DSA's test signs with every set; the first failure is enough.
+    options = ["--gtest_break_on_failure"] if name == "slhdsa" else []
+    shutil.rmtree(directory, ignore_errors=True)
+    _, failures = build_and_run(where, toolchain, directory.name, "O2",
+        "BurnDepth." + tests, [], extra=plant(number), options=options)
+    log = directory / "probe" / "testBurn_depth.log"
+    out = log.read_text(errors="replace") if log.exists() else ""
+    missed = [c for c in calls
+        if not re.search(r"^%s[^\n]*: the call used" % c, out, re.M)]
+    if missed:
+        return ["the depth test did not fail for the depth of %s: %s"
+            % (" or ".join(missed), failures or "it passed")]
+    shutil.rmtree(directory, ignore_errors=True)
+    return []
+
+
+def control_scan(where, toolchain, label, program, number, expected):
+    """Why a stack test did not fail for a clear planted shallow, or nothing."""
+    directory = where / ("%s-shallow-%s" % (label, program))
+    shutil.rmtree(directory, ignore_errors=True)
+    _, failures = build_and_run(where, toolchain, directory.name, "O0", "*",
+        [program], extra=plant(number), depth=False)
+    log = directory / "scan" / (program + ".log")
+    out = log.read_text(errors="replace") if log.exists() else ""
+    if not failures or not re.search(r"FAILED.*(%s)|^(%s)" % (expected,
+            expected), out, re.M):
+        return ["%s did not fail for it: %s"
+            % (program, failures or "it passed")]
+    shutil.rmtree(directory, ignore_errors=True)
+    return []
+
+
+def left_out(asked, compilers, levels, wanted, scans, every_scan):
+    """What a run that is not the whole gate did not do."""
+    missing = []
+    every_target = [t[0] for t in cross.TARGETS]
+    for what, got, every in (
+            ("targets", every_target if asked == ["all"] else asked,
+                every_target),
+            ("compilers", compilers, ALL_COMPILERS),
+            ("levels", levels, ALL_LEVELS),
+            ("stack tests", scans, every_scan)):
+        absent = [e for e in every if e not in got]
+        if absent:
+            missing.append("%s %s" % (what, " ".join(absent)))
+    if wanted != "*":
+        missing.append("depth tests outside %r" % wanted)
+    return missing
 
 
 def main():
@@ -266,7 +354,8 @@ def main():
     jobs = max(1, int(sys.argv[6]))
     wanted = sys.argv[7]
     scans = [] if sys.argv[8] == "none" else sys.argv[8].split()
-    make_variables = sys.argv[9:]
+    every_scan = sys.argv[9].split()
+    make_variables = sys.argv[10:]
     targets = [t for t in cross.TARGETS if asked == ["all"] or t[0] in asked]
     unknown = sorted(set(asked) - {t[0] for t in cross.TARGETS} - {"all"})
     if unknown or not targets or not compilers or not levels:
@@ -290,13 +379,23 @@ def main():
                     level, wanted, scans)] = "%s %s -%s" % (name, compiler,
                     level)
             label = "%s-%s" % (name, compiler)
-            futures[pool.submit(control, where, toolchain, label, scans)] = (
-                "%s %s control" % (name, compiler))
+            arm = (toolchain.triple or "").split("-")[0].startswith("arm")
+            for family in FAMILIES:
+                if family[0] == "buffered" and not arm:
+                    continue
+                futures[pool.submit(control_depth, where, toolchain, label,
+                    family)] = "%s %s %s control" % (name, compiler,
+                    family[0])
+            for program, number, expected in SCAN_CONTROLS:
+                if program in scans:
+                    futures[pool.submit(control_scan, where, toolchain,
+                        label, program, number, expected)] = (
+                        "%s %s %s control" % (name, compiler, program))
         for future in concurrent.futures.as_completed(futures):
             label, result = futures[future], future.result()
             if label.endswith("control"):
                 failures, found = result, {}
-                good = "planted shallow clears are found"
+                good = "the planted shallow clear is found"
             else:
                 found, failures = result
                 good = "%s calls within their clears, the closest with %s " \
@@ -312,10 +411,16 @@ def main():
             else:
                 print("check-burn-depth-cross: %s: %s" % (label, good))
             sys.stdout.flush()
-    print("check-burn-depth-cross: %d of %d configurations and controls pass%s"
-        % (len(futures) - failed, len(futures),
-        "" if scans else " (no residue scan was run: this is not the gate)"))
-    return 1 if failed else 0
+    passed = len(futures) - failed
+    missing = left_out(asked, compilers, levels, wanted, scans, every_scan)
+    if missing:
+        print("check-burn-depth-cross: PARTIAL RUN, NOT THE GATE: %d of %d "
+            "of what was run passed. Not run: %s." % (passed, len(futures),
+            "; ".join(missing)))
+    else:
+        print("check-burn-depth-cross: %d of %d configurations and controls "
+            "pass" % (passed, len(futures)))
+    return 1 if failed or not futures else 0
 
 
 if __name__ == "__main__":
