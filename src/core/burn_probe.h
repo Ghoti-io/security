@@ -95,7 +95,10 @@ void gsec_burn_record(uintptr_t reach);
  * seen to be a byte of AES-CTR output on 32-bit MinGW. So it is zeroed first,
  * and the bytes are taken with alloca, which makes the call after that: an
  * array, or an alloca of a size the compiler knows (Clang), would have it made
- * on entry, before anything here runs. */
+ * on entry, before anything here runs. Between the two the compiler may still
+ * use ECX itself (GCC at -O0 has put the size in it). Nothing in the language
+ * stops it putting something else there; the residue scans, for the builds
+ * they are run on, are what would show it. */
 #define GSEC_BURN_STACK(bytes) \
   do { \
     volatile size_t size = (bytes); \

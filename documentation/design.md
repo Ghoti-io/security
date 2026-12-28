@@ -221,11 +221,12 @@ outside x86-64 and arm64 had been measured, and ECDSA signing on the NIST
 curves went past its clear on 32-bit Arm, s390x and PowerPC, leaving part of a
 nonce's inverse on the stack.
 
-Clang emits no stack probes for 32-bit Arm. A frame larger than the guard
-page, as these clears are, can there step past the guard of a stack that is too
-small for it, so give a thread at least the figures above.
+Clang emits no stack probes for 32-bit Arm, 32-bit PowerPC or SPARC V9, even
+with `-fstack-clash-protection`. A frame larger than the guard page, as these
+clears are, can there step past the guard of a stack that is too small for
+it, so give a thread at least the figures above.
 
-What it cannot see: a processor's own behaviour under qemu or Wine where it was
+What it cannot see: a processor's own behavior under qemu or Wine where it was
 not run natively; a C library other than glibc (and, on Windows, any but the
 one Wine provides), whose routines run below these frames; macOS and MSVC; a
 compiler or option not tried; and a signal frame written during a call.
