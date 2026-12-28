@@ -206,6 +206,12 @@ endif
 endif
 
 CFLAGS := $(BASE_CFLAGS) $(HARDEN_CFLAGS) $(EXTRA_CFLAGS)
+# A build that reserves x18, or keeps a shadow call stack in it, must not have
+# it zeroed. GCC defines nothing that says so of either, so
+# src/core/registers_a64.c is told.
+ifneq ($(filter -ffixed-x18,$(CC) $(CFLAGS))$(findstring shadow-call-stack,$(CC) $(CFLAGS)),)
+CFLAGS += -DGSEC_KEEP_X18
+endif
 ifeq ($(OS_NAME), Windows)
 CFLAGS += -DGSEC_STATIC
 CXXFLAGS += -DGSEC_STATIC
@@ -1283,6 +1289,25 @@ endif
 check-registers-asm: $(LIBVER_GEN) ## Fail when a target's register clear is missing from what was compiled
 ifeq ($(OS_NAME), Linux)
 	@python3 tools/check-registers-asm.py '$(CC)' $(GEN_DIR) $(GATE_CFLAGS) $(CUTIL_CFLAGS)
+# Through this makefile, which is what reads the caller's flags. The first arm
+# is the control: without them the clear does write x18.
+	@if ! command -v aarch64-linux-gnu-gcc > /dev/null; then \
+		printf 'check-registers-asm: SKIPPED x18 under a reserving build (no aarch64-linux-gnu-gcc)\n'; \
+		exit 0; \
+	fi; \
+	arm=0; \
+	for flags in '' -ffixed-x18 '-ffixed-x18 -fsanitize=shadow-call-stack'; do \
+		arm=$$((arm + 1)); \
+		dir=./build/$(BUILD)-x18-$$arm; \
+		object=$$dir/objects/core/registers_a64.o; \
+		$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=aarch64-linux-gnu-gcc \
+			EXTRA_CFLAGS="$$flags" TEST_GATES= $$object > /dev/null || exit 1; \
+		writes=$$(aarch64-linux-gnu-objdump -d --no-show-raw-insn $$object | grep -c 'mov[[:space:]]*x18, xzr'); \
+		if [ -z "$$flags" ]; then want=1; else want=0; fi; \
+		[ "$$writes" -eq $$want ] \
+			|| { printf 'check-registers-asm: with "%s" the clear writes x18 %s times, not %s\n' "$$flags" $$writes $$want >&2; exit 1; }; \
+	done; \
+	printf 'check-registers-asm: x18 is left alone under -ffixed-x18 and a shadow call stack\n'
 else
 	@printf 'check-registers-asm: SKIPPED (Linux only)\n'
 endif

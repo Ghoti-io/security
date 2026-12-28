@@ -333,9 +333,9 @@ x86 it leaves zmm16 to zmm31, where the C library's copy routines work on a
 processor with AVX-512.
 
 x18 is left alone where it belongs to the platform: on Apple, Windows and
-Android, and under a shadow call stack, which GCC 14 and Clang report. GCC
-before 14 cannot be asked, and `-ffixed-x18` defines nothing: build such a
-library with `-DGSEC_KEEP_X18`.
+Android, and under a shadow call stack, which Clang reports. GCC does not, and
+`-ffixed-x18` defines nothing, so the Makefile defines `GSEC_KEEP_X18` when its
+flags hold either; a build made another way needs `-DGSEC_KEEP_X18`.
 
 **What this does not cover.**
 
@@ -350,9 +350,10 @@ library with `-DGSEC_KEEP_X18`.
   own to wipe, and its own code may leave either in a register.
 - A function of an embedder's that the library calls, an allocator for one,
   may save registers while a call is running.
-- Built with `-fstack-protector-all` and no optimization, a public function's
-  own epilogue reloads the stack guard into one register after the clear. That
-  is the guard and nothing of the call.
+- Built with `-fstack-protector-all` and little or no optimization (Clang at
+  `-O0`; GCC at `-O0`, `-O1` and `-Og`), a public function's own epilogue uses
+  one register to check the stack guard after the clear. It holds the guard,
+  the guard's address or a copy of the result, and nothing of the call.
 
 The register clear costs a few dozen instructions for each call that handles a
 secret. The larger cost on a small input is the stack clear. In 32-bit code on
