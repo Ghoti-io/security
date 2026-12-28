@@ -64,8 +64,12 @@
 #endif
 
 /* X25519 and Ed25519, whose field elements are sixteen 64-bit limbs. The
- * deepest, an Ed25519 signature, used about 6.3 KB. */
+ * deepest, an Ed25519 signature, used about 6.3 KB, and 8.1 KB on SPARC V9. */
+#if defined(__sparc__) && defined(__arch64__)
+#define CURVE25519_BURN_BYTES 8448u
+#else
 #define CURVE25519_BURN_BYTES 8192u
+#endif
 
 void p256_burn(void) {
   GSEC_BURN_STACK(P256_BURN_BYTES);

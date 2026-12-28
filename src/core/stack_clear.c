@@ -29,15 +29,46 @@
 #include "burn_probe.h"
 #include "stack_clear.h"
 
+/* Each reaches a kilobyte or more past anything the calls of its family have
+ * been measured to use, on every target check-cross-build claims and on
+ * Windows; check-burn-depth and check-burn-depth-cross hold them to it. Where
+ * a target's frames are deeper, its own figures are here. */
+#if defined(__sparc__) && defined(__arch64__)
+#define HASH_CLEAR_BYTES 4096u
+#define MAC_CLEAR_BYTES 6144u
+#define CHACHA_CLEAR_BYTES 3072u
+#define CIPHER_CLEAR_BYTES 3584u
+#elif defined(__s390x__)
+#define HASH_CLEAR_BYTES 3584u
+#define MAC_CLEAR_BYTES 5888u
+#define CHACHA_CLEAR_BYTES 2560u
+#define CIPHER_CLEAR_BYTES 3328u
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define HASH_CLEAR_BYTES 3328u
+#define MAC_CLEAR_BYTES 5376u
+#define CHACHA_CLEAR_BYTES 2560u
+#define CIPHER_CLEAR_BYTES 3072u
+#elif defined(__powerpc64__)
+#define HASH_CLEAR_BYTES 3328u
+#define MAC_CLEAR_BYTES 5120u
+#define CHACHA_CLEAR_BYTES 2560u
+#define CIPHER_CLEAR_BYTES 2816u
+#elif defined(_WIN64)
 #define HASH_CLEAR_BYTES 3072u
 #define MAC_CLEAR_BYTES 5120u
-#define AES_CLEAR_BYTES 5120u
+#define CHACHA_CLEAR_BYTES 2560u
+#define CIPHER_CLEAR_BYTES 2304u
+#else
+#define HASH_CLEAR_BYTES 3072u
+#define MAC_CLEAR_BYTES 5120u
 #define CHACHA_CLEAR_BYTES 2560u
 #define CIPHER_CLEAR_BYTES 2048u
+#endif
+#define AES_CLEAR_BYTES 5120u
 #define KDF_CLEAR_BYTES 13312u
 #define BCRYPT_CLEAR_BYTES 7168u
 #define RSA_ENCRYPT_CLEAR_BYTES 12288u
-/* Overridden only by check-burn-depth-arm, to see itself fail. */
+/* Overridden only by check-burn-depth-cross, to see itself fail. */
 #ifndef GSEC_BUFFERED_CLEAR_BYTES
 #define GSEC_BUFFERED_CLEAR_BYTES 1536u
 #endif

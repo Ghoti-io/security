@@ -76,10 +76,15 @@
  * Locals are wiped by name. A public call clears once, after everything it did
  * has returned, so the size has to reach past all of it by itself;
  * check-burn-depth fails when it does not. The deepest a call has been seen to
- * reach is about 9 KB on x86-64 and arm64, and 9.4 KB on 32-bit Arm (Clang at
- * -O3, in Thumb-2), which check-burn-depth-arm measures. */
-#if defined(__arm__)
+ * reach is about 9 KB on x86-64 and arm64 Linux and 10 KB elsewhere;
+ * check-burn-depth-cross measures it on the other targets. */
+#if defined(__arm__) || defined(_WIN32) || defined(__i386__) ||                \
+    (defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
 #define MLKEM_SCRUB_BYTES 11264u
+#elif defined(__powerpc64__) || (defined(__sparc__) && defined(__arch64__))
+#define MLKEM_SCRUB_BYTES 10752u
+#elif defined(__s390x__)
+#define MLKEM_SCRUB_BYTES 10496u
 #else
 #define MLKEM_SCRUB_BYTES 10240u
 #endif

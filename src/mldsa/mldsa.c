@@ -61,7 +61,11 @@
  * Locals and the working memory are wiped by name. The public calls clear
  * after everything they did has returned, so this has to reach past all of it
  * by itself; check-burn-depth fails when it does not. */
+#if defined(__sparc__) && defined(__arch64__)
+#define SCRUB_BYTES 5376u
+#else
 #define SCRUB_BYTES 5120u
+#endif
 
 const MldsaParams mldsa44_params = {
   4, 4, 2, 39, 78, 80, 17, 32, (Q - 1u) / 88u, MLDSA_MAX_ATTEMPTS,

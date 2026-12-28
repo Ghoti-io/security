@@ -33,7 +33,15 @@
  * entry point: tests/unit/test_rsa_stack.cpp fails when a call reaches past it,
  * and prints how deep the call went. */
 #ifndef RSA_BURN_BYTES
+#if defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define RSA_BURN_BYTES 25600u
+#elif defined(__powerpc64__) || (defined(__sparc__) && defined(__arch64__))
+#define RSA_BURN_BYTES 25344u
+#elif defined(__s390x__)
+#define RSA_BURN_BYTES 24832u
+#else
 #define RSA_BURN_BYTES 24576u
+#endif
 #endif
 
 void rsa_burn(void) {
