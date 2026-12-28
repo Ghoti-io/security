@@ -335,7 +335,9 @@ processor with AVX-512.
 x18 is left alone where it belongs to the platform: on Apple, Windows and
 Android, and under a shadow call stack, which Clang reports. GCC does not, and
 `-ffixed-x18` defines nothing, so the Makefile defines `GSEC_KEEP_X18` when its
-flags hold either; a build made another way needs `-DGSEC_KEEP_X18`.
+flags hold either. A build made another way needs `-DGSEC_KEEP_X18`: without it
+Clang refuses to compile the clear where x18 is reserved, but GCC compiles it,
+and under a shadow call stack the program then crashes.
 
 **What this does not cover.**
 

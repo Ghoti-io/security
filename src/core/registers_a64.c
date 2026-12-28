@@ -62,10 +62,11 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
       "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25",
       "v26", "v27", "v28", "v29", "v30", "v31");
 #endif
-  /* x18 is written and not named: a build that reserves it, which Clang then
-   * refuses to see named, keeps no value in it, and this function takes no
-   * stack protector, whose guard is the one thing that has been seen in x18
-   * here. */
+  /* Every register the statement writes is named, x18 among them: GCC reads
+   * the list to decide what a caller may keep in a register across this call
+   * (-fipa-ra, on at -O2). Where x18 is reserved it is neither written nor
+   * named, and Clang refuses a build that reserves it without saying so with
+   * GSEC_KEEP_X18. check-registers-asm holds the list to what is written. */
   __asm__ __volatile__(XZR(0) XZR(1) XZR(2) XZR(3) XZR(4) XZR(5) XZR(6) XZR(7)
           XZR(8) XZR(9) XZR(10) XZR(11) XZR(12) XZR(13) XZR(14) XZR(15) XZR(16)
               XZR(17)
@@ -74,7 +75,12 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
 #endif
                       ::
                           : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
-      "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
+      "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17"
+#if defined(GSEC_CLEAR_X18)
+      ,
+      "x18"
+#endif
+  );
 }
 
 #else

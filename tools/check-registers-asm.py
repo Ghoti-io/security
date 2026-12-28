@@ -220,6 +220,24 @@ def missing(text, need, whole):
         if not re.search(pattern, written)]
 
 
+def unnamed(command, flags):
+    """The x registers that the AArch64 clear's statement writes, and those it
+    writes without naming them. Clang's intermediate form holds the statement's
+    text beside its list of what it destroys, which assembly does not."""
+    run = subprocess.run(command + flags + ["-S", "-emit-llvm", "-o", "-",
+        str(ROOT / "src/core/registers_a64.c")], capture_output=True,
+        text=True)
+    if run.returncode != 0:
+        raise RuntimeError(run.stderr.strip()[:600])
+    written, left = set(), set()
+    for text, listed in re.findall(
+            r'asm sideeffect "([^"]*)", "([^"]*)"', run.stdout):
+        here = set(re.findall(r"mov (x\d+), xzr", text))
+        written |= here
+        left |= here - set(re.findall(r"~\{(x\d+)\}", listed))
+    return written, left
+
+
 def main():
     host, generated, cflags = sys.argv[1], sys.argv[2], sys.argv[3:]
     common = ["-DGSEC_BUILD", "-I", str(ROOT / "include"), "-I",
@@ -261,6 +279,24 @@ def main():
                 problems.append("%s: passes with the clear left out" % name)
         except RuntimeError as error:
             problems.append("%s: does not compile: %s" % (name, error))
+    for name, command, _, _ in compilers:
+        if name != "clang aarch64":
+            continue
+        for more, expected in (([], True), (["-DGSEC_KEEP_X18"], False)):
+            try:
+                written, left = unnamed(
+                    [a for a in command if a != "-fno-integrated-as"],
+                    common + more + ["-O2"])
+            except RuntimeError as error:
+                problems.append("%s: does not compile: %s" % (name, error))
+                continue
+            if "x0" not in written or ("x18" in written) != expected:
+                problems.append("%s%s: the statement read does not write what "
+                    "was expected, so its list was not checked"
+                    % (name, " ".join([""] + more)))
+            elif left:
+                problems.append("%s: writes %s without naming it among what "
+                    "the statement destroys" % (name, ", ".join(sorted(left))))
     for problem in problems:
         print("check-registers-asm: " + problem, file=sys.stderr)
     if not problems:
