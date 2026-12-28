@@ -179,11 +179,13 @@ GSEC_OUT_OF_LINE void registers_clear(void) {
   {
     static const double zero = 0.0;
 
+    /* Loaded through a register that holds the address: for power10 a memory
+     * operand may be one relative to the instruction, which lfd cannot take. */
     __asm__ __volatile__(
-        "lfd 0,%0\n\t"
+        "lfd 0,0(%0)\n\t"
         "fmr 1,0\n\tfmr 2,0\n\tfmr 3,0\n\tfmr 4,0\n\tfmr 5,0\n\t"
         "fmr 6,0\n\tfmr 7,0\n\tfmr 8,0\n\tfmr 9,0\n\tfmr 10,0\n\t"
-        "fmr 11,0\n\tfmr 12,0\n\tfmr 13,0" ::"m"(zero)
+        "fmr 11,0\n\tfmr 12,0\n\tfmr 13,0" ::"b"(&zero), "m"(zero)
         : "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fr7", "fr8", "fr9",
         "fr10", "fr11", "fr12", "fr13");
   }
