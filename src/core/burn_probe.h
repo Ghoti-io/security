@@ -81,6 +81,30 @@ void gsec_burn_record(uintptr_t reach);
     gsec_wipe(below, (bytes)); \
   } while (0)
 
+#elif defined(__GNUC__) && defined(__sparc__) && defined(__arch64__)
+
+/* The bytes, and then the register windows: those below this function's, and
+ * this function's own locals and ins, which it took over from whatever last
+ * had its window and may never write. */
+#define GSEC_BURN_STACK(bytes) \
+  do { \
+    { \
+      unsigned char below[(bytes)]; \
+      gsec_wipe(below, sizeof below); \
+    } \
+    __asm__ __volatile__( \
+        "clr %%l0\n\tclr %%l1\n\tclr %%l2\n\tclr %%l3\n\t" \
+        "clr %%l4\n\tclr %%l5\n\tclr %%l6\n\tclr %%l7\n\t" \
+        "clr %%i1\n\tclr %%i2\n\tclr %%i3\n\tclr %%i4\n\tclr %%i5" \
+        ::: "l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "i1", "i2", "i3", \
+        "i4", "i5"); \
+    registers_clear_windows(); \
+    /* Not a tail call: it would leave this function's window first and put \
+     * the windows' frames, each with a frame pointer, in the bytes just \
+     * wiped. */ \
+    __asm__ __volatile__("" ::: "memory"); \
+  } while (0)
+
 #else
 
 #define GSEC_BURN_STACK(bytes) \

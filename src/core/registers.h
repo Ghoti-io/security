@@ -58,6 +58,14 @@
  *  this does not reach. */
 GSEC_NO_PROTECTOR void registers_clear(void);
 
+#if defined(__sparc__) && defined(__arch64__)
+/** Zero the register windows below the caller's: part of every stack clear on
+ *  SPARC V9, where a function that has returned leaves its locals and ins in
+ *  its window until they are written to its frame, which may be a shallow one
+ *  that no later clear reaches. */
+void registers_clear_windows(void);
+#endif
+
 /** registers_clear(), then @p result. A public function that only forwards to
  *  its body ends `return registers_clear_then(body(...));`. With optimization
  *  the compiler makes that a jump, after its own epilogue, which at -Os pops

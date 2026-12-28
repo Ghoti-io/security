@@ -238,6 +238,7 @@
 #define rfc6979_digest_len GHOTIIO_SECURITY(rfc6979_digest_len)
 #define registers_clear GHOTIIO_SECURITY(registers_clear)
 #define registers_clear_then GHOTIIO_SECURITY(registers_clear_then)
+#define registers_clear_windows GHOTIIO_SECURITY(registers_clear_windows)
 #define rfc6979_init GHOTIIO_SECURITY(rfc6979_init)
 #define rfc6979_next GHOTIIO_SECURITY(rfc6979_next)
 #define rfc6979_reject GHOTIIO_SECURITY(rfc6979_reject)

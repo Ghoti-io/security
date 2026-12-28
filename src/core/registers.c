@@ -41,6 +41,56 @@
 #define SYMBOL_STRING_(name) #name
 #define SYMBOL_STRING(name) SYMBOL_STRING_(name)
 
+/* clang-format off */
+/* Zeroes the locals and outs of the 31 windows below the one in use. A
+ * depth probe leaves it out: it measures how far below its entry point a
+ * call's own work goes, and the frames this takes hold only what it zeroed. */
+#if defined(GSEC_BURN_PROBE)
+#define SPARC_ZERO_WINDOWS ""
+#else
+#define SPARC_ZERO_WINDOWS \
+    "mov 31, %g1\n" \
+    "1:\n\t" \
+    "save %sp, -176, %sp\n\t" \
+    "clr %l0\n\tclr %l1\n\tclr %l2\n\tclr %l3\n\t" \
+    "clr %l4\n\tclr %l5\n\tclr %l6\n\tclr %l7\n\t" \
+    "clr %o0\n\tclr %o1\n\tclr %o2\n\tclr %o3\n\t" \
+    "clr %o4\n\tclr %o5\n\tclr %o7\n\t" \
+    "subcc %g1, 1, %g1\n\t" \
+    "bne,pt %icc, 1b\n\t" \
+    " nop\n\t" \
+    "mov 31, %g1\n" \
+    "2:\n\t" \
+    "subcc %g1, 1, %g1\n\t" \
+    "bne,pt %icc, 2b\n\t" \
+    " restore\n\t"
+#endif
+
+/* clang-format on */
+
+/* registers_clear_windows is not part of the register clear but of every stack
+ * clear (GSEC_BURN_STACK), so it is here whether or not the register clear
+ * is: a dead window is stack that has not been written yet. */
+#if defined(__GNUC__) && defined(__sparc__) && defined(__arch64__)
+/* clang-format off */
+__asm__(".text\n\t.align 4\n\t"
+    ".register %g2, #scratch\n\t.register %g3, #scratch\n\t"
+    ".globl " SYMBOL_STRING(registers_clear_windows) "\n\t"
+    ".hidden " SYMBOL_STRING(registers_clear_windows) "\n\t"
+    ".type " SYMBOL_STRING(registers_clear_windows) ", #function\n"
+    SYMBOL_STRING(registers_clear_windows) ":\n\t"
+    "clr %o0\n\tclr %o1\n\tclr %o2\n\t"
+    "clr %o3\n\tclr %o4\n\tclr %o5\n\t"
+    SPARC_ZERO_WINDOWS
+    "clr %g1\n\t"
+    "retl\n\t"
+    " nop\n\t"
+    ".size " SYMBOL_STRING(registers_clear_windows) ", . - "
+    SYMBOL_STRING(registers_clear_windows) "\n\t.previous");
+/* clang-format on */
+
+#endif /* registers_clear_windows */
+
 #if !defined(GSEC_NO_REGISTER_CLEAR) && defined(__GNUC__) &&                   \
     defined(__sparc__) && defined(__arch64__)
 
@@ -51,7 +101,18 @@
  * under the stack bias. g1 to g5 are zeroed: g2 and g3 are the application's
  * under the ABI, and both compilers use them as scratch unless told not to
  * (-mno-app-regs), so the library already overwrites them. g6 and g7 belong to
- * the system. Every floating-point register may be destroyed. */
+ * the system. Every floating-point register may be destroyed.
+ *
+ * Then the register windows. A function that has returned leaves its locals
+ * and ins in its window, and the next function given that window saves them to
+ * its own frame when the processor runs out of windows, wherever that frame
+ * is: above any clear of the stack, if it is a shallow one. So the clear takes
+ * a window for itself thirty-one times, the most SPARC V9 allows beyond the
+ * one in use, and zeroes the locals and outs of each; the ins of each are the
+ * outs of the one before. The first one's i0 is the result and is kept. The
+ * windows this pushes out are live ones, saved to their own frames. Each takes
+ * the smallest frame there is, 176 bytes, so a public call needs 5,456 bytes of
+ * stack for this alone; what is written there is what was just zeroed. */
 /* clang-format off */
 #define FMOVD(n) "fmovd %f0, %f" #n "\n\t"
 __asm__(".text\n\t.align 4\n\t"
@@ -70,6 +131,8 @@ __asm__(".text\n\t.align 4\n\t"
     FMOVD(58) FMOVD(60) FMOVD(62)
     "clr %g1\n\tclr %g2\n\tclr %g3\n\tclr %g4\n\tclr %g5\n\t"
     "clr %o1\n\tclr %o2\n\tclr %o3\n\tclr %o4\n\tclr %o5\n\t"
+    SPARC_ZERO_WINDOWS
+    "clr %g1\n\t"
     "retl\n\t"
     " add %sp, 192, %sp\n\t"
     ".size " SYMBOL_STRING(registers_clear_then) ", . - "
