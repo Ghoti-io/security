@@ -148,7 +148,9 @@ SHA-224 and each SHA-3, OpenSSL also verifies this library's PKCS#1 v1.5 and
 PSS signatures. It has no PSS with SHAKE: that is judged by the Wycheproof
 files and by NIST's ACVP cases, which `tests/unit/test_rsa_sign.cpp` runs
 from `rsa_hashes.vec`, beside OpenSSL's signatures and ciphertexts under the
-other new hashes. HMAC is
+other new hashes, and PSS with SHAKE signatures
+that `tools/rsa_hash_vec.py` encodes itself from RFC 8017 and RFC 8702, which
+this library's signer must reproduce byte for byte. HMAC is
 compared the same way: `examples/hmac.c` (`GSEC_HMAC_BIN`) against
 `openssl dgst -mac HMAC`, over every hash it takes, and against the
 Wycheproof HMAC files; `tests/unit/test_hmac.cpp` also runs NIST's ACVP sets

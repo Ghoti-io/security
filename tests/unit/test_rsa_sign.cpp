@@ -833,14 +833,16 @@ std::vector<VecCase> wide_cases() {
   std::vector<VecCase> cases;
   std::string error;
   EXPECT_TRUE(gsectest::read_vec("rsa_hashes.vec", "rsa_hashes",
-      {"kind", "hash", "n", "e", "d", "msg", "out", "salt", "expect"}, {},
+      {"kind", "hash", "n", "e", "d", "msg", "out", "salt", "saltbytes",
+       "expect"}, {},
       &cases, &error)) << error;
   return cases;
 }
 
 }  /* namespace */
 
-/* OpenSSL's signatures and ciphertexts, and NIST's PSS cases. */
+/* OpenSSL's signatures and ciphertexts, NIST's PSS cases, and PSS with SHAKE
+ * as tools/rsa_hash_vec.py encodes it, apart from this library. */
 TEST(RsaHashes, MatchesOpenSslAndAcvp) {
   size_t signed_same = 0, verified = 0, refused = 0, opened = 0;
   for (const VecCase & c : wide_cases()) {
@@ -867,7 +869,7 @@ TEST(RsaHashes, MatchesOpenSslAndAcvp) {
       opened++;
       continue;
     }
-    const bool pss = kind == "pss" || kind == "verify";
+    const bool pss = kind != "pkcs1";
     const size_t salt = pss
         ? static_cast<size_t>(std::stoul(c.one("salt"))) : 0u;
     const bool good = kind != "verify" || c.one("expect") == "ok";
@@ -889,10 +891,13 @@ TEST(RsaHashes, MatchesOpenSslAndAcvp) {
     if (kind != "verify") {
       gsectest::Bytes d = gsectest::vec_bytes(c, "d");
       gsectest::Bytes sig(k);
+      const gsectest::Bytes salt_bytes = kind == "pss-shake"
+          ? gsectest::vec_bytes(c, "saltbytes") : gsectest::Bytes();
+      ASSERT_EQ(salt_bytes.size(), salt);
       ASSERT_EQ(pss
           ? gsec_rsa_private_pss_sign(h.id, h.id, n.data(), n.size(), e.data(),
                 e.size(), d.data(), d.size(), msg.data(), msg.size(),
-                sig.data(), sig.size(), nullptr, 0)
+                sig.data(), sig.size(), salt_bytes.data(), salt_bytes.size())
           : gsec_rsa_private_pkcs1_v15_sign(h.id, n.data(), n.size(), e.data(),
                 e.size(), d.data(), d.size(), msg.data(), msg.size(),
                 sig.data(), sig.size()), GSEC_OK);
@@ -900,15 +905,15 @@ TEST(RsaHashes, MatchesOpenSslAndAcvp) {
       signed_same++;
     }
   }
-  EXPECT_EQ(signed_same, 10u);
-  EXPECT_EQ(verified + refused, 10u + 54u);
+  EXPECT_EQ(signed_same, 10u + 8u);
+  EXPECT_EQ(verified + refused, 10u + 8u + 54u);
   EXPECT_GE(refused, 9u);
   EXPECT_EQ(opened, 5u);
 }
 
-/* PSS with a SHAKE has no outside signer here: this library signs, and its
- * verifier, which NIST's cases judge, takes the result. A SHAKE goes only
- * with itself, and only PSS takes one. */
+/* The random-salt form under each new hash, whose signature has no known
+ * answer and is checked by the verifier; and a SHAKE goes only with itself,
+ * and only PSS takes one. */
 TEST(RsaHashes, ShakeSignsUnderPssAndNowhereElse) {
   VecCase key;
   for (const VecCase & c : wide_cases()) {
