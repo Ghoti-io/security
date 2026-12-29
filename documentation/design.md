@@ -2,7 +2,7 @@
 
 Phase 0 is implemented (2026-09-26): the skeleton, the constant-time gate,
 the vector corpus, constant-time compare, and the entropy and explicit-zero
-calls. SHA-256, SHA-512, SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA
+calls. SHA-224, SHA-256, SHA-512, SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA
 hashes other than SHA-512/256, and HKDF and PBKDF2 are implemented. MD5 does not provide collision
 resistance; the declaration says so, and HMAC does not take it. HKDF is the high-entropy derivation and
 PBKDF2 is the slow one; they are different functions. AES-128, AES-192, and
@@ -450,6 +450,7 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_random_open` | A `GCU_Random` over that call, with the default cap and no leftover kernel bytes. `NULL` if the handle cannot be allocated. A draw fails when the kernel call fails, and that draw's output is wiped. Release it with `gcu_random_free`. A key still uses `gsec_random_bytes`, which is the call that takes a `GSEC_Limits`. |
 | `gsec_sha256_init`, `gsec_sha256_update`, `gsec_sha256_final`, `gsec_sha256` | FIPS 180-4 SHA-256. The message length is public. Message bytes are not a branch condition and not a table index. Final wipes the context. A bit length that does not fit in 64 bits wipes it and returns `GSEC_ERR_LIMIT`. |
 | `gsec_selftest` | A known answer, or a round trip where the primitive has a writer, for each implemented primitive except the ones in `check_foundation.py`'s `SELFTEST_EXCLUDED` - RSA verification, whose answer is `rsa_pss.vec` and `rsa_pkcs1.vec`, and RSA key generation, which would add a variable part of a second to every start and whose answers are `rsa_keygen_acvp.vec`. That gate is what makes this sentence true: the claim used to be unenforced and had stopped being accurate, missing ECDSA P-384 signing, and the decrypt direction of both AEADs and of CBC. The DER and PEM known answers went to `gcert_selftest` with the code. Signing's known answer is a 512-bit key. The entropy call folds the output with XOR and then wipes it, and branches on whether any byte was written, which is public. |
+| `gsec_sha224` | SHA-256's compression with the FIPS 180-4 section 5.3.2 initial value and a 28-byte digest, in the same file. Its context is SHA-256's under another mark, so neither hash takes the other's. |
 | `gsec_sha512`, `gsec_sha384`, `gsec_sha1`, `gsec_md5` | The same shape as SHA-256. SHA-384 is SHA-512's compression with the FIPS 180-4 initial value. SHA-1 and MD5 do not provide collision resistance. MD5 is not a MAC. |
 | `gsec_sha512_256` | The same shape again: SHA-512's compression with the initial value of FIPS 180-4 section 5.3.6.2 and a 32-byte digest, so not a cut-off SHA-512. Its caller is HTTP Digest authentication (RFC 7616), which names it and uses the plain hash. HMAC, HKDF, PBKDF2, RSA, and ECDSA do not take it, and SHA-512/224 is not here: neither has a caller. |
 | `gsec_hmac`, `gsec_hmac_verify` | HMAC over SHA-256, SHA-512, SHA-384, or SHA-1. A key longer than the block is hashed first. Verify returns `GSEC_ERR_MISMATCH` when a tag of the digest length differs, and `GSEC_ERR_INVALID` when the length is wrong. |

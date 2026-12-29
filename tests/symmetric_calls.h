@@ -81,6 +81,7 @@ struct SymmetricState {
   size_t phc_len = 0;
   size_t len = 0;
   GSEC_Sha1 sha1;
+  GSEC_Sha224 sha224;
   GSEC_Sha256 sha256;
   GSEC_Sha384 sha384;
   GSEC_Sha512 sha512;
@@ -143,6 +144,7 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
       gsec_##NAME##_update(&p->F, p->in, 100); },                             \
       [p]() { return gsec_##NAME##_final(&p->F, p->out); });
   HASH(sha1, sha1, sha1)
+  HASH(sha224, sha224, sha224)
   HASH(sha256, sha256, sha256)
   HASH(sha384, sha384, sha384)
   HASH(sha512, sha512, sha512)
@@ -179,6 +181,7 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
       return gsec_##NAME##_update(&p->F, nullptr, 1); }, Expect::refused);    \
   }
   BUFFERED(sha1, sha1, sha1, 64, p->sha1.nbits = UINT64_MAX - 1)
+  BUFFERED(sha224, sha224, sha224, 64, p->sha224.sha256.nbits = UINT64_MAX - 1)
   BUFFERED(sha256, sha256, sha256, 64, p->sha256.nbits = UINT64_MAX - 1)
   BUFFERED(sha384, sha384, sha384, 128,
       (p->sha384.nbits_hi = UINT64_MAX, p->sha384.nbits_lo = UINT64_MAX - 1))

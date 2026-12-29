@@ -49,6 +49,7 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/selftest.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
@@ -399,6 +400,50 @@ GSEC_Result gsec_selftest(void) {
     }
     result = gsec_equal(dig512_256, sha512_256_abc, sizeof dig512_256);
     gsec_wipe(dig512_256, sizeof dig512_256);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+  }
+
+  /* SHA-224, of nothing and of "abc" one byte at a time. */
+  {
+    static const unsigned char sha224_empty[28] = {
+      0xd1, 0x4a, 0x02, 0x8c, 0x2a, 0x3a, 0x2b, 0xc9,
+      0x47, 0x61, 0x02, 0xbb, 0x28, 0x82, 0x34, 0xc4,
+      0x15, 0xa2, 0xb0, 0x1f, 0x82, 0x8e, 0xa6, 0x2a,
+      0xc5, 0xb3, 0xe4, 0x2f
+    };
+    static const unsigned char sha224_abc[28] = {
+      0x23, 0x09, 0x7d, 0x22, 0x34, 0x05, 0xd8, 0x22,
+      0x86, 0x42, 0xa4, 0x77, 0xbd, 0xa2, 0x55, 0xb3,
+      0x2a, 0xad, 0xbc, 0xe4, 0xbd, 0xa0, 0xb3, 0xf7,
+      0xe3, 0x6c, 0x9d, 0xa7
+    };
+    static const unsigned char abc_msg[3] = {0x61, 0x62, 0x63};
+    unsigned char dig224[GSEC_SHA224_DIGEST_LEN];
+    GSEC_Sha224 ctx224;
+
+    result = gsec_sha224(NULL, 0, dig224);
+    if (result != GSEC_OK) {
+      return result;
+    }
+    result = gsec_equal(dig224, sha224_empty, sizeof dig224);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+    result = gsec_sha224_init(&ctx224);
+    for (i = 0; result == GSEC_OK && i < sizeof abc_msg; i++) {
+      result = gsec_sha224_update(&ctx224, abc_msg + i, 1);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_sha224_final(&ctx224, dig224);
+    }
+    if (result != GSEC_OK) {
+      gsec_wipe(&ctx224, sizeof ctx224);
+      return result;
+    }
+    result = gsec_equal(dig224, sha224_abc, sizeof dig224);
+    gsec_wipe(dig224, sizeof dig224);
     if (result != GSEC_OK) {
       return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
     }

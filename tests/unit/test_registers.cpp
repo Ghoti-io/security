@@ -185,12 +185,14 @@ void hashes(void) {
   Buffers b;
   CALL(gsec_sha1, b.msg.data(), 200, b.out.data());
   CALL(gsec_sha256, b.msg.data(), 200, b.out.data());
+  CALL(gsec_sha224, b.msg.data(), 200, b.out.data());
   CALL(gsec_sha384, b.msg.data(), 200, b.out.data());
   CALL(gsec_sha512, b.msg.data(), 200, b.out.data());
   CALL(gsec_sha512_256, b.msg.data(), 200, b.out.data());
   CALL(gsec_md5, b.msg.data(), 200, b.out.data());
   NULLS(gsec_sha1);
   NULLS(gsec_sha256);
+  NULLS(gsec_sha224);
   NULLS(gsec_sha384);
   NULLS(gsec_sha512);
   NULLS(gsec_sha512_256);
@@ -206,6 +208,7 @@ void hashes(void) {
   } while (0)
   STREAM(GSEC_Sha1, gsec_sha1);
   STREAM(GSEC_Sha256, gsec_sha256);
+  STREAM(GSEC_Sha224, gsec_sha224);
   STREAM(GSEC_Md5, gsec_md5);
   STREAM(GSEC_Sha512, gsec_sha512);
   STREAM(GSEC_Sha384, gsec_sha384);

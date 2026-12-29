@@ -23,7 +23,7 @@
  *
  * Hash stdin and print the digest in hex.
  *
- * `hash md5`, `hash sha1`, `hash sha384`, `hash sha512`, or
+ * `hash md5`, `hash sha1`, `hash sha224`, `hash sha384`, `hash sha512`, or
  * `hash sha512_256`. `--chunk N` absorbs stdin N bytes at a time. The message
  * is capped at 1 MiB. `make check-oracle` runs both forms against the pinned
  * OpenSSL.
@@ -34,6 +34,7 @@
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
@@ -49,13 +50,75 @@
 #endif
 
 #define MAX_MESSAGE (1u << 20)
+#define MAX_DIGEST GSEC_SHA512_DIGEST_LEN
+
+/* One context for whichever hash was asked for. */
+typedef union {
+  GSEC_Md5 md5;
+  GSEC_Sha1 sha1;
+  GSEC_Sha224 sha224;
+  GSEC_Sha384 sha384;
+  GSEC_Sha512 sha512;
+  GSEC_Sha512_256 sha512_256;
+} Context;
+
+typedef struct {
+  const char * name;
+  size_t digest_len;
+  GSEC_Result (*init)(Context * ctx);
+  GSEC_Result (*update)(Context * ctx, const void * data, size_t n);
+  GSEC_Result (*final)(Context * ctx, unsigned char * out);
+  GSEC_Result (*oneshot)(const void * data, size_t n, unsigned char * out);
+} Hash;
+
+#define ADAPT(NAME)                                                           \
+  static GSEC_Result NAME##_init(Context * ctx) {                             \
+    return gsec_##NAME##_init(&ctx->NAME);                                    \
+  }                                                                           \
+  static GSEC_Result NAME##_update(                                           \
+      Context * ctx, const void * data, size_t n) {                           \
+    return gsec_##NAME##_update(&ctx->NAME, data, n);                         \
+  }                                                                           \
+  static GSEC_Result NAME##_final(Context * ctx, unsigned char * out) {       \
+    return gsec_##NAME##_final(&ctx->NAME, out);                              \
+  }
+
+ADAPT(md5)
+ADAPT(sha1)
+ADAPT(sha224)
+ADAPT(sha384)
+ADAPT(sha512)
+ADAPT(sha512_256)
+
+#define ROW(NAME, LEN)                                                        \
+  { #NAME, LEN, NAME##_init, NAME##_update, NAME##_final, gsec_##NAME }
+
+static const Hash hashes[] = {
+  ROW(md5, GSEC_MD5_DIGEST_LEN),
+  ROW(sha1, GSEC_SHA1_DIGEST_LEN),
+  ROW(sha224, GSEC_SHA224_DIGEST_LEN),
+  ROW(sha384, GSEC_SHA384_DIGEST_LEN),
+  ROW(sha512, GSEC_SHA512_DIGEST_LEN),
+  ROW(sha512_256, GSEC_SHA512_256_DIGEST_LEN),
+};
+
+static const Hash * find(const char * name) {
+  size_t i;
+
+  for (i = 0; i < sizeof hashes / sizeof hashes[0]; i++) {
+    if (strcmp(hashes[i].name, name) == 0) {
+      return &hashes[i];
+    }
+  }
+  return NULL;
+}
 
 static int print_digest(const unsigned char * digest, size_t n) {
   static const char hex[] = "0123456789abcdef";
-  char text[GSEC_SHA512_DIGEST_LEN * 2u + 1u];
+  char text[MAX_DIGEST * 2u + 1u];
   size_t i;
 
-  if (n > GSEC_SHA512_DIGEST_LEN) {
+  if (n > MAX_DIGEST) {
     return 1;
   }
   for (i = 0; i < n; i++) {
@@ -69,11 +132,10 @@ static int print_digest(const unsigned char * digest, size_t n) {
   return 0;
 }
 
-static int hash_oneshot(const char * alg) {
+static int hash_oneshot(const Hash * hash) {
   unsigned char * buf;
-  unsigned char digest[GSEC_SHA512_DIGEST_LEN];
+  unsigned char digest[MAX_DIGEST];
   size_t n = 0;
-  size_t digest_len;
   GSEC_Result result;
   int rc;
 
@@ -93,151 +155,52 @@ static int hash_oneshot(const char * alg) {
     free(buf);
     return 2;
   }
-  if (strcmp(alg, "sha512") == 0) {
-    digest_len = GSEC_SHA512_DIGEST_LEN;
-    result = gsec_sha512(n == 0 ? NULL : buf, n, digest);
-  } else if (strcmp(alg, "sha384") == 0) {
-    digest_len = GSEC_SHA384_DIGEST_LEN;
-    result = gsec_sha384(n == 0 ? NULL : buf, n, digest);
-  } else if (strcmp(alg, "sha512_256") == 0) {
-    digest_len = GSEC_SHA512_256_DIGEST_LEN;
-    result = gsec_sha512_256(n == 0 ? NULL : buf, n, digest);
-  } else if (strcmp(alg, "sha1") == 0) {
-    digest_len = GSEC_SHA1_DIGEST_LEN;
-    result = gsec_sha1(n == 0 ? NULL : buf, n, digest);
-  } else if (strcmp(alg, "md5") == 0) {
-    digest_len = GSEC_MD5_DIGEST_LEN;
-    result = gsec_md5(n == 0 ? NULL : buf, n, digest);
-  } else {
-    gsec_wipe(buf, MAX_MESSAGE);
-    free(buf);
-    return 2;
-  }
+  result = hash->oneshot(n == 0 ? NULL : buf, n, digest);
   gsec_wipe(buf, MAX_MESSAGE);
   free(buf);
   if (result != GSEC_OK) {
     return 1;
   }
-  rc = print_digest(digest, digest_len);
+  rc = print_digest(digest, hash->digest_len);
   gsec_wipe(digest, sizeof digest);
   return rc;
 }
 
-static void wipe_ctx(int kind, GSEC_Sha512 * sha512, GSEC_Sha384 * sha384,
-    GSEC_Sha512_256 * sha512_256, GSEC_Sha1 * sha1, GSEC_Md5 * md5) {
-  if (kind == 512) {
-    gsec_wipe(sha512, sizeof *sha512);
-  } else if (kind == 384) {
-    gsec_wipe(sha384, sizeof *sha384);
-  } else if (kind == 256) {
-    gsec_wipe(sha512_256, sizeof *sha512_256);
-  } else if (kind == 1) {
-    gsec_wipe(sha1, sizeof *sha1);
-  } else {
-    gsec_wipe(md5, sizeof *md5);
-  }
-}
-
-static GSEC_Result update_ctx(int kind, GSEC_Sha512 * sha512,
-    GSEC_Sha384 * sha384, GSEC_Sha512_256 * sha512_256, GSEC_Sha1 * sha1,
-    GSEC_Md5 * md5, const unsigned char * buf, size_t n) {
-  if (kind == 512) {
-    return gsec_sha512_update(sha512, buf, n);
-  }
-  if (kind == 384) {
-    return gsec_sha384_update(sha384, buf, n);
-  }
-  if (kind == 256) {
-    return gsec_sha512_256_update(sha512_256, buf, n);
-  }
-  if (kind == 1) {
-    return gsec_sha1_update(sha1, buf, n);
-  }
-  return gsec_md5_update(md5, buf, n);
-}
-
-static GSEC_Result final_ctx(int kind, GSEC_Sha512 * sha512,
-    GSEC_Sha384 * sha384, GSEC_Sha512_256 * sha512_256, GSEC_Sha1 * sha1,
-    GSEC_Md5 * md5, unsigned char * digest) {
-  if (kind == 512) {
-    return gsec_sha512_final(sha512, digest);
-  }
-  if (kind == 384) {
-    return gsec_sha384_final(sha384, digest);
-  }
-  if (kind == 256) {
-    return gsec_sha512_256_final(sha512_256, digest);
-  }
-  if (kind == 1) {
-    return gsec_sha1_final(sha1, digest);
-  }
-  return gsec_md5_final(md5, digest);
-}
-
-static int hash_chunks(const char * alg, size_t chunk) {
+static int hash_chunks(const Hash * hash, size_t chunk) {
   unsigned char * buf;
-  unsigned char digest[GSEC_SHA512_DIGEST_LEN];
-  GSEC_Sha512 sha512;
-  GSEC_Sha384 sha384;
-  GSEC_Sha512_256 sha512_256;
-  GSEC_Sha1 sha1;
-  GSEC_Md5 md5;
+  unsigned char digest[MAX_DIGEST];
+  Context ctx;
   size_t total = 0;
-  size_t digest_len = 0;
-  GSEC_Result result;
   int rc;
-  int kind;
 
   if (chunk == 0 || chunk > MAX_MESSAGE) {
     return 2;
   }
-  if (strcmp(alg, "sha512") == 0) {
-    kind = 512;
-    digest_len = GSEC_SHA512_DIGEST_LEN;
-    result = gsec_sha512_init(&sha512);
-  } else if (strcmp(alg, "sha384") == 0) {
-    kind = 384;
-    digest_len = GSEC_SHA384_DIGEST_LEN;
-    result = gsec_sha384_init(&sha384);
-  } else if (strcmp(alg, "sha512_256") == 0) {
-    kind = 256;
-    digest_len = GSEC_SHA512_256_DIGEST_LEN;
-    result = gsec_sha512_256_init(&sha512_256);
-  } else if (strcmp(alg, "sha1") == 0) {
-    kind = 1;
-    digest_len = GSEC_SHA1_DIGEST_LEN;
-    result = gsec_sha1_init(&sha1);
-  } else if (strcmp(alg, "md5") == 0) {
-    kind = 5;
-    digest_len = GSEC_MD5_DIGEST_LEN;
-    result = gsec_md5_init(&md5);
-  } else {
-    return 2;
-  }
-  if (result != GSEC_OK) {
+  if (hash->init(&ctx) != GSEC_OK) {
     return 1;
   }
   buf = malloc(chunk);
   if (buf == NULL) {
-    wipe_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5);
+    gsec_wipe(&ctx, sizeof ctx);
     return 2;
   }
   for (;;) {
     size_t got = fread(buf, 1, chunk, stdin);
     if (got > 0) {
+      GSEC_Result result;
+
       if (total > MAX_MESSAGE - got) {
         gsec_wipe(buf, chunk);
         free(buf);
-        wipe_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5);
+        gsec_wipe(&ctx, sizeof ctx);
         return 2;
       }
       total += got;
-      result = update_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5,
-          buf, got);
+      result = hash->update(&ctx, buf, got);
       gsec_wipe(buf, chunk);
       if (result != GSEC_OK) {
         free(buf);
-        wipe_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5);
+        gsec_wipe(&ctx, sizeof ctx);
         return 1;
       }
     }
@@ -247,15 +210,14 @@ static int hash_chunks(const char * alg, size_t chunk) {
   }
   free(buf);
   if (ferror(stdin)) {
-    wipe_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5);
+    gsec_wipe(&ctx, sizeof ctx);
     return 2;
   }
-  result = final_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5, digest);
-  if (result != GSEC_OK) {
-    wipe_ctx(kind, &sha512, &sha384, &sha512_256, &sha1, &md5);
+  if (hash->final(&ctx, digest) != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
     return 1;
   }
-  rc = print_digest(digest, digest_len);
+  rc = print_digest(digest, hash->digest_len);
   gsec_wipe(digest, sizeof digest);
   return rc;
 }
@@ -267,10 +229,12 @@ int main(int argc, char ** argv) {
     return 1;
   }
 #endif
-  if (argc == 2) {
-    return hash_oneshot(argv[1]);
+  const Hash * hash = argc >= 2 ? find(argv[1]) : NULL;
+
+  if (hash != NULL && argc == 2) {
+    return hash_oneshot(hash);
   }
-  if (argc == 4 && strcmp(argv[2], "--chunk") == 0) {
+  if (hash != NULL && argc == 4 && strcmp(argv[2], "--chunk") == 0) {
     char * end = NULL;
     unsigned long chunk;
 
@@ -279,9 +243,9 @@ int main(int argc, char ** argv) {
     if (errno != 0 || end == argv[3] || *end != '\0') {
       return 2;
     }
-    return hash_chunks(argv[1], (size_t)chunk);
+    return hash_chunks(hash, (size_t)chunk);
   }
   fprintf(stderr,
-      "usage: hash md5|sha1|sha384|sha512|sha512_256 [--chunk N] < message\n");
+      "usage: hash md5|sha1|sha224|sha384|sha512|sha512_256 [--chunk N] < message\n");
   return 2;
 }

@@ -10,14 +10,16 @@
 # published by the Free Software Foundation.
 """Write a known-answer file from NIST's CAVP hash vectors.
 
-    cavp_sha_vec.py <shabytetestvectors.zip> > tests/data/vectors/sha512_256_cavp.vec
+    cavp_sha_vec.py <shabytetestvectors.zip> <hash> > tests/data/vectors/<hash>_cavp.vec
+
+where <hash> is sha224 or sha512_256.
 
 The archive is the byte-oriented set from
 https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/shs/shabytetestvectors.zip
 and its SHA-256 goes into the file's header, beside that of each member read,
 so the file names exactly what it was made from. Nothing is fetched here.
 
-Every short message is kept: one of each length from 0 to 128 bytes. The
+Every short message is kept: one of each length from 0 to a block. The
 long messages are 99 bytes apart and go to 12 KB, which is over a megabyte
 of hex, so the first 32 and the longest are kept and the header says how many
 were not. The Monte Carlo chain is kept whole.
@@ -28,7 +30,7 @@ import sys
 import zipfile
 
 FOLDER = "shabytetestvectors/"
-STEM = "SHA512_256"
+STEMS = {"sha224": "SHA224", "sha512_256": "SHA512_256"}
 LONG_KEPT = 32
 
 
@@ -61,17 +63,19 @@ def messages(text, kind):
 
 
 def main(argv):
-    if len(argv) != 2:
+    if len(argv) != 3 or argv[2] not in STEMS:
         sys.stderr.write(__doc__)
         return 2
+    primitive = argv[2]
+    stem = STEMS[primitive]
     with open(argv[1], "rb") as handle:
         whole = hashlib.sha256(handle.read()).hexdigest()
     texts = {}
-    lines = ["# sha512_256, from NIST's CAVP byte-oriented vectors,",
+    lines = ["# %s, from NIST's CAVP byte-oriented vectors," % primitive,
              "# shabytetestvectors.zip,", "#   sha256 %s" % whole]
     with zipfile.ZipFile(argv[1]) as archive:
         for part in ("ShortMsg", "LongMsg", "Monte"):
-            name = "%s%s%s.rsp" % (FOLDER, STEM, part)
+            name = "%s%s%s.rsp" % (FOLDER, stem, part)
             raw = archive.read(name)
             texts[part] = raw.decode("ascii")
             lines += ["#   %s" % name,
@@ -85,7 +89,7 @@ def main(argv):
               % (len(short), len(long), len(chain) - 1),
               "# checkpoints. Left out: %d long messages."
               % (len(every) - len(long)),
-              "primitive sha512_256"]
+              "primitive %s" % primitive]
     for kind, cases in (("short", short), ("long", long)):
         for size, msg, digest in cases:
             lines += ["", "case %s-%d" % (kind, size), "kind %s" % kind,

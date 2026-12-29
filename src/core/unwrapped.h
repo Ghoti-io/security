@@ -64,6 +64,9 @@ GSEC_Result pbkdf2_body(
 GSEC_Result sha1_body(const void * data, size_t n, unsigned char * out);
 GSEC_Result sha1_final_body(GSEC_Sha1 * ctx, unsigned char * out);
 GSEC_Result sha1_update_body(GSEC_Sha1 * ctx, const void * data, size_t n);
+GSEC_Result sha224_body(const void * data, size_t n, unsigned char * out);
+GSEC_Result sha224_final_body(GSEC_Sha224 * ctx, unsigned char * out);
+GSEC_Result sha224_update_body(GSEC_Sha224 * ctx, const void * data, size_t n);
 GSEC_Result sha256_body(const void * data, size_t n, unsigned char * out);
 GSEC_Result sha256_final_body(GSEC_Sha256 * ctx, unsigned char * out);
 GSEC_Result sha256_update_body(GSEC_Sha256 * ctx, const void * data, size_t n);

@@ -16,7 +16,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 NO_SECRET = {
     "takes no input": [
-        "gsec_sha1_init", "gsec_sha256_init", "gsec_sha384_init",
+        "gsec_sha1_init", "gsec_sha224_init",
+        "gsec_sha256_init", "gsec_sha384_init",
         "gsec_sha512_init", "gsec_sha512_256_init", "gsec_md5_init",
         "gsec_allocator_default", "gsec_limits_default",
         "gsec_result_string", "gsec_version_string", "gsec_version_number",

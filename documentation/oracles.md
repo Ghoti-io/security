@@ -227,7 +227,7 @@ hand-edited expected digest would not have.
 
 The parser rejects a truncated hex string, an odd number of digits, an
 uppercase digit, a boolean expectation, and a length that does not match
-the bytes. `equal`, the six hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
+the bytes. `equal`, the hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdh_p521`, `ecdsa_p256`, `ecdsa_p384`, `ecdsa_p521`, `ecdh_p521_acvp`, `ecdsa_p521_acvp`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
 `rsa_crt`, `rsa_oaep`, `rsa_keygen_acvp`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
@@ -241,7 +241,7 @@ They and the ML-KEM, ML-DSA and SLH-DSA files are NIST's ACVP sets, converted by
 and the SHA-256 of each JSON file it read. `sha512_256_cavp.vec` is a second
 file for SHA-512/256: NIST's CAVP short messages, 33 of its 128 long ones, and
 its Monte Carlo chain, converted by `tools/cavp_sha_vec.py`, whose header names
-the archive's SHA-256. The ACVP set for that hash has no message shorter than
+the archive's SHA-256. `sha224_cavp.vec` is the same for SHA-224. The ACVP set for SHA-512/256 has no message shorter than
 215 bytes, and the padding boundaries are below that. A
 later primitive adds a file in the same commit as the function, and names
 it on the registry row.

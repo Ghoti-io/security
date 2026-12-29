@@ -12,6 +12,7 @@
  */
 
 #include "test_helpers.h"
+#include "vec_reader.h"
 
 #include <cstring>
 #include <fstream>
@@ -178,6 +179,23 @@ void expect_hash(const unsigned char * msg, size_t n,
   EXPECT_EQ(gsec_wipe(streamed, sizeof streamed), GSEC_OK);
 }
 
+void expect_hash224(const unsigned char * msg, size_t n,
+    const gsectest::Bytes & digest) {
+  unsigned char got[GSEC_SHA224_DIGEST_LEN];
+  GSEC_Sha224 ctx;
+
+  ASSERT_EQ(digest.size(), size_t(GSEC_SHA224_DIGEST_LEN));
+  ASSERT_EQ(gsec_sha224(n == 0 ? nullptr : msg, n, got), GSEC_OK);
+  EXPECT_EQ(gsec_equal(got, digest.data(), sizeof got), GSEC_OK);
+
+  ASSERT_EQ(gsec_sha224_init(&ctx), GSEC_OK);
+  for (size_t i = 0; i < n; i++) {
+    ASSERT_EQ(gsec_sha224_update(&ctx, msg + i, 1), GSEC_OK);
+  }
+  ASSERT_EQ(gsec_sha224_final(&ctx, got), GSEC_OK);
+  EXPECT_EQ(gsec_equal(got, digest.data(), sizeof got), GSEC_OK);
+}
+
 }  /* namespace */
 
 TEST(Sha256, CommittedFileMatchesEveryCase) {
@@ -251,6 +269,148 @@ TEST(Sha256, ArgumentsAndAFinishedContext) {
   EXPECT_EQ(gsec_sha256_update(&ctx, &byte, 1), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_sha256_final(&ctx, dig), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_wipe(dig, sizeof dig), GSEC_OK);
+}
+
+TEST(Sha224, CommittedFileMatchesEveryCase) {
+  std::vector<gsectest::VecCase> cases;
+  std::string error;
+  ASSERT_TRUE(gsectest::read_vec("sha224.vec", "sha224", {"msg", "digest"}, {},
+      &cases, &error)) << error;
+  ASSERT_EQ(cases.size(), 8u);
+  for (const gsectest::VecCase & c : cases) {
+    SCOPED_TRACE(c.name);
+    gsectest::Bytes msg = gsectest::vec_bytes(c, "msg");
+    expect_hash224(msg.data(), msg.size(), gsectest::vec_bytes(c, "digest"));
+  }
+}
+
+/* Every length from 0 to 64 bytes, long messages, and the chain
+ * M = MD[i-3] || MD[i-2] || MD[i-1], a thousand hashes per checkpoint. */
+TEST(Sha224, MatchesTheCavpVectors) {
+  std::vector<gsectest::VecCase> cases;
+  std::string error;
+  size_t shorts = 0;
+  size_t longs = 0;
+  size_t checkpoints = 0;
+  ASSERT_TRUE(gsectest::read_vec("sha224_cavp.vec", "sha224",
+      {"kind", "msg", "md"}, {"md"}, &cases, &error)) << error;
+  for (const gsectest::VecCase & c : cases) {
+    SCOPED_TRACE(c.name);
+    gsectest::Bytes msg = gsectest::vec_bytes(c, "msg");
+    const std::string & kind = c.one("kind");
+    if (kind == "short" || kind == "long") {
+      if (kind == "short") {
+        EXPECT_EQ(msg.size(), shorts);
+        shorts++;
+      } else {
+        longs++;
+      }
+      expect_hash224(msg.data(), msg.size(), gsectest::vec_bytes(c, "md"));
+      continue;
+    }
+    ASSERT_EQ(kind, "monte");
+    gsectest::Bytes seed = msg;
+    for (const std::string & hex : c.fields.at("md")) {
+      gsectest::Bytes last[3] = {seed, seed, seed};
+      gsectest::Bytes want;
+      for (int i = 0; i < 1000; i++) {
+        gsectest::Bytes joined;
+        gsectest::Bytes next(GSEC_SHA224_DIGEST_LEN);
+        for (const gsectest::Bytes & part : last) {
+          joined.insert(joined.end(), part.begin(), part.end());
+        }
+        ASSERT_EQ(gsec_sha224(joined.data(), joined.size(), next.data()),
+            GSEC_OK);
+        last[0] = last[1];
+        last[1] = last[2];
+        last[2] = next;
+      }
+      seed = last[2];
+      ASSERT_TRUE(gsectest::vec_hex(hex, &want));
+      ASSERT_EQ(seed, want) << "checkpoint " << checkpoints;
+      checkpoints++;
+    }
+  }
+  EXPECT_EQ(shorts, 65u);
+  EXPECT_EQ(longs, 33u);
+  EXPECT_EQ(checkpoints, 100u);
+}
+
+TEST(Sha224, MillionAs) {
+  static const unsigned char digest[GSEC_SHA224_DIGEST_LEN] = {
+    0x20, 0x79, 0x46, 0x55, 0x98, 0x0c, 0x91, 0xd8, 0xbb, 0xb4, 0xc1, 0xea, 0x97, 0x61, 0x8a, 0x4b, 0xf0, 0x3f, 0x42, 0x58, 0x19, 0x48, 0xb2, 0xee, 0x4e, 0xe7, 0xad, 0x67
+  };
+  std::vector<unsigned char> msg(1000000, static_cast<unsigned char>('a'));
+  unsigned char got[GSEC_SHA224_DIGEST_LEN];
+
+  ASSERT_EQ(gsec_sha224(msg.data(), msg.size(), got), GSEC_OK);
+  EXPECT_EQ(gsec_equal(got, digest, sizeof got), GSEC_OK);
+}
+
+/* FIPS 180-4 section 5.3.2's words are the low halves of the words SHA-384
+ * starts from. Planting SHA-256's words gives its digest, cut short. */
+TEST(Sha224, InitialValueAndTruncation) {
+  GSEC_Sha224 ctx;
+  GSEC_Sha256 other;
+  GSEC_Sha384 wide;
+  unsigned char planted[GSEC_SHA224_DIGEST_LEN];
+  unsigned char right[GSEC_SHA224_DIGEST_LEN];
+  unsigned char full[GSEC_SHA256_DIGEST_LEN];
+
+  ASSERT_EQ(gsec_sha224_init(&ctx), GSEC_OK);
+  ASSERT_EQ(gsec_sha384_init(&wide), GSEC_OK);
+  for (size_t i = 0; i < 8; i++) {
+    EXPECT_EQ(ctx.sha256.state[i],
+        static_cast<uint32_t>(wide.state[i])) << "word " << i;
+  }
+  ASSERT_EQ(gsec_sha224("abc", 3, right), GSEC_OK);
+  ASSERT_EQ(gsec_sha256("abc", 3, full), GSEC_OK);
+  EXPECT_EQ(gsec_equal(right, full, sizeof right), GSEC_ERR_MISMATCH);
+
+  ASSERT_EQ(gsec_sha256_init(&other), GSEC_OK);
+  std::memcpy(ctx.sha256.state, other.state, sizeof ctx.sha256.state);
+  ASSERT_EQ(gsec_sha224_update(&ctx, "abc", 3), GSEC_OK);
+  ASSERT_EQ(gsec_sha224_final(&ctx, planted), GSEC_OK);
+  EXPECT_EQ(gsec_equal(planted, full, sizeof planted), GSEC_OK);
+}
+
+TEST(Sha224, ArgumentsContextsAndLength) {
+  GSEC_Sha224 ctx;
+  GSEC_Sha256 other;
+  unsigned char dig[GSEC_SHA256_DIGEST_LEN];
+  unsigned char zeros[sizeof ctx] = {0};
+  unsigned char area[GSEC_SHA224_DIGEST_LEN + 2];
+  const unsigned char byte = 0x61;
+
+  EXPECT_EQ(gsec_sha224_init(nullptr), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_sha224(nullptr, 1, dig), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_sha224(&byte, 1, nullptr), GSEC_ERR_INVALID);
+
+  /* Neither hash takes the other's context. */
+  ASSERT_EQ(gsec_sha224_init(&ctx), GSEC_OK);
+  EXPECT_EQ(gsec_sha256_update(&ctx.sha256, &byte, 1), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_sha256_final(&ctx.sha256, dig), GSEC_ERR_INVALID);
+  ASSERT_EQ(gsec_sha256_init(&ctx.sha256), GSEC_OK);
+  EXPECT_EQ(gsec_sha224_update(&ctx, &byte, 1), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_sha224_final(&ctx, dig), GSEC_ERR_INVALID);
+  ASSERT_EQ(gsec_sha256_init(&other), GSEC_OK);
+
+  ASSERT_EQ(gsec_sha224_init(&ctx), GSEC_OK);
+  EXPECT_EQ(gsec_sha224_update(nullptr, &byte, 1), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_sha224_update(&ctx, nullptr, 1), GSEC_ERR_INVALID);
+  EXPECT_EQ(gsec_sha224_update(&ctx, nullptr, 0), GSEC_OK);
+  EXPECT_EQ(gsec_sha224_final(&ctx, nullptr), GSEC_ERR_INVALID);
+  std::memset(area, 0xa5, sizeof area);
+  ASSERT_EQ(gsec_sha224_final(&ctx, area + 1), GSEC_OK);
+  EXPECT_EQ(area[0], 0xa5);
+  EXPECT_EQ(area[GSEC_SHA224_DIGEST_LEN + 1], 0xa5);
+  EXPECT_EQ(std::memcmp(&ctx, zeros, sizeof ctx), 0);
+  EXPECT_EQ(gsec_sha224_final(&ctx, dig), GSEC_ERR_INVALID);
+
+  ASSERT_EQ(gsec_sha224_init(&ctx), GSEC_OK);
+  ctx.sha256.nbits = UINT64_MAX - 7;
+  EXPECT_EQ(gsec_sha224_update(&ctx, &byte, 1), GSEC_ERR_LIMIT);
+  EXPECT_EQ(std::memcmp(&ctx, zeros, sizeof ctx), 0);
 }
 
 int main(int argc, char ** argv) {

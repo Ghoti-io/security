@@ -21,6 +21,10 @@
 /**
  * @file
  *
+ * SHA-224 is SHA-256 with its own initial value and a shorter digest (FIPS
+ * 180-4 section 6.3), so the two share everything below the public calls; the
+ * magic number is what keeps one's context from the other's functions.
+ *
  * SHA-256 compression is additions, rotations, and bitwise functions from
  * FIPS 180-4 section 6.2. The round constants are indexed by the round
  * number. The message schedule is arithmetic on the block. Neither indexes
@@ -30,6 +34,7 @@
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/secret.h>
+#include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
 
 #include "../core/unwrapped.h"
@@ -38,6 +43,7 @@
 #include "sha256_rounds.h"
 
 #define GSEC_SHA256_MAGIC 0x53484132u
+#define GSEC_SHA224_MAGIC 0x53323234u
 
 static const uint32_t K[64] = {
   0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u,
@@ -95,6 +101,10 @@ static void store_be(unsigned char * p, uint32_t x) {
 
 static int live(const GSEC_Sha256 * ctx) {
   return ctx->magic == GSEC_SHA256_MAGIC;
+}
+
+static int live224(const GSEC_Sha224 * ctx) {
+  return ctx->sha256.magic == GSEC_SHA224_MAGIC;
 }
 
 void sha256_rounds(uint32_t state[8], const unsigned char block[64],
@@ -167,14 +177,11 @@ GSEC_Result gsec_sha256_init(GSEC_Sha256 * ctx) {
   return GSEC_OK;
 }
 
-GSEC_OUT_OF_LINE GSEC_Result sha256_update_body(
-    GSEC_Sha256 * ctx, const void * data, size_t n) {
+/* The update of a context that has been checked to be live. */
+static GSEC_Result absorb(GSEC_Sha256 * ctx, const void * data, size_t n) {
   const unsigned char * p;
   uint64_t add;
 
-  if (ctx == NULL || !live(ctx)) {
-    return GSEC_ERR_INVALID;
-  }
   if (n == 0) {
     return GSEC_OK;
   }
@@ -217,27 +224,10 @@ GSEC_OUT_OF_LINE GSEC_Result sha256_update_body(
   return GSEC_OK;
 }
 
-/* Whether this update only copies into the context's block. */
-static inline int sha256_buffers(const GSEC_Sha256 * ctx, size_t n) {
-  return ctx != NULL && live(ctx) &&
-      stack_clear_buffers(ctx->block_len, GSEC_SHA256_BLOCK_LEN, n);
-}
-
-GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
-  return registers_clear_then(stack_clear_hash_update_then(
-      sha256_buffers(ctx, n), sha256_update_body(ctx, data, n)));
-}
-
-GSEC_OUT_OF_LINE GSEC_Result sha256_final_body(
-    GSEC_Sha256 * ctx, unsigned char * out) {
+/* The digest of a live context, its first words of the chaining value, and
+ * then nothing left of the context. */
+static void finish(GSEC_Sha256 * ctx, unsigned char * out, unsigned words) {
   unsigned i;
-
-  if (ctx == NULL || !live(ctx)) {
-    return GSEC_ERR_INVALID;
-  }
-  if (out == NULL) {
-    return GSEC_ERR_INVALID;
-  }
 
   ctx->block[ctx->block_len++] = 0x80u;
   if (ctx->block_len > 56u) {
@@ -253,10 +243,37 @@ GSEC_OUT_OF_LINE GSEC_Result sha256_final_body(
   store_be(ctx->block + 60, (uint32_t)ctx->nbits);
   compress(ctx, ctx->block);
 
-  for (i = 0; i < 8u; i++) {
+  for (i = 0; i < words; i++) {
     store_be(out + (i * 4u), ctx->state[i]);
   }
   gsec_wipe(ctx, sizeof *ctx);
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha256_update_body(
+    GSEC_Sha256 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || !live(ctx)) {
+    return GSEC_ERR_INVALID;
+  }
+  return absorb(ctx, data, n);
+}
+
+/* Whether this update only copies into the context's block. */
+static inline int sha256_buffers(const GSEC_Sha256 * ctx, size_t n) {
+  return ctx != NULL && live(ctx) &&
+      stack_clear_buffers(ctx->block_len, GSEC_SHA256_BLOCK_LEN, n);
+}
+
+GSEC_Result gsec_sha256_update(GSEC_Sha256 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      sha256_buffers(ctx, n), sha256_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha256_final_body(
+    GSEC_Sha256 * ctx, unsigned char * out) {
+  if (ctx == NULL || !live(ctx) || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  finish(ctx, out, 8u);
   return GSEC_OK;
 }
 
@@ -289,4 +306,80 @@ GSEC_OUT_OF_LINE GSEC_Result sha256_body(
 GSEC_Result gsec_sha256(const void * data, size_t n, unsigned char * out) {
   return registers_clear_then(
       stack_clear_hash_then(sha256_body(data, n, out)));
+}
+
+GSEC_Result gsec_sha224_init(GSEC_Sha224 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  ctx->sha256.state[0] = 0xc1059ed8u;
+  ctx->sha256.state[1] = 0x367cd507u;
+  ctx->sha256.state[2] = 0x3070dd17u;
+  ctx->sha256.state[3] = 0xf70e5939u;
+  ctx->sha256.state[4] = 0xffc00b31u;
+  ctx->sha256.state[5] = 0x68581511u;
+  ctx->sha256.state[6] = 0x64f98fa7u;
+  ctx->sha256.state[7] = 0xbefa4fa4u;
+  ctx->sha256.magic = GSEC_SHA224_MAGIC;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha224_update_body(
+    GSEC_Sha224 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || !live224(ctx)) {
+    return GSEC_ERR_INVALID;
+  }
+  return absorb(&ctx->sha256, data, n);
+}
+
+/* Whether this update only copies into the context's block. */
+static inline int sha224_buffers(const GSEC_Sha224 * ctx, size_t n) {
+  return ctx != NULL && live224(ctx) &&
+      stack_clear_buffers(ctx->sha256.block_len, GSEC_SHA224_BLOCK_LEN, n);
+}
+
+GSEC_Result gsec_sha224_update(GSEC_Sha224 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      sha224_buffers(ctx, n), sha224_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha224_final_body(
+    GSEC_Sha224 * ctx, unsigned char * out) {
+  if (ctx == NULL || !live224(ctx) || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  finish(&ctx->sha256, out, 7u);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha224_final(GSEC_Sha224 * ctx, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha224_final_body(ctx, out)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha224_body(
+    const void * data, size_t n, unsigned char * out) {
+  GSEC_Sha224 ctx;
+  GSEC_Result result;
+
+  result = gsec_sha224_init(&ctx);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = sha224_update_body(&ctx, data, n);
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+    return result;
+  }
+  result = sha224_final_body(&ctx, out);
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha224(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha224_body(data, n, out)));
 }

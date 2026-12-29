@@ -113,7 +113,7 @@ HASH_NAME = {
 # requires this set to match primitives.txt. Each name is passed to saw()
 # when that comparison actually runs, and finish() fails if one did not.
 COVERED = (
-    "sha256", "sha384", "sha512", "sha512_256", "sha1", "md5",
+    "sha224", "sha256", "sha384", "sha512", "sha512_256", "sha1", "md5",
     "hmac", "hkdf", "pbkdf2",
     "aes_encrypt", "aes_decrypt", "aes_ctr", "aes_cbc", "aes_gcm",
     "chacha20_poly1305", "des", "rc2", "rc4",
@@ -435,7 +435,7 @@ def library_wide(binary, alg, data, chunk, hexlen):
 
 
 def diff_wide():
-    saw("sha384", "sha512", "sha512_256")
+    saw("sha224", "sha384", "sha512", "sha512_256")
     binary = os.environ.get("GSEC_HASH_BIN", "")
     if not binary:
         sys.stderr.write("GSEC_HASH_BIN is not set\n")
@@ -448,6 +448,11 @@ def diff_wide():
         ("two-wide-blocks",
          b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn"
          b"hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"),
+        ("pad-55", b"a" * 55),
+        ("pad-56", b"a" * 56),
+        ("pad-63", b"a" * 63),
+        ("pad-64", b"a" * 64),
+        ("pad-65", b"a" * 65),
         ("pad-111", b"a" * 111),
         ("pad-112", b"a" * 112),
         ("pad-127", b"a" * 127),
@@ -457,7 +462,7 @@ def diff_wide():
         ("bytes", bytes(range(256))),
     ]
     algs = (("sha512", "-sha512", 128), ("sha384", "-sha384", 96),
-            ("sha512_256", "-sha512-256", 64))
+            ("sha224", "-sha224", 56), ("sha512_256", "-sha512-256", 64))
     for alg, flag, hexlen in algs:
         for name, data in messages:
             want = openssl_wide(flag, data)

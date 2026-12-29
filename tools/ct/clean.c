@@ -38,6 +38,7 @@
 #include <ghoti.io/security/mlkem768.h>
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
@@ -414,6 +415,15 @@ int main(void) {
     gsec_poison(secret, sizeof secret);
     if (gsec_sha384(secret, sizeof secret, digest) != GSEC_OK) {
       return 9;
+    }
+    gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char digest[GSEC_SHA224_DIGEST_LEN];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_sha224(secret, sizeof secret, digest) != GSEC_OK) {
+      return 50;
     }
     gsec_wipe(digest, sizeof digest);
   }

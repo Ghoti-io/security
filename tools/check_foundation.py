@@ -228,6 +228,8 @@ def main():
         "gsec_md5", "gsec_md5_init", "gsec_md5_update", "gsec_md5_final",
         "gsec_sha1", "gsec_sha1_init", "gsec_sha1_update",
         "gsec_sha1_final",
+        "gsec_sha224", "gsec_sha224_init", "gsec_sha224_update",
+        "gsec_sha224_final",
         "gsec_sha256", "gsec_sha256_init", "gsec_sha256_update",
         "gsec_sha256_final",
         "gsec_sha384", "gsec_sha384_init", "gsec_sha384_update",

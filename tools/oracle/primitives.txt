@@ -21,6 +21,7 @@ equal	implemented	self	tests/data/vectors/equal.vec
 wipe	implemented	self	-
 random	implemented	self	-
 
+sha224	implemented	openssl	tests/data/vectors/sha224.vec
 sha256	implemented	openssl	tests/data/vectors/sha256.vec
 sha384	implemented	openssl	tests/data/vectors/sha384.vec
 sha512	implemented	openssl	tests/data/vectors/sha512.vec
