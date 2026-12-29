@@ -16,16 +16,18 @@
 #include <ghoti.io/security/secret.h>
 
 static uint32_t hash_of(uint8_t sel) {
-  switch (sel & 3u) {
-  case 0:
-    return GSEC_HKDF_SHA1;
-  case 1:
-    return GSEC_HKDF_SHA256;
-  case 2:
-    return GSEC_HKDF_SHA384;
-  default:
-    return GSEC_HKDF_SHA512;
-  }
+  static const uint32_t ids[] = {
+    GSEC_HKDF_SHA1,
+    GSEC_HKDF_SHA256,
+    GSEC_HKDF_SHA384,
+    GSEC_HKDF_SHA512,
+    GSEC_HKDF_SHA224,
+    GSEC_HKDF_SHA3_224,
+    GSEC_HKDF_SHA3_256,
+    GSEC_HKDF_SHA3_384,
+    GSEC_HKDF_SHA3_512,
+  };
+  return ids[sel % (sizeof ids / sizeof ids[0])];
 }
 
 static size_t digest_len(uint32_t hash) {
@@ -37,6 +39,21 @@ static size_t digest_len(uint32_t hash) {
   }
   if (hash == GSEC_HKDF_SHA384) {
     return GSEC_SHA384_DIGEST_LEN;
+  }
+  if (hash == GSEC_HKDF_SHA224) {
+    return GSEC_SHA224_DIGEST_LEN;
+  }
+  if (hash == GSEC_HKDF_SHA3_224) {
+    return GSEC_SHA3_224_DIGEST_LEN;
+  }
+  if (hash == GSEC_HKDF_SHA3_256) {
+    return GSEC_SHA3_256_DIGEST_LEN;
+  }
+  if (hash == GSEC_HKDF_SHA3_384) {
+    return GSEC_SHA3_384_DIGEST_LEN;
+  }
+  if (hash == GSEC_HKDF_SHA3_512) {
+    return GSEC_SHA3_512_DIGEST_LEN;
   }
   return GSEC_SHA512_DIGEST_LEN;
 }

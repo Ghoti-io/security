@@ -7,6 +7,7 @@
  */
 
 #include "test_helpers.h"
+#include "vec_reader.h"
 
 #include <cstring>
 #include <fstream>
@@ -73,6 +74,31 @@ bool hash_id(const std::string & name, uint32_t * id, size_t * digest_len) {
   if (name == "sha512") {
     *id = GSEC_HMAC_SHA512;
     *digest_len = GSEC_SHA512_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha224") {
+    *id = GSEC_HMAC_SHA224;
+    *digest_len = GSEC_SHA224_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_224") {
+    *id = GSEC_HMAC_SHA3_224;
+    *digest_len = GSEC_SHA3_224_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_256") {
+    *id = GSEC_HMAC_SHA3_256;
+    *digest_len = GSEC_SHA3_256_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_384") {
+    *id = GSEC_HMAC_SHA3_384;
+    *digest_len = GSEC_SHA3_384_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_512") {
+    *id = GSEC_HMAC_SHA3_512;
+    *digest_len = GSEC_SHA3_512_DIGEST_LEN;
     return true;
   }
   return false;
@@ -272,6 +298,32 @@ TEST(Hmac, ArgumentsAndAFinishedContext) {
       sizeof ctx), GSEC_OK);
   EXPECT_EQ(gsec_hmac_update(&ctx, &byte, 1), GSEC_ERR_INVALID);
   EXPECT_EQ(gsec_wipe(mac, sizeof mac), GSEC_OK);
+}
+
+/* NIST's ACVP sets for HMAC over SHA-224 and SHA-3, whose MACs are cut. */
+TEST(Hmac, AcvpSha224AndSha3) {
+  std::vector<gsectest::VecCase> cases;
+  std::string error;
+  ASSERT_TRUE(gsectest::read_vec("hmac_acvp.vec", "hmac_acvp",
+      {"hash", "key", "msg", "mac"}, {}, &cases, &error)) << error;
+  size_t ran = 0;
+  for (const gsectest::VecCase & c : cases) {
+    SCOPED_TRACE(c.name);
+    uint32_t hash = 0;
+    size_t digest_len = 0;
+    ASSERT_TRUE(hash_id(c.one("hash"), &hash, &digest_len));
+    std::vector<unsigned char> key = gsectest::vec_bytes(c, "key");
+    std::vector<unsigned char> msg = gsectest::vec_bytes(c, "msg");
+    std::vector<unsigned char> mac = gsectest::vec_bytes(c, "mac");
+    ASSERT_GT(mac.size(), 0u);
+    ASSERT_LE(mac.size(), digest_len);
+    unsigned char got[GSEC_SHA512_DIGEST_LEN];
+    ASSERT_EQ(gsec_hmac(hash, key.data(), key.size(), msg.data(), msg.size(),
+        got), GSEC_OK);
+    EXPECT_EQ(std::memcmp(got, mac.data(), mac.size()), 0);
+    ran++;
+  }
+  EXPECT_EQ(ran, 750u);
 }
 
 int main(int argc, char ** argv) {

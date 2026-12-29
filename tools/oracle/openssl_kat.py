@@ -61,6 +61,11 @@ HMAC_FILES = (
     ("hmac_sha256_test.json", "sha256", 174),
     ("hmac_sha384_test.json", "sha384", 174),
     ("hmac_sha512_test.json", "sha512", 174),
+    ("hmac_sha224_test.json", "sha224", 172),
+    ("hmac_sha3_224_test.json", "sha3_224", 172),
+    ("hmac_sha3_256_test.json", "sha3_256", 174),
+    ("hmac_sha3_384_test.json", "sha3_384", 174),
+    ("hmac_sha3_512_test.json", "sha3_512", 174),
 )
 HKDF_FILES = (
     ("hkdf_sha1_test.json", "sha1", 87),
@@ -73,6 +78,7 @@ PBKDF2_FILES = (
     ("pbkdf2_hmacsha256_test.json", "sha256", 60),
     ("pbkdf2_hmacsha384_test.json", "sha384", 58),
     ("pbkdf2_hmacsha512_test.json", "sha512", 58),
+    ("pbkdf2_hmacsha224_test.json", "sha224", 58),
 )
 RSAES_FILES = (
     ("rsa_pkcs1_2048_test.json", 67),
@@ -605,6 +611,16 @@ def diff_hmac():
         ("sha512", "-sha512", 128, long_key,
          b"Test Using Larger Than Block-Size Key - Hash Key First"),
         ("sha256", "-sha256", 64, "6b6579", b""),
+        ("sha224", "-sha224", 56, hi, b"Hi There"),
+        ("sha224", "-sha224", 56, long_key, b"a key longer than the block"),
+        ("sha3_224", "-sha3-224", 56, hi, b"Hi There"),
+        ("sha3_224", "-sha3-224", 56, long_key, b"a key longer than the block"),
+        ("sha3_256", "-sha3-256", 64, hi, b"Hi There"),
+        ("sha3_256", "-sha3-256", 64, long_key, b"a key longer than the block"),
+        ("sha3_384", "-sha3-384", 96, hi, b"Hi There"),
+        ("sha3_384", "-sha3-384", 96, long_key, b"a key longer than the block"),
+        ("sha3_512", "-sha3-512", 128, hi, b"Hi There"),
+        ("sha3_512", "-sha3-512", 128, long_key, b"a key longer than the block"),
     ]
     for alg, flag, hexlen, key, data in cases:
         want = openssl_hmac(flag, key, data)
@@ -675,6 +691,11 @@ def diff_hkdf():
         ("sha1", "SHA1", ikm_sha1, salt, info, 42),
         ("sha384", "SHA384", ikm, salt, info, 42),
         ("sha512", "SHA512", ikm, salt, info, 42),
+        ("sha224", "SHA224", ikm, salt, info, 38),
+        ("sha3_224", "SHA3-224", ikm, salt, info, 38),
+        ("sha3_256", "SHA3-256", ikm, salt, info, 42),
+        ("sha3_384", "SHA3-384", ikm, salt, info, 58),
+        ("sha3_512", "SHA3-512", ikm, salt, info, 74),
     ]
     for alg, digest, key, salt_hex, info_hex, n in cases:
         want = openssl_hkdf(digest, key, salt_hex, info_hex, n)
@@ -737,6 +758,11 @@ def diff_pbkdf2():
         ("sha256", "SHA256", password, salt, 2, 32),
         ("sha384", "SHA384", password, salt, 1, 48),
         ("sha512", "SHA512", password, salt, 1, 64),
+        ("sha224", "SHA224", password, salt, 3, 37),
+        ("sha3_224", "SHA3-224", password, salt, 3, 37),
+        ("sha3_256", "SHA3-256", password, salt, 3, 41),
+        ("sha3_384", "SHA3-384", password, salt, 3, 57),
+        ("sha3_512", "SHA3-512", password, salt, 3, 73),
     ]
     for alg, digest, key, salt_hex, iterations, n in cases:
         want = openssl_pbkdf2(digest, key, salt_hex, iterations, n)
@@ -2657,7 +2683,9 @@ def diff_wycheproof_macs():
         if data is None:
             return 1
         checked = 0
-        digest = {"sha1": 40, "sha256": 64, "sha384": 96, "sha512": 128}[alg]
+        digest = {"sha1": 40, "sha224": 56, "sha256": 64, "sha384": 96,
+            "sha512": 128, "sha3_224": 56, "sha3_256": 64, "sha3_384": 96,
+            "sha3_512": 128}[alg]
         for group in data["testGroups"]:
             for case in group["tests"]:
                 checked += 1

@@ -95,6 +95,26 @@ static uint32_t hash_id(const char * name, size_t * digest_len) {
     *digest_len = GSEC_SHA512_DIGEST_LEN;
     return GSEC_HMAC_SHA512;
   }
+  if (strcmp(name, "sha224") == 0) {
+    *digest_len = GSEC_SHA224_DIGEST_LEN;
+    return GSEC_HMAC_SHA224;
+  }
+  if (strcmp(name, "sha3_224") == 0) {
+    *digest_len = GSEC_SHA3_224_DIGEST_LEN;
+    return GSEC_HMAC_SHA3_224;
+  }
+  if (strcmp(name, "sha3_256") == 0) {
+    *digest_len = GSEC_SHA3_256_DIGEST_LEN;
+    return GSEC_HMAC_SHA3_256;
+  }
+  if (strcmp(name, "sha3_384") == 0) {
+    *digest_len = GSEC_SHA3_384_DIGEST_LEN;
+    return GSEC_HMAC_SHA3_384;
+  }
+  if (strcmp(name, "sha3_512") == 0) {
+    *digest_len = GSEC_SHA3_512_DIGEST_LEN;
+    return GSEC_HMAC_SHA3_512;
+  }
   return 0;
 }
 
@@ -213,7 +233,7 @@ int main(int argc, char ** argv) {
   size_t chunk = 0;
 
   if (argc != 3 && argc != 5) {
-    fprintf(stderr, "usage: hmac sha1|sha256|sha384|sha512 hexkey [--chunk N]\n");
+    fprintf(stderr, "usage: hmac NAME hexkey [--chunk N]\n");
     return 2;
   }
   hash = hash_id(argv[1], &digest_len);

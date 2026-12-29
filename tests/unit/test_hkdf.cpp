@@ -77,6 +77,31 @@ bool hash_id(const std::string & name, uint32_t * id, size_t * digest_len) {
     *digest_len = GSEC_SHA512_DIGEST_LEN;
     return true;
   }
+  if (name == "sha224") {
+    *id = GSEC_HKDF_SHA224;
+    *digest_len = GSEC_SHA224_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_224") {
+    *id = GSEC_HKDF_SHA3_224;
+    *digest_len = GSEC_SHA3_224_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_256") {
+    *id = GSEC_HKDF_SHA3_256;
+    *digest_len = GSEC_SHA3_256_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_384") {
+    *id = GSEC_HKDF_SHA3_384;
+    *digest_len = GSEC_SHA3_384_DIGEST_LEN;
+    return true;
+  }
+  if (name == "sha3_512") {
+    *id = GSEC_HKDF_SHA3_512;
+    *digest_len = GSEC_SHA3_512_DIGEST_LEN;
+    return true;
+  }
   return false;
 }
 

@@ -145,7 +145,9 @@ other way round: `examples/rsa_keygen.c` (`GSEC_RSA_KEYGEN_BIN`) makes a
 lcm(p - 1, q - 1), and OpenSSL and this library must sign the same bytes with
 it. HMAC is
 compared the same way: `examples/hmac.c` (`GSEC_HMAC_BIN`) against
-`openssl dgst -mac HMAC`. HKDF uses `examples/hkdf.c` (`GSEC_HKDF_BIN`)
+`openssl dgst -mac HMAC`, over every hash it takes, and against the
+Wycheproof HMAC files; `tests/unit/test_hmac.cpp` also runs NIST's ACVP sets
+for HMAC over SHA-224 and SHA-3 (`hmac_acvp.vec`). HKDF uses `examples/hkdf.c` (`GSEC_HKDF_BIN`)
 against `openssl kdf HKDF`. PBKDF2 uses `examples/pbkdf2.c`
 (`GSEC_PBKDF2_BIN`) against `openssl kdf PBKDF2`. Argon2 uses
 `examples/argon2.c` against `openssl kdf ARGON2D`, `ARGON2I`, and

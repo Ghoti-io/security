@@ -22,7 +22,8 @@
  * @file hkdf.h
  *
  * HKDF, as RFC 5869 specifies it, over HMAC-SHA-1, HMAC-SHA-256,
- * HMAC-SHA-384, and HMAC-SHA-512.
+ * HMAC-SHA-384, HMAC-SHA-512, HMAC-SHA-224, and HMAC over each SHA-3 (RFC
+ * 9688 names the SHA-3 forms for CMS).
  *
  * This is the derivation TLS 1.3 uses for high-entropy input. It is not
  * PBKDF2. PBKDF2 is deliberately slow and is for a low-entropy password.
@@ -60,14 +61,28 @@ extern "C" {
 /** HKDF with HMAC-SHA-512. The same value as ::GSEC_HMAC_SHA512. */
 #define GSEC_HKDF_SHA512 GSEC_HMAC_SHA512
 
+/** HKDF with HMAC-SHA224. The same value as ::GSEC_HMAC_SHA224. */
+#define GSEC_HKDF_SHA224 GSEC_HMAC_SHA224
+
+/** HKDF with HMAC-SHA3-224. The same value as ::GSEC_HMAC_SHA3_224. */
+#define GSEC_HKDF_SHA3_224 GSEC_HMAC_SHA3_224
+
+/** HKDF with HMAC-SHA3-256. The same value as ::GSEC_HMAC_SHA3_256. */
+#define GSEC_HKDF_SHA3_256 GSEC_HMAC_SHA3_256
+
+/** HKDF with HMAC-SHA3-384. The same value as ::GSEC_HMAC_SHA3_384. */
+#define GSEC_HKDF_SHA3_384 GSEC_HMAC_SHA3_384
+
+/** HKDF with HMAC-SHA3-512. The same value as ::GSEC_HMAC_SHA3_512. */
+#define GSEC_HKDF_SHA3_512 GSEC_HMAC_SHA3_512
+
 /**
  * @brief HKDF-Extract: PRK = HMAC-Hash(salt, IKM).
  *
  * The PRK is one digest long. A salt of length zero is HashLen zero bytes,
  * which is what RFC 5869 specifies when the salt is not provided.
  *
- * @param hash ::GSEC_HKDF_SHA1, ::GSEC_HKDF_SHA256, ::GSEC_HKDF_SHA384, or
- *   ::GSEC_HKDF_SHA512.
+ * @param hash One of the GSEC_HKDF_ ids above.
  * @param salt Salt. NULL only when @p salt_len is 0.
  * @param salt_len Length of @p salt. Zero selects the RFC default salt.
  * @param ikm Input keying material. NULL only when @p ikm_len is 0.

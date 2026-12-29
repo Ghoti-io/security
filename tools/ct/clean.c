@@ -1318,7 +1318,9 @@ int main(void) {
     unsigned char mac[GSEC_SHA512_DIGEST_LEN];
     unsigned char okm[100];
     static const uint32_t hashes[] = {
-      GSEC_HMAC_SHA1, GSEC_HMAC_SHA256, GSEC_HMAC_SHA384, GSEC_HMAC_SHA512
+      GSEC_HMAC_SHA1, GSEC_HMAC_SHA256, GSEC_HMAC_SHA384, GSEC_HMAC_SHA512,
+      GSEC_HMAC_SHA224, GSEC_HMAC_SHA3_224, GSEC_HMAC_SHA3_256,
+      GSEC_HMAC_SHA3_384, GSEC_HMAC_SHA3_512
     };
 
     /* A key longer than the block, in pieces, under every hash. */

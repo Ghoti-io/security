@@ -128,9 +128,12 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
     measure(stack, p + "ecdsa sign", [&]() {                                  \
       return gsec_ecdsa_p##C##_sign(d.data(), "sample", 6, sig.data()); });   \
     for (uint32_t hash : {GSEC_HMAC_SHA256, GSEC_HMAC_SHA384,                 \
-             GSEC_HMAC_SHA512}) {                                             \
+             GSEC_HMAC_SHA512, GSEC_HMAC_SHA224, GSEC_HMAC_SHA3_224,         \
+             GSEC_HMAC_SHA3_512}) {                                           \
       const size_t n = hash == GSEC_HMAC_SHA256 ? 32u                         \
-          : hash == GSEC_HMAC_SHA384 ? 48u : 64u;                             \
+          : hash == GSEC_HMAC_SHA384 ? 48u                                    \
+          : hash == GSEC_HMAC_SHA224 || hash == GSEC_HMAC_SHA3_224 ? 28u      \
+          : 64u;                                                              \
       measure(stack, p + "ecdsa sign_digest " + std::to_string(n), [&]() {    \
         return gsec_ecdsa_p##C##_sign_digest(d.data(), hash, digest.data(),   \
             n, sig.data()); });                                               \

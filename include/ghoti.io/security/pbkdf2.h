@@ -21,8 +21,9 @@
 /**
  * @file pbkdf2.h
  *
- * PBKDF2, as RFC 8018 specifies it, with HMAC-SHA-1, HMAC-SHA-256,
- * HMAC-SHA-384, or HMAC-SHA-512 as the pseudorandom function.
+ * PBKDF2, as RFC 8018 specifies it, with HMAC-SHA-1, HMAC-SHA-224,
+ * HMAC-SHA-256, HMAC-SHA-384, HMAC-SHA-512, or HMAC over a SHA-3 as the
+ * pseudorandom function.
  *
  * This is the derivation WinZip AES uses, and it is deliberately slow: the
  * iteration count is the cost. It is for a low-entropy password. It is not
@@ -62,6 +63,21 @@ extern "C" {
 /** PBKDF2 with HMAC-SHA-512. The same value as ::GSEC_HMAC_SHA512. */
 #define GSEC_PBKDF2_SHA512 GSEC_HMAC_SHA512
 
+/** PBKDF2 with HMAC-SHA224. The same value as ::GSEC_HMAC_SHA224. */
+#define GSEC_PBKDF2_SHA224 GSEC_HMAC_SHA224
+
+/** PBKDF2 with HMAC-SHA3-224. The same value as ::GSEC_HMAC_SHA3_224. */
+#define GSEC_PBKDF2_SHA3_224 GSEC_HMAC_SHA3_224
+
+/** PBKDF2 with HMAC-SHA3-256. The same value as ::GSEC_HMAC_SHA3_256. */
+#define GSEC_PBKDF2_SHA3_256 GSEC_HMAC_SHA3_256
+
+/** PBKDF2 with HMAC-SHA3-384. The same value as ::GSEC_HMAC_SHA3_384. */
+#define GSEC_PBKDF2_SHA3_384 GSEC_HMAC_SHA3_384
+
+/** PBKDF2 with HMAC-SHA3-512. The same value as ::GSEC_HMAC_SHA3_512. */
+#define GSEC_PBKDF2_SHA3_512 GSEC_HMAC_SHA3_512
+
 /**
  * @brief Derive a key from a password.
  *
@@ -69,8 +85,7 @@ extern "C" {
  * each later U the HMAC of the previous one. INT(i) is four big-endian
  * bytes. The output is the concatenation of those blocks, cut to @p dk_len.
  *
- * @param hash ::GSEC_PBKDF2_SHA1, ::GSEC_PBKDF2_SHA256, ::GSEC_PBKDF2_SHA384,
- *   or ::GSEC_PBKDF2_SHA512.
+ * @param hash One of the GSEC_PBKDF2_ ids above.
  * @param password Password bytes. NULL only when @p password_len is 0.
  * @param password_len Length of @p password. Zero is an empty password,
  *   which RFC 6070 includes.

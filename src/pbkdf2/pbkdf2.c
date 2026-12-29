@@ -49,6 +49,21 @@ static size_t digest_len(uint32_t hash) {
   if (hash == GSEC_PBKDF2_SHA512) {
     return GSEC_SHA512_DIGEST_LEN;
   }
+  if (hash == GSEC_PBKDF2_SHA224) {
+    return GSEC_SHA224_DIGEST_LEN;
+  }
+  if (hash == GSEC_PBKDF2_SHA3_224) {
+    return GSEC_SHA3_224_DIGEST_LEN;
+  }
+  if (hash == GSEC_PBKDF2_SHA3_256) {
+    return GSEC_SHA3_256_DIGEST_LEN;
+  }
+  if (hash == GSEC_PBKDF2_SHA3_384) {
+    return GSEC_SHA3_384_DIGEST_LEN;
+  }
+  if (hash == GSEC_PBKDF2_SHA3_512) {
+    return GSEC_SHA3_512_DIGEST_LEN;
+  }
   return 0;
 }
 

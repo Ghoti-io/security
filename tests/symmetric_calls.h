@@ -259,7 +259,12 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
       hashes[] = {{GSEC_HMAC_SHA1, "sha1", 20, 64},
           {GSEC_HMAC_SHA256, "sha256", 32, 64},
           {GSEC_HMAC_SHA384, "sha384", 48, 128},
-          {GSEC_HMAC_SHA512, "sha512", 64, 128}};
+          {GSEC_HMAC_SHA512, "sha512", 64, 128},
+          {GSEC_HMAC_SHA224, "sha224", 28, 64},
+          {GSEC_HMAC_SHA3_224, "sha3_224", 28, 144},
+          {GSEC_HMAC_SHA3_256, "sha3_256", 32, 136},
+          {GSEC_HMAC_SHA3_384, "sha3_384", 48, 104},
+          {GSEC_HMAC_SHA3_512, "sha3_512", 64, 72}};
   for (const auto & h : hashes) {
     const uint32_t id = h.id;
     const size_t dig = h.len;

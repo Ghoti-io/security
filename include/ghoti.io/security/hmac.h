@@ -21,8 +21,10 @@
 /**
  * @file hmac.h
  *
- * HMAC, as FIPS 198-1 and RFC 2104 specify it, over SHA-1, SHA-256,
- * SHA-384, and SHA-512.
+ * HMAC, as FIPS 198-1 and RFC 2104 specify it, over SHA-1, SHA-224,
+ * SHA-256, SHA-384, SHA-512, SHA3-224, SHA3-256, SHA3-384, and SHA3-512.
+ * Over SHA-3 the block is the sponge's rate, as FIPS 202 section 7 says.
+ * There is no HMAC over SHAKE: none is specified.
  *
  * The hash is chosen by the caller and is public. The key is not. A key
  * longer than the hash block is hashed down to one digest, then padded.
@@ -41,7 +43,9 @@
 #include <ghoti.io/security/core.h>
 #include <ghoti.io/security/macros.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
+#include <ghoti.io/security/sha3.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
 
@@ -64,6 +68,21 @@ extern "C" {
 /** HMAC over SHA-512. */
 #define GSEC_HMAC_SHA512 4u
 
+/** HMAC over SHA-224. */
+#define GSEC_HMAC_SHA224 5u
+
+/** HMAC over SHA3-224. */
+#define GSEC_HMAC_SHA3_224 6u
+
+/** HMAC over SHA3-256. */
+#define GSEC_HMAC_SHA3_256 7u
+
+/** HMAC over SHA3-384. */
+#define GSEC_HMAC_SHA3_384 8u
+
+/** HMAC over SHA3-512. */
+#define GSEC_HMAC_SHA3_512 9u
+
 /**
  * @brief Caller-owned HMAC context.
  *
@@ -77,6 +96,11 @@ typedef struct GSEC_Hmac {
     GSEC_Sha256 sha256;   ///< When the algorithm is SHA-256.
     GSEC_Sha384 sha384;   ///< When the algorithm is SHA-384.
     GSEC_Sha512 sha512;   ///< When the algorithm is SHA-512.
+    GSEC_Sha224 sha224;   ///< When the algorithm is SHA-224.
+    GSEC_Sha3_224 h3_224; ///< When the algorithm is SHA3-224.
+    GSEC_Sha3_256 h3_256; ///< When the algorithm is SHA3-256.
+    GSEC_Sha3_384 h3_384; ///< When the algorithm is SHA3-384.
+    GSEC_Sha3_512 h3_512; ///< When the algorithm is SHA3-512.
   } inner,                ///< Has absorbed the inner pad and the message.
       outer;              ///< Has absorbed the outer pad.
   size_t digest_len;      ///< Digest length of the chosen hash. Public.
@@ -92,9 +116,8 @@ typedef struct GSEC_Hmac {
  * zero, which RFC 2104 allows.
  *
  * @param ctx Context. NULL is ::GSEC_ERR_INVALID.
- * @param hash ::GSEC_HMAC_SHA1, ::GSEC_HMAC_SHA256, ::GSEC_HMAC_SHA384, or
- *   ::GSEC_HMAC_SHA512. Any other value wipes @p ctx and is
- *   ::GSEC_ERR_INVALID.
+ * @param hash One of the GSEC_HMAC_ ids above. Any other value wipes @p ctx
+ *   and is ::GSEC_ERR_INVALID.
  * @param key Key bytes. NULL only when @p key_len is 0.
  * @param key_len Length of @p key.
  * @return ::GSEC_OK, or ::GSEC_ERR_INVALID.

@@ -71,6 +71,26 @@ bool hash_id(const std::string & name, uint32_t * id) {
     *id = GSEC_PBKDF2_SHA512;
     return true;
   }
+  if (name == "sha224") {
+    *id = GSEC_PBKDF2_SHA224;
+    return true;
+  }
+  if (name == "sha3_224") {
+    *id = GSEC_PBKDF2_SHA3_224;
+    return true;
+  }
+  if (name == "sha3_256") {
+    *id = GSEC_PBKDF2_SHA3_256;
+    return true;
+  }
+  if (name == "sha3_384") {
+    *id = GSEC_PBKDF2_SHA3_384;
+    return true;
+  }
+  if (name == "sha3_512") {
+    *id = GSEC_PBKDF2_SHA3_512;
+    return true;
+  }
   return false;
 }
 

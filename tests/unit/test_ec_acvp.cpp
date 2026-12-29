@@ -23,7 +23,28 @@ Bytes digest_of(const std::string & hash, const Bytes & message) {
   GSEC_Result result = GSEC_ERR_INVALID;
   Bytes out;
   const unsigned char * m = message.empty() ? nullptr : message.data();
-  if (hash == "sha256") {
+  if (hash == "sha224") {
+    out.resize(28);
+    result = gsec_sha224(m, message.size(), out.data());
+  } else if (hash == "sha3_224") {
+    out.resize(28);
+    result = gsec_sha3_224(m, message.size(), out.data());
+  } else if (hash == "sha3_256") {
+    out.resize(32);
+    result = gsec_sha3_256(m, message.size(), out.data());
+  } else if (hash == "sha3_384") {
+    out.resize(48);
+    result = gsec_sha3_384(m, message.size(), out.data());
+  } else if (hash == "sha3_512") {
+    out.resize(64);
+    result = gsec_sha3_512(m, message.size(), out.data());
+  } else if (hash == "shake128") {
+    out.resize(32);
+    result = gsec_shake128(m, message.size(), out.data(), out.size());
+  } else if (hash == "shake256") {
+    out.resize(64);
+    result = gsec_shake256(m, message.size(), out.data(), out.size());
+  } else if (hash == "sha256") {
     out.resize(32);
     result = gsec_sha256(m, message.size(), out.data());
   } else if (hash == "sha384") {
@@ -41,8 +62,19 @@ Bytes digest_of(const std::string & hash, const Bytes & message) {
 }
 
 uint32_t hmac_of(const std::string & hash) {
-  return hash == "sha256" ? GSEC_HMAC_SHA256 :
-      hash == "sha384" ? GSEC_HMAC_SHA384 : GSEC_HMAC_SHA512;
+  static const std::pair<const char *, uint32_t> ids[] = {
+    {"sha224", GSEC_HMAC_SHA224}, {"sha256", GSEC_HMAC_SHA256},
+    {"sha384", GSEC_HMAC_SHA384}, {"sha512", GSEC_HMAC_SHA512},
+    {"sha3_224", GSEC_HMAC_SHA3_224}, {"sha3_256", GSEC_HMAC_SHA3_256},
+    {"sha3_384", GSEC_HMAC_SHA3_384}, {"sha3_512", GSEC_HMAC_SHA3_512},
+  };
+  for (const auto & id : ids) {
+    if (hash == id.first) {
+      return id.second;
+    }
+  }
+  ADD_FAILURE() << "no HMAC id for " << hash;
+  return 0;
 }
 
 /* r then the low s, which is what signing emits. */
@@ -129,9 +161,9 @@ TEST(EcAcvp, EcdsaP521) {
   }
   EXPECT_EQ(keygen, 6u);
   EXPECT_EQ(keyver, 3u);
-  EXPECT_EQ(verify, 61u);
+  EXPECT_EQ(verify, 159u);
   EXPECT_GT(refused, 0u);
-  EXPECT_EQ(sign, 33u);
+  EXPECT_EQ(sign, 88u);
 }
 
 TEST(EcAcvp, EcdhP521) {

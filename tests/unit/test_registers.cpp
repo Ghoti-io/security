@@ -256,7 +256,9 @@ void macs_and_kdfs(void) {
   GSEC_Limits limits;
   gsec_limits_default(&limits);
   for (uint32_t h :
-      {GSEC_HMAC_SHA1, GSEC_HMAC_SHA256, GSEC_HMAC_SHA384, GSEC_HMAC_SHA512}) {
+      {GSEC_HMAC_SHA1, GSEC_HMAC_SHA256, GSEC_HMAC_SHA384, GSEC_HMAC_SHA512,
+          GSEC_HMAC_SHA224, GSEC_HMAC_SHA3_224, GSEC_HMAC_SHA3_256,
+          GSEC_HMAC_SHA3_384, GSEC_HMAC_SHA3_512}) {
     GSEC_Hmac ctx;
     CALL(gsec_hmac_init, &ctx, h, b.key.data(), 32);
     CALL(gsec_hmac_update, &ctx, b.msg.data(), 200);

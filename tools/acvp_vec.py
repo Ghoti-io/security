@@ -12,7 +12,7 @@
 
     acvp_vec.py <kind> <internalProjection.json> <commit> > tests/data/vectors/<file>.vec
 
-kind is sha3_224, sha3_256, sha3_384, sha3_512, shake128, shake256, mlkem512, mlkem512_tr1,
+kind is sha3_224, sha3_256, sha3_384, sha3_512, hmac_acvp, shake128, shake256, mlkem512, mlkem512_tr1,
 mlkem768, mlkem768_tr1,
 mlkem1024, mlkem1024_tr1,
 mldsa44, mldsa65, mldsa87, slhdsa, slhdsa_all, ecdsa_p521_acvp,
@@ -51,9 +51,12 @@ section 10.2.2 does not allow for a set as refused.
 The two P-521 kinds take the P-521 groups of the ECDSA keyGen, keyVer,
 sigVer, DetECDSA sigGen and sigGen sets, and of the KAS-ECC 1.0 set, whose
 static unified Z is one ECDH and is judged by its hash. Left out, with the counts in the header: hashes
-this library cannot make (SHA2-224, SHA2-512/224, SHA-3 and SHAKE),
-SP 800-106 randomized hashing, the DetECDSA digests sign_digest does not take
-(SHA2-512/256).
+this library cannot make (SHA2-512/224), SP 800-106 randomized hashing, the
+DetECDSA digests sign_digest does not take (SHA2-512/256). SHAKE digests of 32 and 64 bytes are verified; no nonce
+generator is defined over SHAKE, and the sets have none to sign with it.
+
+hmac_acvp takes the HMAC-SHA2-224 and HMAC-SHA3 sets. Their MACs are cut to
+macLen.
 
 rsa_keygen_acvp takes the RSA-KeyGen-FIPS186-4 and -FIPS186-5 sets, for the
 two things a generator of random probable primes can be held to. Every key of
@@ -79,6 +82,7 @@ SETS = {
     "sha3_512": "SHA3-512-2.0",
     "shake128": "SHAKE-128-FIPS202",
     "shake256": "SHAKE-256-FIPS202",
+    "hmac_acvp": "HMAC",
     "mlkem512": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
     "mlkem512_tr1": "ML-KEM-encapDecap-FIPS203-tr1",
     "mlkem768": "ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203",
@@ -96,8 +100,11 @@ SETS = {
 }
 
 # The hash names of the ACVP sets, and this library's.
-EC_HASHES = {"SHA2-256": "sha256", "SHA2-384": "sha384",
-    "SHA2-512": "sha512", "SHA2-512/256": "sha512_256"}
+EC_HASHES = {"SHA2-224": "sha224", "SHA2-256": "sha256",
+    "SHA2-384": "sha384", "SHA2-512": "sha512",
+    "SHA2-512/256": "sha512_256", "SHA3-224": "sha3_224",
+    "SHA3-256": "sha3_256", "SHA3-384": "sha3_384", "SHA3-512": "sha3_512",
+    "SHAKE-128": "shake128", "SHAKE-256": "shake256"}
 
 SLHDSA_SETS = ["SLH-DSA-%s-%s%s" % (family, bits, shape)
     for family in ("SHA2", "SHAKE") for bits in (128, 192, 256)
@@ -394,6 +401,25 @@ def p521(text):
     return "%0132x" % value
 
 
+def hmac_cases(data):
+    """The cases of one HMAC set."""
+    name = data["algorithm"]
+    alg = name[len("HMAC-"):].replace("SHA2-", "sha").replace("SHA3-", "sha3_")
+    out = []
+    kept = 0
+    for group in data["testGroups"]:
+        for case in group["tests"]:
+            if case["msgLen"] % 8 or case["keyLen"] % 8 or case["macLen"] % 8:
+                raise SystemExit("%s has a partial byte" % name)
+            out += ["", "case %s-%d" % (alg, case["tcId"]),
+                    "hash %s" % alg,
+                    "key %s" % hexs(case["key"]),
+                    "msg %s" % (hexs(case["msg"]) or "-"),
+                    "mac %s" % hexs(case["mac"])]
+            kept += 1
+    return "%s: %d cases." % (name, kept), out
+
+
 def ecdsa_p521_cases(data):
     """The P-521 cases of one ECDSA set."""
     mode = data["mode"]
@@ -572,6 +598,13 @@ def main(argv):
             body += b
         notes = ["%d cases; %d pre-hash and %d of the other parameter sets "
                  "left out." % (kept, prehash, other)]
+    elif kind == "hmac_acvp":
+        body = []
+        notes = []
+        for data in datas:
+            note, b = hmac_cases(data)
+            notes.append(note)
+            body += b
     elif kind == "ecdsa_p521_acvp":
         body = []
         notes = []

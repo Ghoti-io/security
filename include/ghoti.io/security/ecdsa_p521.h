@@ -126,8 +126,12 @@ GSEC_API GSEC_Result gsec_ecdsa_p521_verify(const void * pub, const void * msg,
  *
  * @param scalar Exactly ::GSEC_ECDSA_P521_LEN bytes, in the range 1 to
  *   n - 1.
- * @param hash ::GSEC_HMAC_SHA256, ::GSEC_HMAC_SHA384, or ::GSEC_HMAC_SHA512.
- *   Any other value is ::GSEC_ERR_INVALID.
+ * @param hash ::GSEC_HMAC_SHA224, ::GSEC_HMAC_SHA256, ::GSEC_HMAC_SHA384,
+ *   ::GSEC_HMAC_SHA512, or one of ::GSEC_HMAC_SHA3_224 to
+ *   ::GSEC_HMAC_SHA3_512. Any other value is ::GSEC_ERR_INVALID. There is no
+ *   id for SHAKE, over which no nonce generator is specified: to sign a SHAKE
+ *   digest of 32 or 64 bytes (RFC 8702), pass ::GSEC_HMAC_SHA256 or
+ *   ::GSEC_HMAC_SHA512, which then only derives the nonce.
  * @param digest The digest of the message under @p hash.
  * @param digest_len Its length, which must be that hash's.
  * @param sig Exactly ::GSEC_ECDSA_P521_SIG_LEN bytes. May alias @p scalar

@@ -90,6 +90,21 @@ static uint32_t hash_id(const char * name) {
   if (strcmp(name, "sha512") == 0) {
     return GSEC_PBKDF2_SHA512;
   }
+  if (strcmp(name, "sha224") == 0) {
+    return GSEC_PBKDF2_SHA224;
+  }
+  if (strcmp(name, "sha3_224") == 0) {
+    return GSEC_PBKDF2_SHA3_224;
+  }
+  if (strcmp(name, "sha3_256") == 0) {
+    return GSEC_PBKDF2_SHA3_256;
+  }
+  if (strcmp(name, "sha3_384") == 0) {
+    return GSEC_PBKDF2_SHA3_384;
+  }
+  if (strcmp(name, "sha3_512") == 0) {
+    return GSEC_PBKDF2_SHA3_512;
+  }
   return 0;
 }
 
