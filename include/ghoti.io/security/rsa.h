@@ -33,6 +33,11 @@
  * what RFC 8017 specifies. MD5 and SHA-1 are accepted so an old
  * certificate can be checked and then rejected for the algorithm.
  *
+ * The DigestInfo of a SHA-3 carries the NULL parameters, as that of a SHA-2
+ * does and as OpenSSL writes it, and one without is refused. RFC 9688, which
+ * names the SHA-3 for CMS, says that an AlgorithmIdentifier has no
+ * parameters; it does not define the DigestInfo inside the padding.
+ *
  * The hashes are MD5, SHA-1, SHA-224 to SHA-512, the four SHA-3 (RFC 9688),
  * and, for PSS alone, SHAKE128 and SHAKE256 (RFC 8702). With a SHAKE the
  * digest is 32 or 64 bytes, the mask is that SHAKE's own output rather than
@@ -310,9 +315,13 @@ GSEC_API GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash,
  * @p hash and a salt as long as the digest. A caller with no reason to
  * choose the salt wants ::gsec_rsa_private_pss_sign_random.
  *
- * @param hash The message hash. The same rule as
+ * @param hash The message hash, SHA-224 to SHA-512, a SHA-3 or a SHAKE. MD5
+ *   and SHA-1 are ::GSEC_ERR_UNSUPPORTED, as for
  *   ::gsec_rsa_private_pkcs1_v15_sign.
- * @param mgf_hash The MGF1 hash. Any id ::gsec_rsa_pss_verify takes.
+ * @param mgf_hash The MGF1 hash. Any id ::gsec_rsa_pss_verify takes, except
+ *   that a SHAKE goes only with itself: if either of @p hash and @p mgf_hash
+ *   is a SHAKE, the two must be the same id, and anything else is
+ *   ::GSEC_ERR_INVALID.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
  * @param e Public exponent, big-endian. Odd and at least 3.
