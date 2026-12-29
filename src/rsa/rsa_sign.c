@@ -235,9 +235,9 @@ static GSEC_Result pkcs1_em(uint32_t hash, const void * msg, size_t msg_len,
 
   result = rsa_take_digest(hash, msg, msg_len, hashed, dig, &hlen, &prefix,
       &prefix_len);
-  if (result != GSEC_OK) {
+  if (result != GSEC_OK || prefix_len == 0) {
     gsec_wipe(dig, sizeof dig);
-    return result;
+    return result != GSEC_OK ? result : GSEC_ERR_INVALID;
   }
   tlen = prefix_len + hlen;
   if (k < tlen + 11u) {
@@ -279,7 +279,7 @@ static GSEC_Result pss_em(uint32_t hash, uint32_t mgf_hash, const void * msg,
   if (salt == NULL && salt_len != 0) {
     return GSEC_ERR_INVALID;
   }
-  if (salt_len > GSEC_RSA_MODULUS_MAX) {
+  if (salt_len > GSEC_RSA_MODULUS_MAX || !rsa_pss_pair(hash, mgf_hash)) {
     return GSEC_ERR_INVALID;
   }
   result = rsa_take_digest(hash, msg, msg_len, hashed, dig, &hlen, &prefix,
@@ -630,14 +630,15 @@ GSEC_Result gsec_rsa_private_key_pss_sign_digest(
 
 /* The salt is as long as the digest of hash. */
 static size_t salt_length(uint32_t hash) {
-  if (hash == GSEC_RSA_SHA512) {
-    return GSEC_SHA512_DIGEST_LEN;
-  }
-  if (hash == GSEC_RSA_SHA384) {
-    return GSEC_SHA384_DIGEST_LEN;
-  }
+  const unsigned char * prefix;
+  size_t prefix_len;
+  size_t hlen;
+
   /* An id that is not a hash is refused by the signing that follows. */
-  return GSEC_SHA256_DIGEST_LEN;
+  if (rsa_digest_info(hash, &hlen, &prefix, &prefix_len) != GSEC_OK) {
+    return GSEC_SHA256_DIGEST_LEN;
+  }
+  return hlen;
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result rsa_private_pss_sign_random_body(

@@ -11,9 +11,13 @@
  */
 
 #include "test_helpers.h"
+#include "vec_reader.h"
 
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha224.h>
+#include <ghoti.io/security/sha3.h>
+#include <ghoti.io/security/shake.h>
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
@@ -764,6 +768,197 @@ TEST(RsaSign, AWrongPrivateExponentIsCaughtRatherThanSigned) {
       sig.data(), sig.size()), GSEC_OK);
   EXPECT_EQ(gsec_rsa_pkcs1_v15_verify(GSEC_RSA_SHA256, c.n.data(), c.n.size(),
       c.e.data(), c.e.size(), "abc", 3, sig.data(), sig.size()), GSEC_OK);
+}
+
+/* ---- SHA-224, SHA-3 and SHAKE ---- */
+
+namespace {
+
+using gsectest::VecCase;
+
+struct Wide {
+  const char * name;
+  uint32_t id;
+  size_t len;
+};
+
+const Wide WIDE[] = {
+  {"sha224", GSEC_RSA_SHA224, 28}, {"sha3_224", GSEC_RSA_SHA3_224, 28},
+  {"sha3_256", GSEC_RSA_SHA3_256, 32}, {"sha3_384", GSEC_RSA_SHA3_384, 48},
+  {"sha3_512", GSEC_RSA_SHA3_512, 64}, {"shake128", GSEC_RSA_SHAKE128, 32},
+  {"shake256", GSEC_RSA_SHAKE256, 64},
+};
+
+const Wide * wide(const std::string & name) {
+  for (const Wide & w : WIDE) {
+    if (name == w.name) {
+      return &w;
+    }
+  }
+  ADD_FAILURE() << "no hash " << name;
+  return &WIDE[0];
+}
+
+gsectest::Bytes wide_digest(const Wide & w, const gsectest::Bytes & m) {
+  gsectest::Bytes out(w.len);
+  GSEC_Result r = GSEC_ERR_INVALID;
+  switch (w.id) {
+    case GSEC_RSA_SHA224:
+      r = gsec_sha224(m.data(), m.size(), out.data());
+      break;
+    case GSEC_RSA_SHA3_224:
+      r = gsec_sha3_224(m.data(), m.size(), out.data());
+      break;
+    case GSEC_RSA_SHA3_256:
+      r = gsec_sha3_256(m.data(), m.size(), out.data());
+      break;
+    case GSEC_RSA_SHA3_384:
+      r = gsec_sha3_384(m.data(), m.size(), out.data());
+      break;
+    case GSEC_RSA_SHA3_512:
+      r = gsec_sha3_512(m.data(), m.size(), out.data());
+      break;
+    case GSEC_RSA_SHAKE128:
+      r = gsec_shake128(m.data(), m.size(), out.data(), out.size());
+      break;
+    case GSEC_RSA_SHAKE256:
+      r = gsec_shake256(m.data(), m.size(), out.data(), out.size());
+      break;
+  }
+  EXPECT_EQ(r, GSEC_OK);
+  return out;
+}
+
+std::vector<VecCase> wide_cases() {
+  std::vector<VecCase> cases;
+  std::string error;
+  EXPECT_TRUE(gsectest::read_vec("rsa_hashes.vec", "rsa_hashes",
+      {"kind", "hash", "n", "e", "d", "msg", "out", "salt", "expect"}, {},
+      &cases, &error)) << error;
+  return cases;
+}
+
+}  /* namespace */
+
+/* OpenSSL's signatures and ciphertexts, and NIST's PSS cases. */
+TEST(RsaHashes, MatchesOpenSslAndAcvp) {
+  size_t signed_same = 0, verified = 0, refused = 0, opened = 0;
+  for (const VecCase & c : wide_cases()) {
+    SCOPED_TRACE(c.name);
+    const std::string kind = c.one("kind");
+    const Wide & h = *wide(c.one("hash"));
+    gsectest::Bytes n = gsectest::vec_bytes(c, "n");
+    gsectest::Bytes e = gsectest::vec_bytes(c, "e");
+    gsectest::Bytes msg = gsectest::vec_bytes(c, "msg");
+    gsectest::Bytes in = gsectest::vec_bytes(c, "out");
+    size_t k = n.size();
+    for (size_t i = 0; i < n.size() && n[i] == 0; i++) {
+      k--;
+    }
+    if (kind == "oaep") {
+      gsectest::Bytes d = gsectest::vec_bytes(c, "d");
+      gsectest::Bytes got(k);
+      size_t got_len = 0;
+      ASSERT_EQ(gsec_rsa_oaep_decrypt(h.id, n.data(), n.size(), e.data(),
+          e.size(), d.data(), d.size(), nullptr, 0, in.data(), in.size(),
+          got.data(), got.size(), &got_len), GSEC_OK);
+      got.resize(got_len);
+      EXPECT_EQ(got, msg);
+      opened++;
+      continue;
+    }
+    const bool pss = kind == "pss" || kind == "verify";
+    const size_t salt = pss
+        ? static_cast<size_t>(std::stoul(c.one("salt"))) : 0u;
+    const bool good = kind != "verify" || c.one("expect") == "ok";
+    gsectest::Bytes digest = wide_digest(h, msg);
+    GSEC_Result by_message = pss
+        ? gsec_rsa_pss_verify(h.id, h.id, n.data(), n.size(), e.data(),
+              e.size(), msg.data(), msg.size(), in.data(), in.size(), salt)
+        : gsec_rsa_pkcs1_v15_verify(h.id, n.data(), n.size(), e.data(),
+              e.size(), msg.data(), msg.size(), in.data(), in.size());
+    GSEC_Result by_digest = pss
+        ? gsec_rsa_pss_verify_digest(h.id, h.id, n.data(), n.size(), e.data(),
+              e.size(), digest.data(), digest.size(), in.data(), in.size(),
+              salt)
+        : gsec_rsa_pkcs1_v15_verify_digest(h.id, n.data(), n.size(), e.data(),
+              e.size(), digest.data(), digest.size(), in.data(), in.size());
+    EXPECT_EQ(by_message, good ? GSEC_OK : GSEC_ERR_MISMATCH);
+    EXPECT_EQ(by_digest, by_message);
+    (good ? verified : refused)++;
+    if (kind != "verify") {
+      gsectest::Bytes d = gsectest::vec_bytes(c, "d");
+      gsectest::Bytes sig(k);
+      ASSERT_EQ(pss
+          ? gsec_rsa_private_pss_sign(h.id, h.id, n.data(), n.size(), e.data(),
+                e.size(), d.data(), d.size(), msg.data(), msg.size(),
+                sig.data(), sig.size(), nullptr, 0)
+          : gsec_rsa_private_pkcs1_v15_sign(h.id, n.data(), n.size(), e.data(),
+                e.size(), d.data(), d.size(), msg.data(), msg.size(),
+                sig.data(), sig.size()), GSEC_OK);
+      EXPECT_EQ(sig, in);
+      signed_same++;
+    }
+  }
+  EXPECT_EQ(signed_same, 10u);
+  EXPECT_EQ(verified + refused, 10u + 54u);
+  EXPECT_GE(refused, 9u);
+  EXPECT_EQ(opened, 5u);
+}
+
+/* PSS with a SHAKE has no outside signer here: this library signs, and its
+ * verifier, which NIST's cases judge, takes the result. A SHAKE goes only
+ * with itself, and only PSS takes one. */
+TEST(RsaHashes, ShakeSignsUnderPssAndNowhereElse) {
+  VecCase key;
+  for (const VecCase & c : wide_cases()) {
+    if (c.one("kind") == "pkcs1") {
+      key = c;
+      break;
+    }
+  }
+  gsectest::Bytes n = gsectest::vec_bytes(key, "n");
+  gsectest::Bytes e = gsectest::vec_bytes(key, "e");
+  gsectest::Bytes d = gsectest::vec_bytes(key, "d");
+  gsectest::Bytes msg = {'s', 'a', 'm', 'p', 'l', 'e'};
+  gsectest::Bytes sig(256), out(256);
+  size_t got = 0;
+  for (const Wide & h : WIDE) {
+    SCOPED_TRACE(h.name);
+    ASSERT_EQ(gsec_rsa_private_pss_sign_random(h.id, h.id, n.data(), n.size(),
+        e.data(), e.size(), d.data(), d.size(), msg.data(), msg.size(),
+        sig.data(), sig.size()), GSEC_OK);
+    EXPECT_EQ(gsec_rsa_pss_verify(h.id, h.id, n.data(), n.size(), e.data(),
+        e.size(), msg.data(), msg.size(), sig.data(), sig.size(), h.len),
+        GSEC_OK);
+  }
+  for (uint32_t shake : {GSEC_RSA_SHAKE128, GSEC_RSA_SHAKE256}) {
+    SCOPED_TRACE(shake);
+    const uint32_t other = shake == GSEC_RSA_SHAKE128 ? GSEC_RSA_SHAKE256
+        : GSEC_RSA_SHAKE128;
+    for (auto pair : {std::make_pair(shake, uint32_t{GSEC_RSA_SHA256}),
+             std::make_pair(uint32_t{GSEC_RSA_SHA256}, shake),
+             std::make_pair(shake, other)}) {
+      EXPECT_EQ(gsec_rsa_private_pss_sign(pair.first, pair.second, n.data(),
+          n.size(), e.data(), e.size(), d.data(), d.size(), msg.data(),
+          msg.size(), out.data(), out.size(), nullptr, 0), GSEC_ERR_INVALID);
+      EXPECT_EQ(gsec_rsa_pss_verify(pair.first, pair.second, n.data(),
+          n.size(), e.data(), e.size(), msg.data(), msg.size(), sig.data(),
+          sig.size(), 32), GSEC_ERR_INVALID);
+    }
+    EXPECT_EQ(gsec_rsa_private_pkcs1_v15_sign(shake, n.data(), n.size(),
+        e.data(), e.size(), d.data(), d.size(), msg.data(), msg.size(),
+        out.data(), out.size()), GSEC_ERR_INVALID);
+    EXPECT_EQ(gsec_rsa_pkcs1_v15_verify(shake, n.data(), n.size(), e.data(),
+        e.size(), msg.data(), msg.size(), sig.data(), sig.size()),
+        GSEC_ERR_INVALID);
+    EXPECT_EQ(gsec_rsa_oaep_encrypt(shake, n.data(), n.size(), e.data(),
+        e.size(), nullptr, 0, msg.data(), msg.size(), out.data(), out.size()),
+        GSEC_ERR_INVALID);
+    EXPECT_EQ(gsec_rsa_oaep_decrypt(shake, n.data(), n.size(), e.data(),
+        e.size(), d.data(), d.size(), nullptr, 0, sig.data(), sig.size(),
+        out.data(), out.size(), &got), GSEC_ERR_INVALID);
+  }
 }
 
 int main(int argc, char ** argv) {

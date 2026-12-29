@@ -90,6 +90,20 @@ static int hash_id(const char * name, uint32_t * id) {
     *id = GSEC_RSA_SHA384;
   } else if (strcmp(name, "sha512") == 0) {
     *id = GSEC_RSA_SHA512;
+  } else if (strcmp(name, "sha224") == 0) {
+    *id = GSEC_RSA_SHA224;
+  } else if (strcmp(name, "sha3_224") == 0) {
+    *id = GSEC_RSA_SHA3_224;
+  } else if (strcmp(name, "sha3_256") == 0) {
+    *id = GSEC_RSA_SHA3_256;
+  } else if (strcmp(name, "sha3_384") == 0) {
+    *id = GSEC_RSA_SHA3_384;
+  } else if (strcmp(name, "sha3_512") == 0) {
+    *id = GSEC_RSA_SHA3_512;
+  } else if (strcmp(name, "shake128") == 0) {
+    *id = GSEC_RSA_SHAKE128;
+  } else if (strcmp(name, "shake256") == 0) {
+    *id = GSEC_RSA_SHAKE256;
   } else {
     return 0;
   }

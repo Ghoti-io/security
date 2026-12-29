@@ -163,7 +163,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   }
   /* The digest forms, with a digest length taken from the input. */
   const size_t dig_len = size == 0 ? 0 : data[0] % 66u;
-  const uint32_t hash = 1u + (size > 1 ? data[1] % 6u : 0);
+  const uint32_t hash = 1u + (size > 1 ? data[1] % 13u : 0);
   unsigned char digest[65] = {0};
   if (size > 0) {
     memcpy(digest, data, size < dig_len ? size : dig_len);

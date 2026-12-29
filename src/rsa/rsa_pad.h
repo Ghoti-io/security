@@ -41,7 +41,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The digest length of a hash id and the DigestInfo that goes before one.
+/* Whether PSS may use @p hash with @p mgf_hash: a SHAKE goes only with itself
+ * (RFC 8702). Neither is otherwise checked. */
+int rsa_pss_pair(uint32_t hash, uint32_t mgf_hash);
+
+/* The digest length of a hash id and the DigestInfo that goes before one, which
+ * a SHAKE does not have: its @p prefix_len is 0, and PKCS#1 v1.5 refuses it.
  * ::GSEC_ERR_INVALID for an id that is not a hash. */
 GSEC_Result rsa_digest_info(uint32_t id, size_t * hlen,
     const unsigned char ** prefix, size_t * prefix_len);

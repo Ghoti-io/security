@@ -93,6 +93,7 @@ ECDSA_DIGEST_FILES = (
 
 OAEP_FILES = (
     "rsa_oaep_2048_sha1_mgf1sha1_test.json",
+    "rsa_oaep_2048_sha224_mgf1sha224_test.json",
     "rsa_oaep_2048_sha256_mgf1sha1_test.json",
     "rsa_oaep_2048_sha256_mgf1sha256_test.json",
     "rsa_oaep_2048_sha384_mgf1sha1_test.json",
@@ -1536,6 +1537,13 @@ HASH_NAME = {
     "SHA-384": "sha384",
     "SHA-512": "sha512",
     "MD5": "md5",
+    "SHA-224": "sha224",
+    "SHA3-224": "sha3_224",
+    "SHA3-256": "sha3_256",
+    "SHA3-384": "sha3_384",
+    "SHA3-512": "sha3_512",
+    "SHAKE128": "shake128",
+    "SHAKE256": "shake256",
 }
 
 PKCS1_FILES = (
@@ -1547,6 +1555,11 @@ PKCS1_FILES = (
     ("rsa_signature_3072_sha512_test.json", 260),
     ("rsa_signature_4096_sha256_test.json", 258),
     ("rsa_signature_4096_sha512_test.json", 259),
+    ("rsa_signature_2048_sha224_test.json", 258),
+    ("rsa_signature_2048_sha3_224_test.json", 258),
+    ("rsa_signature_2048_sha3_256_test.json", 257),
+    ("rsa_signature_2048_sha3_384_test.json", 258),
+    ("rsa_signature_2048_sha3_512_test.json", 258),
 )
 
 PSS_FILES = (
@@ -1558,6 +1571,11 @@ PSS_FILES = (
     ("rsa_pss_3072_sha256_mgf1_32_test.json", 108),
     ("rsa_pss_4096_sha256_mgf1_32_test.json", 108),
     ("rsa_pss_4096_sha512_mgf1_64_test.json", 179),
+    ("rsa_pss_2048_shake128_test.json", 114),
+    ("rsa_pss_2048_shake256_test.json", 184),
+    ("rsa_pss_3072_shake128_test.json", 114),
+    ("rsa_pss_3072_shake256_test.json", 184),
+    ("rsa_pss_4096_shake256_test.json", 184),
 )
 
 
@@ -1644,7 +1662,8 @@ def diff_rsa():
         checked = 0
         for group in data["testGroups"]:
             hash_name = HASH_NAME.get(group["sha"])
-            mgf_name = HASH_NAME.get(group["mgfSha"])
+            # A SHAKE is its own mask function, and the files name it "mgf".
+            mgf_name = HASH_NAME.get(group["mgfSha"] or group["mgf"])
             if hash_name is None or mgf_name is None:
                 sys.stderr.write("%s has hash %s mgf %s\n"
                     % (name, group.get("sha"), group.get("mgfSha")))
@@ -1783,6 +1802,37 @@ def diff_rsa_sign():
             sys.stderr.write(checked.stderr)
             sys.stderr.write("openssl rejected the PSS signature\n")
             return 1
+        # The other hashes PKCS#1 v1.5 and PSS take that OpenSSL can sign with.
+        for name, flag, size in (("sha224", "sha224", 28),
+                ("sha3_224", "sha3-224", 28), ("sha3_256", "sha3-256", 32),
+                ("sha3_384", "sha3-384", 48), ("sha3_512", "sha3-512", 64)):
+            for scheme in ("pkcs1", "pss"):
+                if scheme == "pkcs1":
+                    args = ["sign-pkcs1", name]
+                    options = []
+                else:
+                    args = ["sign-pss", name, name, "11" * size]
+                    options = ["-pkeyopt", "rsa_padding_mode:pss",
+                        "-pkeyopt", "rsa_pss_saltlen:%d" % size]
+                signed = subprocess.run(
+                    [binary] + args + [modulus, public, private, message],
+                    capture_output=True, text=True)
+                if signed.returncode != 0 or not signed.stdout.strip():
+                    sys.stderr.write("rsa %s %s exited %s\n" % (
+                        args[0], name, signed.returncode))
+                    return 1
+                with open(sig_path, "wb") as handle:
+                    handle.write(bytes.fromhex(signed.stdout.strip()))
+                checked = subprocess.run(oracle_env.command("openssl", [
+                    "openssl", "pkeyutl", "-verify", "-inkey", key, "-in",
+                    msg_path, "-rawin", "-digest", flag, "-sigfile", sig_path,
+                ] + options, scratch=scratch), capture_output=True, text=True)
+                if checked.returncode != 0:
+                    sys.stderr.write(checked.stderr)
+                    sys.stderr.write("openssl rejected the %s %s signature\n"
+                        % (scheme, name))
+                    return 1
+                print("rsa-sign %s %s" % (scheme, name))
         print("rsa-sign pkcs1 sha256")
         print("rsa-sign pss sha256")
         status = diff_rsa_keys()

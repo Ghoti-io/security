@@ -45,7 +45,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
       data, sig_len) != GSEC_ERR_INVALID) {
     __builtin_trap();
   }
-  const uint32_t hash = 1u + (size > 0 ? data[0] % 6u : 0);
+  const uint32_t hash = 1u + (size > 0 ? data[0] % 13u : 0);
   const size_t dig_len = size > 1 ? (data[1] % 66u) : 0;
   unsigned char digest[65] = {0};
   result = gsec_rsa_pkcs1_v15_verify_digest(hash, data, n_len, data + n_len,

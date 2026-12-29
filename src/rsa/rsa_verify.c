@@ -94,9 +94,9 @@ static GSEC_Result verify_pkcs1(const rsa_public * pub, uint32_t hash,
 
   result = rsa_take_digest(hash, msg, msg_len, hashed, dig, &hlen, &prefix,
       &prefix_len);
-  if (result != GSEC_OK) {
+  if (result != GSEC_OK || prefix_len == 0) {
     gsec_wipe(dig, sizeof dig);
-    return result;
+    return result != GSEC_OK ? result : GSEC_ERR_INVALID;
   }
   result = recover(em, pub, sig, sig_len);
   if (result != GSEC_OK) {
@@ -147,6 +147,9 @@ static GSEC_Result verify_pss(const rsa_public * pub, uint32_t hash,
   unsigned unused;
   GSEC_Result result;
 
+  if (!rsa_pss_pair(hash, mgf_hash)) {
+    return GSEC_ERR_INVALID;
+  }
   result = rsa_take_digest(hash, msg, msg_len, hashed, dig, &hlen, &prefix,
       &prefix_len);
   if (result != GSEC_OK) {

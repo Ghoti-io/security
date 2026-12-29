@@ -21,7 +21,7 @@
 /**
  * @file
  *
- * Hash ids, DigestInfo, MGF1, and the public-key checks shared by RSA
+ * Hash ids, DigestInfo, the mask function, and the public-key checks shared by RSA
  * verification and signing. The modulus and the public exponent are
  * public, so dropping a leading zero branches on those bytes.
  */
@@ -31,7 +31,10 @@
 #include <ghoti.io/security/md5.h>
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
+#include <ghoti.io/security/sha3.h>
+#include <ghoti.io/security/shake.h>
 #include <ghoti.io/security/sha384.h>
 
 #include "../core/unwrapped.h"
@@ -59,6 +62,35 @@ static const unsigned char DI_SHA512[] = {
   0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40
 };
 
+static const unsigned char DI_SHA224[] = {
+  0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+  0x65, 0x03, 0x04, 0x02, 0x04, 0x05, 0x00, 0x04, 0x1c
+};
+static const unsigned char DI_SHA3_224[] = {
+  0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+  0x65, 0x03, 0x04, 0x02, 0x07, 0x05, 0x00, 0x04, 0x1c
+};
+static const unsigned char DI_SHA3_256[] = {
+  0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+  0x65, 0x03, 0x04, 0x02, 0x08, 0x05, 0x00, 0x04, 0x20
+};
+static const unsigned char DI_SHA3_384[] = {
+  0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+  0x65, 0x03, 0x04, 0x02, 0x09, 0x05, 0x00, 0x04, 0x30
+};
+static const unsigned char DI_SHA3_512[] = {
+  0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+  0x65, 0x03, 0x04, 0x02, 0x0a, 0x05, 0x00, 0x04, 0x40
+};
+
+static int is_shake(uint32_t id) {
+  return id == GSEC_RSA_SHAKE128 || id == GSEC_RSA_SHAKE256;
+}
+
+int rsa_pss_pair(uint32_t hash, uint32_t mgf_hash) {
+  return hash == mgf_hash || (!is_shake(hash) && !is_shake(mgf_hash));
+}
+
 GSEC_Result rsa_digest_info(uint32_t id, size_t * hlen,
     const unsigned char ** prefix, size_t * prefix_len) {
   if (id == GSEC_RSA_MD5) {
@@ -81,6 +113,34 @@ GSEC_Result rsa_digest_info(uint32_t id, size_t * hlen,
     *hlen = GSEC_SHA512_DIGEST_LEN;
     *prefix = DI_SHA512;
     *prefix_len = sizeof DI_SHA512;
+  } else if (id == GSEC_RSA_SHA224) {
+    *hlen = GSEC_SHA224_DIGEST_LEN;
+    *prefix = DI_SHA224;
+    *prefix_len = sizeof DI_SHA224;
+  } else if (id == GSEC_RSA_SHA3_224) {
+    *hlen = GSEC_SHA3_224_DIGEST_LEN;
+    *prefix = DI_SHA3_224;
+    *prefix_len = sizeof DI_SHA3_224;
+  } else if (id == GSEC_RSA_SHA3_256) {
+    *hlen = GSEC_SHA3_256_DIGEST_LEN;
+    *prefix = DI_SHA3_256;
+    *prefix_len = sizeof DI_SHA3_256;
+  } else if (id == GSEC_RSA_SHA3_384) {
+    *hlen = GSEC_SHA3_384_DIGEST_LEN;
+    *prefix = DI_SHA3_384;
+    *prefix_len = sizeof DI_SHA3_384;
+  } else if (id == GSEC_RSA_SHA3_512) {
+    *hlen = GSEC_SHA3_512_DIGEST_LEN;
+    *prefix = DI_SHA3_512;
+    *prefix_len = sizeof DI_SHA3_512;
+  } else if (id == GSEC_RSA_SHAKE128) {
+    *hlen = GSEC_SHAKE128_DIGEST_LEN;
+    *prefix = NULL;
+    *prefix_len = 0;
+  } else if (id == GSEC_RSA_SHAKE256) {
+    *hlen = GSEC_SHAKE256_DIGEST_LEN;
+    *prefix = NULL;
+    *prefix_len = 0;
   } else {
     return GSEC_ERR_INVALID;
   }
@@ -95,16 +155,46 @@ GSEC_Result rsa_hash_one(uint32_t id, const void * data, size_t n,
   if (result != GSEC_OK) {
     return result;
   }
-  if (id == GSEC_RSA_MD5) {
-    result = md5_body(data, n, out);
-  } else if (id == GSEC_RSA_SHA1) {
-    result = sha1_body(data, n, out);
-  } else if (id == GSEC_RSA_SHA256) {
-    result = sha256_body(data, n, out);
-  } else if (id == GSEC_RSA_SHA384) {
-    result = sha384_body(data, n, out);
-  } else {
-    result = sha512_body(data, n, out);
+  switch (id) {
+    case GSEC_RSA_MD5:
+      result = md5_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA1:
+      result = sha1_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA256:
+      result = sha256_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA384:
+      result = sha384_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA512:
+      result = sha512_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA224:
+      result = sha224_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA3_224:
+      result = sha3_224_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA3_256:
+      result = sha3_256_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA3_384:
+      result = sha3_384_body(data, n, out);
+      break;
+    case GSEC_RSA_SHA3_512:
+      result = sha3_512_body(data, n, out);
+      break;
+    case GSEC_RSA_SHAKE128:
+      result = shake128_body(data, n, out, *hlen);
+      break;
+    case GSEC_RSA_SHAKE256:
+      result = shake256_body(data, n, out, *hlen);
+      break;
+    default:
+      result = GSEC_ERR_INVALID;
+      break;
   }
   return result;
 }
@@ -187,6 +277,14 @@ GSEC_Result rsa_mgf1(uint32_t hash, const unsigned char * seed, size_t seed_len,
 
   if (seed_len > GSEC_RSA_MODULUS_MAX) {
     return GSEC_ERR_INVALID;
+  }
+  /* An extendable output is a mask of any length, with no counter (RFC 8702
+   * section 2.1). */
+  if (hash == GSEC_RSA_SHAKE128) {
+    return shake128_body(seed, seed_len, mask, mask_len);
+  }
+  if (hash == GSEC_RSA_SHAKE256) {
+    return shake256_body(seed, seed_len, mask, mask_len);
   }
   memcpy(block, seed, seed_len);
   off = 0;

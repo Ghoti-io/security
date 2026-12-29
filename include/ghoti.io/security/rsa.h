@@ -33,6 +33,14 @@
  * what RFC 8017 specifies. MD5 and SHA-1 are accepted so an old
  * certificate can be checked and then rejected for the algorithm.
  *
+ * The hashes are MD5, SHA-1, SHA-224 to SHA-512, the four SHA-3 (RFC 9688),
+ * and, for PSS alone, SHAKE128 and SHAKE256 (RFC 8702). With a SHAKE the
+ * digest is 32 or 64 bytes, the mask is that SHAKE's own output rather than
+ * MGF1, and @p hash and @p mgf_hash must be the same id; any other pairing
+ * is ::GSEC_ERR_INVALID. RFC 8702 also sets the salt to the digest length,
+ * which the salt parameter leaves to the caller. PKCS#1 v1.5 and OAEP have no
+ * SHAKE form, and refuse one with ::GSEC_ERR_INVALID.
+ *
  * Signing takes the private exponent as well as the public exponent. The
  * exponentiation does not branch on the private exponent, and each
  * signature is blinded with a fresh value from the kernel generator. The
@@ -108,6 +116,27 @@ extern "C" {
 /** SHA-512. */
 #define GSEC_RSA_SHA512 5u
 
+/** SHA-224. */
+#define GSEC_RSA_SHA224 6u
+
+/** SHA3-224. */
+#define GSEC_RSA_SHA3_224 7u
+
+/** SHA3-256. */
+#define GSEC_RSA_SHA3_256 8u
+
+/** SHA3-384. */
+#define GSEC_RSA_SHA3_384 9u
+
+/** SHA3-512. */
+#define GSEC_RSA_SHA3_512 10u
+
+/** SHAKE128 with 32 bytes of output, for PSS only (RFC 8702). */
+#define GSEC_RSA_SHAKE128 11u
+
+/** SHAKE256 with 64 bytes of output, for PSS only (RFC 8702). */
+#define GSEC_RSA_SHAKE256 12u
+
 /** Largest modulus, in bytes, after a leading zero is removed. */
 #define GSEC_RSA_MODULUS_MAX 512u
 
@@ -161,8 +190,8 @@ typedef struct {
 /**
  * @brief Verify an RSASSA-PKCS1-v1_5 signature.
  *
- * @param hash ::GSEC_RSA_MD5, ::GSEC_RSA_SHA1, ::GSEC_RSA_SHA256,
- *   ::GSEC_RSA_SHA384, or ::GSEC_RSA_SHA512.
+ * @param hash One of the GSEC_RSA_ hash ids above, other than the two
+ *   SHAKEs.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
  * @param e Public exponent, big-endian. It must be odd, at least 3, and at
@@ -186,9 +215,9 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_verify(uint32_t hash, const void * n,
  * @p mgf_hash is the MGF1 hash. TLS uses the same hash as @p hash, and
  * the salt length equal to that hash's digest length.
  *
- * @param hash The message hash. One of the ids accepted by
- *   ::gsec_rsa_pkcs1_v15_verify.
- * @param mgf_hash The MGF1 hash. The same set.
+ * @param hash The message hash. Any of the GSEC_RSA_ hash ids above.
+ * @param mgf_hash The MGF1 hash. The same set, except that a SHAKE goes
+ *   only with itself.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
  * @param e Public exponent, big-endian. It must be odd, at least 3, and at
@@ -242,7 +271,7 @@ GSEC_API GSEC_Result gsec_rsa_pss_verify_digest(uint32_t hash,
  *
  * A new RSA signature is ::gsec_rsa_private_pss_sign_random.
  *
- * @param hash The message hash, SHA-256, SHA-384, or SHA-512. MD5 and SHA-1
+ * @param hash The message hash, SHA-224 to SHA-512 or a SHA-3. MD5 and SHA-1
  *   are ::GSEC_ERR_UNSUPPORTED: they verify, so an old signature can be
  *   identified, and nothing new is signed with a hash that collides.
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
@@ -478,7 +507,8 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n,
  * 0, and @p label may be NULL in that case. The message must be shorter
  * than the modulus by two digests plus two bytes.
  *
- * @param hash One of the ids accepted by ::gsec_rsa_pkcs1_v15_verify.
+ * @param hash One of the ids accepted by ::gsec_rsa_pkcs1_v15_verify, which
+ *   leaves out the SHAKEs.
  * @param n Modulus, big-endian.
  * @param n_len Length of @p n.
  * @param e Public exponent, big-endian.

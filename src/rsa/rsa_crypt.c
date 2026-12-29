@@ -93,6 +93,14 @@ static GSEC_Result hash_len(uint32_t hash, size_t * hlen) {
     *hlen = 48u;
   } else if (hash == GSEC_RSA_SHA512) {
     *hlen = 64u;
+  } else if (hash == GSEC_RSA_SHA224 || hash == GSEC_RSA_SHA3_224) {
+    *hlen = 28u;
+  } else if (hash == GSEC_RSA_SHA3_256) {
+    *hlen = 32u;
+  } else if (hash == GSEC_RSA_SHA3_384) {
+    *hlen = 48u;
+  } else if (hash == GSEC_RSA_SHA3_512) {
+    *hlen = 64u;
   } else {
     return GSEC_ERR_INVALID;
   }

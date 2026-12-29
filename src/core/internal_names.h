@@ -255,6 +255,7 @@
 #define rsa_load_private GHOTIIO_SECURITY(rsa_load_private)
 #define rsa_load_public GHOTIIO_SECURITY(rsa_load_public)
 #define rsa_mgf1 GHOTIIO_SECURITY(rsa_mgf1)
+#define rsa_pss_pair GHOTIIO_SECURITY(rsa_pss_pair)
 #define rsa_private_exp GHOTIIO_SECURITY(rsa_private_exp)
 #define rsa_private_key_new_internal \
   GHOTIIO_SECURITY(rsa_private_key_new_internal)
