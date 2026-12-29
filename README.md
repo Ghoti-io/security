@@ -212,7 +212,9 @@ There is a small program for each algorithm in [`examples/`](examples).
   generator, with no fallback, and returns at most 1 MiB per call by default.
 - **You hold the keys, so you erase them.** Call `gsec_wipe()` when you are done:
   a plain `memset()` can be removed by the compiler. Compare secrets with
-  `gsec_equal()`, because `memcmp()` can leak where they differ through timing.
+  `gsec_equal()`, because `memcmp()` can leak where they differ through timing. If your own
+  code copies or encodes a key, end it with `gsec_registers_clear()`: the last
+  bytes moved stay in the registers otherwise.
 - **Password hashing has limits.** By default one Argon2 or scrypt call may use
   256 MiB. Settings above a limit give `GSEC_ERR_LIMIT`. To change one, start
   from `gsec_limits_default()` and pass your own `GSEC_Limits`. Lower them if

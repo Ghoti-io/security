@@ -102,6 +102,10 @@ GSEC_Result gsec_wipe(void * p, size_t n) {
   return GSEC_OK;
 }
 
+GSEC_Result gsec_registers_clear(void) {
+  return registers_clear_then(GSEC_OK);
+}
+
 void gsec_poison(void * p, size_t n) {
   if (p == NULL || n == 0) {
     return;

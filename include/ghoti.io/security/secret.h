@@ -109,6 +109,23 @@ GSEC_API void gsec_poison(void * p, size_t n);
  */
 GSEC_API void gsec_unpoison(void * p, size_t n);
 
+/**
+ * @brief Zero every register that a function may destroy.
+ *
+ * For code that handles a secret itself: a key being encoded, or a plaintext
+ * being copied. A function returns with what it last moved still in registers,
+ * vector registers among them, and from there a value reaches memory when a
+ * signal is delivered or a later call saves them. Call this after the last
+ * instruction that touches the secret. Every function of this library that
+ * handles a secret already ends this way. Registers that a callee must
+ * preserve keep the caller's values, and stack memory is not touched:
+ * ::gsec_wipe is for that. What is reached on each processor is in the
+ * library's design document.
+ *
+ * @return ::GSEC_OK.
+ */
+GSEC_API GSEC_Result gsec_registers_clear(void);
+
 #ifdef __cplusplus
 }
 #endif

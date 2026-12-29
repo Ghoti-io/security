@@ -344,7 +344,8 @@ caller, and, from GCC for 32-bit Arm at `-O1` and `-Og`, r3, from a slot pushed
 to keep the stack aligned, which holds the fourth argument or whatever the
 caller had there. The order matters: at `-Os` an epilogue pops stack words into
 scratch registers. `tools/check-registers.py` refuses a public function that is
-not of this shape. What is zeroed:
+not of this shape. `gsec_registers_clear` is the clear alone, for code outside
+the library that copies or encodes a secret. What is zeroed:
 
 | Target | Zeroed |
 | --- | --- |
@@ -443,6 +444,7 @@ a compiler it cannot find. It builds; it runs nothing.
 | --- | --- |
 | `gsec_equal` | Compare `n` bytes. `GSEC_OK` or `GSEC_ERR_MISMATCH`. The loop is volatile. Under `GSEC_CT_TEST` the accumulator is marked defined before the branch on it, so the branch memcheck sees is on a public result. |
 | `gsec_wipe` | Overwrite `n` bytes. Returns a result so a null pointer with a positive length is `GSEC_ERR_INVALID` rather than a crash. |
+| `gsec_registers_clear` | Zero every register a function may destroy, for a caller that has just handled a secret itself. It is the clear that ends the library's own calls (see "The registers after a call"). |
 | `gsec_poison`, `gsec_unpoison` | Valgrind client requests when `GSEC_CT_TEST` is set, otherwise empty. They return void: marking is not a result the caller branches on. |
 | `gsec_random_bytes` | Fill `out` with `n` bytes from the kernel, or leave it wiped and return an error. `n` above `max_random_bytes` is `GSEC_ERR_LIMIT` and does not write. |
 | `gsec_random_open` | A `GCU_Random` over that call, with the default cap and no leftover kernel bytes. `NULL` if the handle cannot be allocated. A draw fails when the kernel call fails, and that draw's output is wiped. Release it with `gcu_random_free`. A key still uses `gsec_random_bytes`, which is the call that takes a `GSEC_Limits`. |

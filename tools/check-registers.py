@@ -123,8 +123,9 @@ PUBLIC_KEY = ("ecdh_", "ecdsa_", "ed25519", "x25519", "mlkem", "mldsa",
     "rsa/rsa_sign.c")
 
 # Held to clearing registers, with nothing on the stack to clear: it compares
-# in place, and the kernel writes the random bytes into the caller's buffer.
-NO_STACK_COPY = {"gsec_equal", "gsec_random_bytes"}
+# in place, the kernel writes the random bytes into the caller's buffer, and
+# gsec_registers_clear does nothing else.
+NO_STACK_COPY = {"gsec_equal", "gsec_random_bytes", "gsec_registers_clear"}
 
 
 def uncleared():

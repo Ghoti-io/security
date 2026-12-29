@@ -134,7 +134,7 @@ void refuse_null(const char * name, GSEC_Result (*fn)(P...)) {
       words(static_cast<P>(0)...), Expect::any);
 }
 
-#define CALL(fn, ...) call(#fn, Expect::ok, fn, __VA_ARGS__)
+#define CALL(fn, ...) call(#fn, Expect::ok, fn __VA_OPT__(, ) __VA_ARGS__)
 #define REFUSE(fn, ...) call(#fn " refused", Expect::refused, fn, __VA_ARGS__)
 #define NULLS(fn) refuse_null(#fn " nulls", fn)
 
@@ -296,6 +296,7 @@ void macs_and_kdfs(void) {
   CALL(gsec_equal, b.key.data(), b.key.data(), 64);
   REFUSE(gsec_equal, b.key.data(), b.msg.data(), 64);
   NULLS(gsec_equal);
+  CALL(gsec_registers_clear);
   CALL(gsec_random_bytes, b.out.data(), 64, &limits);
   NULLS(gsec_random_bytes);
 }
