@@ -26,6 +26,12 @@ sha256	implemented	openssl	tests/data/vectors/sha256.vec
 sha384	implemented	openssl	tests/data/vectors/sha384.vec
 sha512	implemented	openssl	tests/data/vectors/sha512.vec
 sha512_256	implemented	openssl	tests/data/vectors/sha512_256.vec
+sha3_224	implemented	openssl	tests/data/vectors/sha3_224.vec
+sha3_256	implemented	openssl	tests/data/vectors/sha3_256.vec
+sha3_384	implemented	openssl	tests/data/vectors/sha3_384.vec
+sha3_512	implemented	openssl	tests/data/vectors/sha3_512.vec
+shake128	implemented	openssl	tests/data/vectors/shake128.vec
+shake256	implemented	openssl	tests/data/vectors/shake256.vec
 sha1	implemented	openssl	tests/data/vectors/sha1.vec
 hmac	implemented	openssl	tests/data/vectors/hmac.vec
 hkdf	implemented	openssl	tests/data/vectors/hkdf.vec

@@ -1508,8 +1508,9 @@ $(eval $(call fuzz-rule,fuzz_md5,md5))
 $(eval $(call fuzz-rule,fuzz_sha1,sha1))
 $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
+$(eval $(call fuzz-rule,fuzz_sha3,sha3))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem512_decaps mlkem512_ek mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 ecdh_p521 ecdsa_p521 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512
+FUZZERS := aes aes_cbc aes_ctr aes_gcm des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem512_decaps mlkem512_ek mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 ecdh_p521 ecdsa_p521 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512 sha3
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 

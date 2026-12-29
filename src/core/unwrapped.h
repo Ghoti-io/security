@@ -73,6 +73,38 @@ GSEC_Result sha256_update_body(GSEC_Sha256 * ctx, const void * data, size_t n);
 GSEC_Result sha384_body(const void * data, size_t n, unsigned char * out);
 GSEC_Result sha384_final_body(GSEC_Sha384 * ctx, unsigned char * out);
 GSEC_Result sha384_update_body(GSEC_Sha384 * ctx, const void * data, size_t n);
+GSEC_Result sha3_224_body(const void * data, size_t n, unsigned char * out);
+GSEC_Result sha3_224_final_body(GSEC_Sha3_224 * ctx, unsigned char * out);
+GSEC_Result sha3_224_update_body(
+    GSEC_Sha3_224 * ctx, const void * data, size_t n);
+GSEC_Result sha3_256_body(const void * data, size_t n, unsigned char * out);
+GSEC_Result sha3_256_final_body(GSEC_Sha3_256 * ctx, unsigned char * out);
+GSEC_Result sha3_256_update_body(
+    GSEC_Sha3_256 * ctx, const void * data, size_t n);
+GSEC_Result sha3_384_body(const void * data, size_t n, unsigned char * out);
+GSEC_Result sha3_384_final_body(GSEC_Sha3_384 * ctx, unsigned char * out);
+GSEC_Result sha3_384_update_body(
+    GSEC_Sha3_384 * ctx, const void * data, size_t n);
+GSEC_Result sha3_512_body(const void * data, size_t n, unsigned char * out);
+GSEC_Result sha3_512_final_body(GSEC_Sha3_512 * ctx, unsigned char * out);
+GSEC_Result sha3_512_update_body(
+    GSEC_Sha3_512 * ctx, const void * data, size_t n);
+GSEC_Result shake128_body(
+    const void * data, size_t n, unsigned char * out, size_t out_len);
+GSEC_Result shake128_final_body(
+    GSEC_Shake128 * ctx, unsigned char * out, size_t n);
+GSEC_Result shake128_squeeze_body(
+    GSEC_Shake128 * ctx, unsigned char * out, size_t n);
+GSEC_Result shake128_update_body(
+    GSEC_Shake128 * ctx, const void * data, size_t n);
+GSEC_Result shake256_body(
+    const void * data, size_t n, unsigned char * out, size_t out_len);
+GSEC_Result shake256_final_body(
+    GSEC_Shake256 * ctx, unsigned char * out, size_t n);
+GSEC_Result shake256_squeeze_body(
+    GSEC_Shake256 * ctx, unsigned char * out, size_t n);
+GSEC_Result shake256_update_body(
+    GSEC_Shake256 * ctx, const void * data, size_t n);
 GSEC_Result sha512_body(const void * data, size_t n, unsigned char * out);
 GSEC_Result sha512_final_body(GSEC_Sha512 * ctx, unsigned char * out);
 GSEC_Result sha512_update_body(GSEC_Sha512 * ctx, const void * data, size_t n);

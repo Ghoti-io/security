@@ -40,6 +40,8 @@
 #include <ghoti.io/security/sha1.h>
 #include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
+#include <ghoti.io/security/sha3.h>
+#include <ghoti.io/security/shake.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
@@ -417,6 +419,62 @@ int main(void) {
       return 9;
     }
     gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char digest[GSEC_SHA3_224_DIGEST_LEN];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_sha3_224(secret, sizeof secret, digest) != GSEC_OK) {
+      return 50;
+    }
+    gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char digest[GSEC_SHA3_256_DIGEST_LEN];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_sha3_256(secret, sizeof secret, digest) != GSEC_OK) {
+      return 50;
+    }
+    gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char digest[GSEC_SHA3_384_DIGEST_LEN];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_sha3_384(secret, sizeof secret, digest) != GSEC_OK) {
+      return 50;
+    }
+    gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char digest[GSEC_SHA3_512_DIGEST_LEN];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_sha3_512(secret, sizeof secret, digest) != GSEC_OK) {
+      return 50;
+    }
+    gsec_wipe(digest, sizeof digest);
+  }
+  {
+    unsigned char output[GSEC_SHAKE128_BLOCK_LEN + 1];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_shake128(secret, sizeof secret, output, sizeof output) !=
+        GSEC_OK) {
+      return 50;
+    }
+    gsec_wipe(output, sizeof output);
+  }
+  {
+    unsigned char output[GSEC_SHAKE256_BLOCK_LEN + 1];
+
+    gsec_poison(secret, sizeof secret);
+    if (gsec_shake256(secret, sizeof secret, output, sizeof output) !=
+        GSEC_OK) {
+      return 50;
+    }
+    gsec_wipe(output, sizeof output);
   }
   {
     unsigned char digest[GSEC_SHA224_DIGEST_LEN];

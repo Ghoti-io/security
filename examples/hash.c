@@ -23,10 +23,11 @@
  *
  * Hash stdin and print the digest in hex.
  *
- * `hash md5`, `hash sha1`, `hash sha224`, `hash sha384`, `hash sha512`, or
- * `hash sha512_256`. `--chunk N` absorbs stdin N bytes at a time. The message
- * is capped at 1 MiB. `make check-oracle` runs both forms against the pinned
- * OpenSSL.
+ * `hash md5`, `sha1`, `sha224`, `sha384`, `sha512`, `sha512_256`, `sha3_224`,
+ * `sha3_256`, `sha3_384`, `sha3_512`, `shake128`, or `shake256`; the SHAKEs
+ * write their RFC 8702 lengths, 32 and 64 bytes. `--chunk N` absorbs stdin N
+ * bytes at a time. The message is capped at 1 MiB. `make check-oracle` runs
+ * both forms against the pinned OpenSSL.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -35,6 +36,8 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha1.h>
 #include <ghoti.io/security/sha224.h>
+#include <ghoti.io/security/sha3.h>
+#include <ghoti.io/security/shake.h>
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
@@ -60,6 +63,12 @@ typedef union {
   GSEC_Sha384 sha384;
   GSEC_Sha512 sha512;
   GSEC_Sha512_256 sha512_256;
+  GSEC_Sha3_224 sha3_224;
+  GSEC_Sha3_256 sha3_256;
+  GSEC_Sha3_384 sha3_384;
+  GSEC_Sha3_512 sha3_512;
+  GSEC_Shake128 shake128;
+  GSEC_Shake256 shake256;
 } Context;
 
 typedef struct {
@@ -89,6 +98,48 @@ ADAPT(sha224)
 ADAPT(sha384)
 ADAPT(sha512)
 ADAPT(sha512_256)
+ADAPT(sha3_224)
+ADAPT(sha3_256)
+ADAPT(sha3_384)
+ADAPT(sha3_512)
+
+static GSEC_Result shake128_init(Context * ctx) {
+  return gsec_shake128_init(&ctx->shake128);
+}
+
+static GSEC_Result shake128_update(
+    Context * ctx, const void * data, size_t n) {
+  return gsec_shake128_update(&ctx->shake128, data, n);
+}
+
+static GSEC_Result shake128_final(Context * ctx, unsigned char * out) {
+  return gsec_shake128_final(
+      &ctx->shake128, out, GSEC_SHAKE128_DIGEST_LEN);
+}
+
+static GSEC_Result shake128_oneshot(
+    const void * data, size_t n, unsigned char * out) {
+  return gsec_shake128(data, n, out, GSEC_SHAKE128_DIGEST_LEN);
+}
+
+static GSEC_Result shake256_init(Context * ctx) {
+  return gsec_shake256_init(&ctx->shake256);
+}
+
+static GSEC_Result shake256_update(
+    Context * ctx, const void * data, size_t n) {
+  return gsec_shake256_update(&ctx->shake256, data, n);
+}
+
+static GSEC_Result shake256_final(Context * ctx, unsigned char * out) {
+  return gsec_shake256_final(
+      &ctx->shake256, out, GSEC_SHAKE256_DIGEST_LEN);
+}
+
+static GSEC_Result shake256_oneshot(
+    const void * data, size_t n, unsigned char * out) {
+  return gsec_shake256(data, n, out, GSEC_SHAKE256_DIGEST_LEN);
+}
 
 #define ROW(NAME, LEN)                                                        \
   { #NAME, LEN, NAME##_init, NAME##_update, NAME##_final, gsec_##NAME }
@@ -100,6 +151,14 @@ static const Hash hashes[] = {
   ROW(sha384, GSEC_SHA384_DIGEST_LEN),
   ROW(sha512, GSEC_SHA512_DIGEST_LEN),
   ROW(sha512_256, GSEC_SHA512_256_DIGEST_LEN),
+  ROW(sha3_224, GSEC_SHA3_224_DIGEST_LEN),
+  ROW(sha3_256, GSEC_SHA3_256_DIGEST_LEN),
+  ROW(sha3_384, GSEC_SHA3_384_DIGEST_LEN),
+  ROW(sha3_512, GSEC_SHA3_512_DIGEST_LEN),
+  { "shake128", GSEC_SHAKE128_DIGEST_LEN, shake128_init, shake128_update,
+    shake128_final, shake128_oneshot },
+  { "shake256", GSEC_SHAKE256_DIGEST_LEN, shake256_init, shake256_update,
+    shake256_final, shake256_oneshot },
 };
 
 static const Hash * find(const char * name) {
@@ -246,6 +305,6 @@ int main(int argc, char ** argv) {
     return hash_chunks(hash, (size_t)chunk);
   }
   fprintf(stderr,
-      "usage: hash md5|sha1|sha224|sha384|sha512|sha512_256 [--chunk N] < message\n");
+      "usage: hash NAME [--chunk N] < message\n");
   return 2;
 }

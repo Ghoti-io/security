@@ -233,9 +233,9 @@ the bytes. `equal`, the hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
 `rsa_crt`, `rsa_oaep`, `rsa_keygen_acvp`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each
 have a file;
 `mlkem512_tr1`, `mlkem768_tr1` and `mlkem1024_tr1` are NIST's revised ML-KEM sets, run beside
-them. So do `sha3_256`,
-`sha3_512`, `shake128`, and `shake256`, which are internal: ML-KEM's
-hashes, scored by `tests/unit/test_sha3.cpp` and named on no registry row.
+them. So do `sha3_224`,
+`sha3_256`, `sha3_384`, `sha3_512`, `shake128`, and `shake256`, scored by
+`tests/unit/test_sha3.cpp`.
 They and the ML-KEM, ML-DSA and SLH-DSA files are NIST's ACVP sets, converted by
 `tools/acvp_vec.py`, whose header in each file names the ACVP-Server commit
 and the SHA-256 of each JSON file it read. `sha512_256_cavp.vec` is a second

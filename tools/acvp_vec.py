@@ -12,7 +12,7 @@
 
     acvp_vec.py <kind> <internalProjection.json> <commit> > tests/data/vectors/<file>.vec
 
-kind is sha3_256, sha3_512, shake128, shake256, mlkem512, mlkem512_tr1,
+kind is sha3_224, sha3_256, sha3_384, sha3_512, shake128, shake256, mlkem512, mlkem512_tr1,
 mlkem768, mlkem768_tr1,
 mlkem1024, mlkem1024_tr1,
 mldsa44, mldsa65, mldsa87, slhdsa, slhdsa_all, ecdsa_p521_acvp,
@@ -73,7 +73,9 @@ import math
 import sys
 
 SETS = {
+    "sha3_224": "SHA3-224-2.0",
     "sha3_256": "SHA3-256-2.0",
+    "sha3_384": "SHA3-384-2.0",
     "sha3_512": "SHA3-512-2.0",
     "shake128": "SHAKE-128-FIPS202",
     "shake256": "SHAKE-256-FIPS202",

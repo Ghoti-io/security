@@ -24,7 +24,7 @@
  * Umbrella header for the Ghoti.io Security library.
  *
  * Primitives only: comparison, wiping, the entropy call, SHA-224, SHA-256,
- * SHA-512, SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA hashes other than
+ * SHA-512, SHA-384, SHA-512/256, SHA-3, SHAKE, SHA-1, MD5, HMAC over the SHA hashes other than
  * SHA-512/256, HKDF, PBKDF2, AES, AES-CTR, AES-CBC, AES-GCM,
  * ChaCha20-Poly1305, X25519, Ed25519 (pure, context, and prehash), P-256,
  * P-384 and P-521 ECDH and ECDSA, RSA signatures and encryption, scrypt,
@@ -47,6 +47,7 @@
 #include <ghoti.io/security/allocator.h>
 #include <ghoti.io/security/hkdf.h>
 #include <ghoti.io/security/hmac.h>
+#include <ghoti.io/security/keccak.h>
 #include <ghoti.io/security/pbkdf2.h>
 #include <ghoti.io/security/core.h>
 #include <ghoti.io/security/des.h>
@@ -73,6 +74,8 @@
 #include <ghoti.io/security/slhdsa.h>
 #include <ghoti.io/security/selftest.h>
 #include <ghoti.io/security/sha1.h>
+#include <ghoti.io/security/sha3.h>
+#include <ghoti.io/security/shake.h>
 #include <ghoti.io/security/sha224.h>
 #include <ghoti.io/security/sha256.h>
 #include <ghoti.io/security/sha384.h>

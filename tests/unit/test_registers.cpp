@@ -213,6 +213,42 @@ void hashes(void) {
   STREAM(GSEC_Sha512, gsec_sha512);
   STREAM(GSEC_Sha384, gsec_sha384);
   STREAM(GSEC_Sha512_256, gsec_sha512_256);
+  CALL(gsec_sha3_224, b.msg.data(), 200, b.out.data());
+  NULLS(gsec_sha3_224);
+  STREAM(GSEC_Sha3_224, gsec_sha3_224);
+  CALL(gsec_sha3_256, b.msg.data(), 200, b.out.data());
+  NULLS(gsec_sha3_256);
+  STREAM(GSEC_Sha3_256, gsec_sha3_256);
+  CALL(gsec_sha3_384, b.msg.data(), 200, b.out.data());
+  NULLS(gsec_sha3_384);
+  STREAM(GSEC_Sha3_384, gsec_sha3_384);
+  CALL(gsec_sha3_512, b.msg.data(), 200, b.out.data());
+  NULLS(gsec_sha3_512);
+  STREAM(GSEC_Sha3_512, gsec_sha3_512);
+  CALL(gsec_shake128, b.msg.data(), 200, b.out.data(), 32);
+  NULLS(gsec_shake128);
+  {
+    GSEC_Shake128 ctx;
+    ASSERT_EQ(gsec_shake128_init(&ctx), GSEC_OK);
+    CALL(gsec_shake128_update, &ctx, b.msg.data(), 200);
+    CALL(gsec_shake128_squeeze, &ctx, b.out.data(), 200);
+    CALL(gsec_shake128_final, &ctx, b.out.data(), 32);
+    NULLS(gsec_shake128_update);
+    NULLS(gsec_shake128_squeeze);
+    NULLS(gsec_shake128_final);
+  }
+  CALL(gsec_shake256, b.msg.data(), 200, b.out.data(), 32);
+  NULLS(gsec_shake256);
+  {
+    GSEC_Shake256 ctx;
+    ASSERT_EQ(gsec_shake256_init(&ctx), GSEC_OK);
+    CALL(gsec_shake256_update, &ctx, b.msg.data(), 200);
+    CALL(gsec_shake256_squeeze, &ctx, b.out.data(), 200);
+    CALL(gsec_shake256_final, &ctx, b.out.data(), 32);
+    NULLS(gsec_shake256_update);
+    NULLS(gsec_shake256_squeeze);
+    NULLS(gsec_shake256_final);
+  }
 }
 
 void macs_and_kdfs(void) {

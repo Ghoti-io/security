@@ -2,7 +2,7 @@
 
 Phase 0 is implemented (2026-09-26): the skeleton, the constant-time gate,
 the vector corpus, constant-time compare, and the entropy and explicit-zero
-calls. SHA-224, SHA-256, SHA-512, SHA-384, SHA-512/256, SHA-1, MD5, HMAC over the SHA
+calls. SHA-224, SHA-256, SHA-512, SHA-384, SHA-512/256, SHA-3, SHAKE, SHA-1, MD5, HMAC over the SHA
 hashes other than SHA-512/256, and HKDF and PBKDF2 are implemented. MD5 does not provide collision
 resistance; the declaration says so, and HMAC does not take it. HKDF is the high-entropy derivation and
 PBKDF2 is the slow one; they are different functions. AES-128, AES-192, and
@@ -453,6 +453,8 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_sha224` | SHA-256's compression with the FIPS 180-4 section 5.3.2 initial value and a 28-byte digest, in the same file. Its context is SHA-256's under another mark, so neither hash takes the other's. |
 | `gsec_sha512`, `gsec_sha384`, `gsec_sha1`, `gsec_md5` | The same shape as SHA-256. SHA-384 is SHA-512's compression with the FIPS 180-4 initial value. SHA-1 and MD5 do not provide collision resistance. MD5 is not a MAC. |
 | `gsec_sha512_256` | The same shape again: SHA-512's compression with the initial value of FIPS 180-4 section 5.3.6.2 and a 32-byte digest, so not a cut-off SHA-512. Its caller is HTTP Digest authentication (RFC 7616), which names it and uses the plain hash. HMAC, HKDF, PBKDF2, RSA, and ECDSA do not take it, and SHA-512/224 is not here: neither has a caller. |
+| `gsec_sha3_224`, `gsec_sha3_256`, `gsec_sha3_384`, `gsec_sha3_512` | FIPS 202, over the Keccak-f[1600] that ML-KEM, ML-DSA and SLH-DSA use. No length limit. Each function has its own context type and refuses another's. Final wipes the context. |
+| `gsec_shake128`, `gsec_shake256` | FIPS 202. The caller chooses the output length. `squeeze` takes bytes and keeps the context, which then takes no more input; `final` takes bytes and wipes it. CMS uses 32 and 64 bytes (RFC 8702). |
 | `gsec_hmac`, `gsec_hmac_verify` | HMAC over SHA-256, SHA-512, SHA-384, or SHA-1. A key longer than the block is hashed first. Verify returns `GSEC_ERR_MISMATCH` when a tag of the digest length differs, and `GSEC_ERR_INVALID` when the length is wrong. |
 | `gsec_hkdf` | HKDF: extract, then expand. A salt of length zero is HashLen zero bytes. An output longer than 255 digests is `GSEC_ERR_LIMIT`. |
 | `gsec_pbkdf2` | PBKDF2. Zero iterations are `GSEC_ERR_INVALID`. A different function from `gsec_hkdf`. |
@@ -805,9 +807,9 @@ takes eta, which is public, and reads 64 eta bytes of its PRF. A coefficient is 
 subtraction, and Compress divides the same way, so no coefficient chooses a
 branch, a table entry or a division's running time. The matrix A is sampled
 an entry at a time where it is used and never stored, which samples it as
-often as storing it would and keeps 4.5 KiB off the stack. SHA3-256,
-SHA3-512, SHAKE128 and SHAKE256 are one Keccak-f[1600] in `src/sha3/`,
-internal to the library, and judged by NIST's ACVP sets for all four. The
+often as storing it would and keeps 4.5 KiB off the stack. The SHA-3
+functions and SHAKE128 and SHAKE256 are one Keccak-f[1600] in `src/sha3/`,
+the public calls and the lattice code alike, and judged by NIST's ACVP sets. The
 SHAKE128 set asks for at most 512 bits, less than one block, so it never
 reaches a second permutation of the squeeze, which SampleNTT reads a block at
 a time for as long as its loop runs; SHAKE256's goes to 4096 bits, but each in

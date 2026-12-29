@@ -25,12 +25,21 @@
  * of section 4 with the padding of section 5.1 and the suffixes of section 6.
  * Lane (x, y) is a[x + 5y], and bit z of a lane is bit z of the 64-bit word,
  * which is the byte order section B.1 gives for the state.
+ *
+ * The public SHA-3 and SHAKE functions are that sponge behind a context with a
+ * mark on it, one mark per function, so that no function takes another's
+ * context; a SHAKE context's second mark says that it has been squeezed.
  */
 
 #include <ghoti.io/security/macros.h>
 
 #include <ghoti.io/security/secret.h>
+#include <ghoti.io/security/sha3.h>
+#include <ghoti.io/security/shake.h>
 
+#include "../core/registers.h"
+#include "../core/stack_clear.h"
+#include "../core/unwrapped.h"
 #include "sha3.h"
 
 #include <string.h>
@@ -226,4 +235,506 @@ void shake128(const unsigned char * in, size_t n, unsigned char * out,
 void shake256(const unsigned char * in, size_t n, unsigned char * out,
     size_t out_len) {
   one_shot(SHAKE256_RATE, SHAKE_DOMAIN, in, n, out, out_len);
+}
+
+/* ---- SHA3-224 ---- */
+
+#define SHA3_224_MAGIC 0x53200001u
+
+static int live_sha3_224(const GSEC_Sha3_224 * ctx) {
+  return ctx->magic == SHA3_224_MAGIC;
+}
+
+GSEC_Result gsec_sha3_224_init(GSEC_Sha3_224 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  sha3_init(&ctx->sponge, GSEC_SHA3_224_BLOCK_LEN, SHA3_DOMAIN);
+  ctx->magic = SHA3_224_MAGIC;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_224_update_body(
+    GSEC_Sha3_224 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || !live_sha3_224(ctx) || (data == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_absorb(&ctx->sponge, (const unsigned char *)data, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_224_update(
+    GSEC_Sha3_224 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      ctx != NULL && live_sha3_224(ctx) &&
+          stack_clear_buffers(
+              ctx->sponge.pos, GSEC_SHA3_224_BLOCK_LEN, n),
+      sha3_224_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_224_final_body(
+    GSEC_Sha3_224 * ctx, unsigned char * out) {
+  if (ctx == NULL || !live_sha3_224(ctx) || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_finish(&ctx->sponge);
+  sha3_squeeze(&ctx->sponge, out, GSEC_SHA3_224_DIGEST_LEN);
+  gsec_wipe(ctx, sizeof *ctx);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_224_final(GSEC_Sha3_224 * ctx, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_224_final_body(ctx, out)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_224_body(
+    const void * data, size_t n, unsigned char * out) {
+  GSEC_Sha3_224 ctx;
+  GSEC_Result result;
+
+  result = gsec_sha3_224_init(&ctx);
+  if (result == GSEC_OK) {
+    result = sha3_224_update_body(&ctx, data, n);
+  }
+  if (result == GSEC_OK) {
+    result = sha3_224_final_body(&ctx, out);
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha3_224(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_224_body(data, n, out)));
+}
+
+/* ---- SHA3-256 ---- */
+
+#define SHA3_256_MAGIC 0x53210001u
+
+static int live_sha3_256(const GSEC_Sha3_256 * ctx) {
+  return ctx->magic == SHA3_256_MAGIC;
+}
+
+GSEC_Result gsec_sha3_256_init(GSEC_Sha3_256 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  sha3_init(&ctx->sponge, GSEC_SHA3_256_BLOCK_LEN, SHA3_DOMAIN);
+  ctx->magic = SHA3_256_MAGIC;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_256_update_body(
+    GSEC_Sha3_256 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || !live_sha3_256(ctx) || (data == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_absorb(&ctx->sponge, (const unsigned char *)data, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_256_update(
+    GSEC_Sha3_256 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      ctx != NULL && live_sha3_256(ctx) &&
+          stack_clear_buffers(
+              ctx->sponge.pos, GSEC_SHA3_256_BLOCK_LEN, n),
+      sha3_256_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_256_final_body(
+    GSEC_Sha3_256 * ctx, unsigned char * out) {
+  if (ctx == NULL || !live_sha3_256(ctx) || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_finish(&ctx->sponge);
+  sha3_squeeze(&ctx->sponge, out, GSEC_SHA3_256_DIGEST_LEN);
+  gsec_wipe(ctx, sizeof *ctx);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_256_final(GSEC_Sha3_256 * ctx, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_256_final_body(ctx, out)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_256_body(
+    const void * data, size_t n, unsigned char * out) {
+  GSEC_Sha3_256 ctx;
+  GSEC_Result result;
+
+  result = gsec_sha3_256_init(&ctx);
+  if (result == GSEC_OK) {
+    result = sha3_256_update_body(&ctx, data, n);
+  }
+  if (result == GSEC_OK) {
+    result = sha3_256_final_body(&ctx, out);
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha3_256(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_256_body(data, n, out)));
+}
+
+/* ---- SHA3-384 ---- */
+
+#define SHA3_384_MAGIC 0x53220001u
+
+static int live_sha3_384(const GSEC_Sha3_384 * ctx) {
+  return ctx->magic == SHA3_384_MAGIC;
+}
+
+GSEC_Result gsec_sha3_384_init(GSEC_Sha3_384 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  sha3_init(&ctx->sponge, GSEC_SHA3_384_BLOCK_LEN, SHA3_DOMAIN);
+  ctx->magic = SHA3_384_MAGIC;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_384_update_body(
+    GSEC_Sha3_384 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || !live_sha3_384(ctx) || (data == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_absorb(&ctx->sponge, (const unsigned char *)data, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_384_update(
+    GSEC_Sha3_384 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      ctx != NULL && live_sha3_384(ctx) &&
+          stack_clear_buffers(
+              ctx->sponge.pos, GSEC_SHA3_384_BLOCK_LEN, n),
+      sha3_384_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_384_final_body(
+    GSEC_Sha3_384 * ctx, unsigned char * out) {
+  if (ctx == NULL || !live_sha3_384(ctx) || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_finish(&ctx->sponge);
+  sha3_squeeze(&ctx->sponge, out, GSEC_SHA3_384_DIGEST_LEN);
+  gsec_wipe(ctx, sizeof *ctx);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_384_final(GSEC_Sha3_384 * ctx, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_384_final_body(ctx, out)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_384_body(
+    const void * data, size_t n, unsigned char * out) {
+  GSEC_Sha3_384 ctx;
+  GSEC_Result result;
+
+  result = gsec_sha3_384_init(&ctx);
+  if (result == GSEC_OK) {
+    result = sha3_384_update_body(&ctx, data, n);
+  }
+  if (result == GSEC_OK) {
+    result = sha3_384_final_body(&ctx, out);
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha3_384(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_384_body(data, n, out)));
+}
+
+/* ---- SHA3-512 ---- */
+
+#define SHA3_512_MAGIC 0x53230001u
+
+static int live_sha3_512(const GSEC_Sha3_512 * ctx) {
+  return ctx->magic == SHA3_512_MAGIC;
+}
+
+GSEC_Result gsec_sha3_512_init(GSEC_Sha3_512 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  sha3_init(&ctx->sponge, GSEC_SHA3_512_BLOCK_LEN, SHA3_DOMAIN);
+  ctx->magic = SHA3_512_MAGIC;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_512_update_body(
+    GSEC_Sha3_512 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || !live_sha3_512(ctx) || (data == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_absorb(&ctx->sponge, (const unsigned char *)data, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_512_update(
+    GSEC_Sha3_512 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      ctx != NULL && live_sha3_512(ctx) &&
+          stack_clear_buffers(
+              ctx->sponge.pos, GSEC_SHA3_512_BLOCK_LEN, n),
+      sha3_512_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_512_final_body(
+    GSEC_Sha3_512 * ctx, unsigned char * out) {
+  if (ctx == NULL || !live_sha3_512(ctx) || out == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_finish(&ctx->sponge);
+  sha3_squeeze(&ctx->sponge, out, GSEC_SHA3_512_DIGEST_LEN);
+  gsec_wipe(ctx, sizeof *ctx);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_sha3_512_final(GSEC_Sha3_512 * ctx, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_512_final_body(ctx, out)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result sha3_512_body(
+    const void * data, size_t n, unsigned char * out) {
+  GSEC_Sha3_512 ctx;
+  GSEC_Result result;
+
+  result = gsec_sha3_512_init(&ctx);
+  if (result == GSEC_OK) {
+    result = sha3_512_update_body(&ctx, data, n);
+  }
+  if (result == GSEC_OK) {
+    result = sha3_512_final_body(&ctx, out);
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_sha3_512(const void * data, size_t n, unsigned char * out) {
+  return registers_clear_then(
+      stack_clear_hash_then(sha3_512_body(data, n, out)));
+}
+
+/* ---- SHAKE128 ---- */
+
+#define SHAKE128_ABSORBING 0x53300002u
+#define SHAKE128_SQUEEZING 0x53300003u
+
+static int live_shake128(const GSEC_Shake128 * ctx) {
+  return ctx->magic == SHAKE128_ABSORBING ||
+      ctx->magic == SHAKE128_SQUEEZING;
+}
+
+GSEC_Result gsec_shake128_init(GSEC_Shake128 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  sha3_init(&ctx->sponge, GSEC_SHAKE128_BLOCK_LEN, SHAKE_DOMAIN);
+  ctx->magic = SHAKE128_ABSORBING;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake128_update_body(
+    GSEC_Shake128 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || ctx->magic != SHAKE128_ABSORBING ||
+      (data == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_absorb(&ctx->sponge, (const unsigned char *)data, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_shake128_update(
+    GSEC_Shake128 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      ctx != NULL && ctx->magic == SHAKE128_ABSORBING &&
+          stack_clear_buffers(
+              ctx->sponge.pos, GSEC_SHAKE128_BLOCK_LEN, n),
+      shake128_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake128_squeeze_body(
+    GSEC_Shake128 * ctx, unsigned char * out, size_t n) {
+  if (ctx == NULL || !live_shake128(ctx) || (out == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  if (ctx->magic == SHAKE128_ABSORBING) {
+    sha3_finish(&ctx->sponge);
+    ctx->magic = SHAKE128_SQUEEZING;
+  }
+  sha3_squeeze(&ctx->sponge, out, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_shake128_squeeze(
+    GSEC_Shake128 * ctx, unsigned char * out, size_t n) {
+  return registers_clear_then(
+      stack_clear_hash_then(shake128_squeeze_body(ctx, out, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake128_final_body(
+    GSEC_Shake128 * ctx, unsigned char * out, size_t n) {
+  GSEC_Result result = shake128_squeeze_body(ctx, out, n);
+
+  if (result == GSEC_OK) {
+    gsec_wipe(ctx, sizeof *ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_shake128_final(
+    GSEC_Shake128 * ctx, unsigned char * out, size_t n) {
+  return registers_clear_then(
+      stack_clear_hash_then(shake128_final_body(ctx, out, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake128_body(
+    const void * data, size_t n, unsigned char * out, size_t out_len) {
+  GSEC_Shake128 ctx;
+  GSEC_Result result;
+
+  if (out == NULL && out_len > 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = gsec_shake128_init(&ctx);
+  if (result == GSEC_OK) {
+    result = shake128_update_body(&ctx, data, n);
+  }
+  if (result == GSEC_OK) {
+    result = shake128_final_body(&ctx, out, out_len);
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_shake128(
+    const void * data, size_t n, unsigned char * out, size_t out_len) {
+  return registers_clear_then(
+      stack_clear_hash_then(shake128_body(data, n, out, out_len)));
+}
+
+/* ---- SHAKE256 ---- */
+
+#define SHAKE256_ABSORBING 0x53310002u
+#define SHAKE256_SQUEEZING 0x53310003u
+
+static int live_shake256(const GSEC_Shake256 * ctx) {
+  return ctx->magic == SHAKE256_ABSORBING ||
+      ctx->magic == SHAKE256_SQUEEZING;
+}
+
+GSEC_Result gsec_shake256_init(GSEC_Shake256 * ctx) {
+  if (ctx == NULL) {
+    return GSEC_ERR_INVALID;
+  }
+  gsec_wipe(ctx, sizeof *ctx);
+  sha3_init(&ctx->sponge, GSEC_SHAKE256_BLOCK_LEN, SHAKE_DOMAIN);
+  ctx->magic = SHAKE256_ABSORBING;
+  return GSEC_OK;
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake256_update_body(
+    GSEC_Shake256 * ctx, const void * data, size_t n) {
+  if (ctx == NULL || ctx->magic != SHAKE256_ABSORBING ||
+      (data == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  sha3_absorb(&ctx->sponge, (const unsigned char *)data, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_shake256_update(
+    GSEC_Shake256 * ctx, const void * data, size_t n) {
+  return registers_clear_then(stack_clear_hash_update_then(
+      ctx != NULL && ctx->magic == SHAKE256_ABSORBING &&
+          stack_clear_buffers(
+              ctx->sponge.pos, GSEC_SHAKE256_BLOCK_LEN, n),
+      shake256_update_body(ctx, data, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake256_squeeze_body(
+    GSEC_Shake256 * ctx, unsigned char * out, size_t n) {
+  if (ctx == NULL || !live_shake256(ctx) || (out == NULL && n > 0)) {
+    return GSEC_ERR_INVALID;
+  }
+  if (ctx->magic == SHAKE256_ABSORBING) {
+    sha3_finish(&ctx->sponge);
+    ctx->magic = SHAKE256_SQUEEZING;
+  }
+  sha3_squeeze(&ctx->sponge, out, n);
+  return GSEC_OK;
+}
+
+GSEC_Result gsec_shake256_squeeze(
+    GSEC_Shake256 * ctx, unsigned char * out, size_t n) {
+  return registers_clear_then(
+      stack_clear_hash_then(shake256_squeeze_body(ctx, out, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake256_final_body(
+    GSEC_Shake256 * ctx, unsigned char * out, size_t n) {
+  GSEC_Result result = shake256_squeeze_body(ctx, out, n);
+
+  if (result == GSEC_OK) {
+    gsec_wipe(ctx, sizeof *ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_shake256_final(
+    GSEC_Shake256 * ctx, unsigned char * out, size_t n) {
+  return registers_clear_then(
+      stack_clear_hash_then(shake256_final_body(ctx, out, n)));
+}
+
+GSEC_OUT_OF_LINE GSEC_Result shake256_body(
+    const void * data, size_t n, unsigned char * out, size_t out_len) {
+  GSEC_Shake256 ctx;
+  GSEC_Result result;
+
+  if (out == NULL && out_len > 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = gsec_shake256_init(&ctx);
+  if (result == GSEC_OK) {
+    result = shake256_update_body(&ctx, data, n);
+  }
+  if (result == GSEC_OK) {
+    result = shake256_final_body(&ctx, out, out_len);
+  }
+  if (result != GSEC_OK) {
+    gsec_wipe(&ctx, sizeof ctx);
+  }
+  return result;
+}
+
+GSEC_Result gsec_shake256(
+    const void * data, size_t n, unsigned char * out, size_t out_len) {
+  return registers_clear_then(
+      stack_clear_hash_then(shake256_body(data, n, out, out_len)));
 }

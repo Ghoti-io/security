@@ -86,6 +86,12 @@ struct SymmetricState {
   GSEC_Sha384 sha384;
   GSEC_Sha512 sha512;
   GSEC_Sha512_256 sha512_256;
+  GSEC_Sha3_224 sha3_224;
+  GSEC_Sha3_256 sha3_256;
+  GSEC_Sha3_384 sha3_384;
+  GSEC_Sha3_512 sha3_512;
+  GSEC_Shake128 shake128;
+  GSEC_Shake256 shake256;
   GSEC_Md5 md5;
   GSEC_Hmac hmac;
   GSEC_Aes aes;
@@ -149,6 +155,10 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
   HASH(sha384, sha384, sha384)
   HASH(sha512, sha512, sha512)
   HASH(sha512_256, sha512_256, sha512_256)
+  HASH(sha3_224, sha3_224, sha3_224)
+  HASH(sha3_256, sha3_256, sha3_256)
+  HASH(sha3_384, sha3_384, sha3_384)
+  HASH(sha3_512, sha3_512, sha3_512)
   HASH(md5, md5, md5)
 #undef HASH
 
@@ -191,6 +201,59 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
       (p->sha512_256.nbits_hi = UINT64_MAX, p->sha512_256.nbits_lo = UINT64_MAX - 1))
   BUFFERED(md5, md5, md5, 64, p->md5.nbits = UINT64_MAX - 1)
 #undef BUFFERED
+
+  /* The sponges have no length limit to be over, and the same short updates. */
+#define BUFFERED_SPONGE(NAME, T, F, B)                                        \
+  {                                                                           \
+    auto empty = [p](int w) { p->load(w); gsec_##T##_init(&p->F); };          \
+    auto part = [p](int w) { p->load(w); gsec_##T##_init(&p->F);              \
+        gsec_##NAME##_update(&p->F, p->in, 7); };                             \
+    add(#NAME " update one byte", empty, [p]() {                              \
+      return gsec_##NAME##_update(&p->F, p->in + 1, 1); });                   \
+    add(#NAME " update one short", empty, [p]() {                             \
+      return gsec_##NAME##_update(&p->F, p->in + 1, (B) - 1); });             \
+    add(#NAME " update rest of block", part, [p]() {                          \
+      return gsec_##NAME##_update(&p->F, p->in + 1, (B) - 8); });             \
+    add(#NAME " update completes block", part, [p]() {                        \
+      return gsec_##NAME##_update(&p->F, p->in + 1, (B) - 7); });             \
+    calls.back().clears_at_least = 3072;                                      \
+    add(#NAME " update nothing", part, [p]() {                                \
+      return gsec_##NAME##_update(&p->F, p->in, 0); });                       \
+    add(#NAME " update no data", part, [p]() {                                \
+      return gsec_##NAME##_update(&p->F, nullptr, 1); }, Expect::refused);    \
+  }
+  BUFFERED_SPONGE(sha3_224, sha3_224, sha3_224, 144)
+  BUFFERED_SPONGE(sha3_256, sha3_256, sha3_256, 136)
+  BUFFERED_SPONGE(sha3_384, sha3_384, sha3_384, 104)
+  BUFFERED_SPONGE(sha3_512, sha3_512, sha3_512, 72)
+  BUFFERED_SPONGE(shake128, shake128, shake128, 168)
+  BUFFERED_SPONGE(shake256, shake256, shake256, 136)
+#undef BUFFERED_SPONGE
+
+#define XOF(NAME, B)                                                          \
+  {                                                                           \
+    auto absorbed = [p](int w) { p->load(w); gsec_##NAME##_init(&p->NAME);    \
+        gsec_##NAME##_update(&p->NAME, p->in, 100); };                        \
+    add(#NAME " oneshot", load, [p]() {                                       \
+      return gsec_##NAME(p->in, 200, p->out, 2 * (B) + 5); });                \
+    add(#NAME " oneshot short", load, [p]() {                                 \
+      return gsec_##NAME(p->in, 10, p->out, 16); });                          \
+    add(#NAME " update", [p](int w) { p->load(w);                             \
+        gsec_##NAME##_init(&p->NAME); },                                      \
+      [p]() { return gsec_##NAME##_update(&p->NAME, p->in, 200); });          \
+    add(#NAME " squeeze first", absorbed, [p]() {                             \
+      return gsec_##NAME##_squeeze(&p->NAME, p->out, 16); });                 \
+    add(#NAME " squeeze again", [p, absorbed](int w) { absorbed(w);           \
+        gsec_##NAME##_squeeze(&p->NAME, p->out, 16); },                       \
+      [p]() { return gsec_##NAME##_squeeze(&p->NAME, p->out, 2 * (B)); });    \
+    add(#NAME " final", absorbed, [p]() {                                     \
+      return gsec_##NAME##_final(&p->NAME, p->out, 64); });                   \
+    add(#NAME " final no buffer", absorbed, [p]() {                           \
+      return gsec_##NAME##_final(&p->NAME, nullptr, 1); }, Expect::refused);  \
+  }
+  XOF(shake128, 168)
+  XOF(shake256, 136)
+#undef XOF
 
   const struct { uint32_t id; const char * name; size_t len; size_t block; }
       hashes[] = {{GSEC_HMAC_SHA1, "sha1", 20, 64},

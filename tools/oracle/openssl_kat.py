@@ -113,7 +113,8 @@ HASH_NAME = {
 # requires this set to match primitives.txt. Each name is passed to saw()
 # when that comparison actually runs, and finish() fails if one did not.
 COVERED = (
-    "sha224", "sha256", "sha384", "sha512", "sha512_256", "sha1", "md5",
+    "sha224", "sha256", "sha3_224", "sha3_256", "sha3_384", "sha3_512",
+    "shake128", "shake256", "sha384", "sha512", "sha512_256", "sha1", "md5",
     "hmac", "hkdf", "pbkdf2",
     "aes_encrypt", "aes_decrypt", "aes_ctr", "aes_cbc", "aes_gcm",
     "chacha20_poly1305", "des", "rc2", "rc4",
@@ -412,7 +413,7 @@ def diff_library():
 
 def openssl_wide(flag, data):
     proc = subprocess.run(
-        oracle_env.command("openssl", ["openssl", "dgst", flag]),
+        oracle_env.command("openssl", ["openssl", "dgst"] + flag.split()),
         input=data, capture_output=True)
     if proc.returncode != 0:
         sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
@@ -435,7 +436,8 @@ def library_wide(binary, alg, data, chunk, hexlen):
 
 
 def diff_wide():
-    saw("sha224", "sha384", "sha512", "sha512_256")
+    saw("sha224", "sha384", "sha512", "sha512_256", "sha3_224", "sha3_256",
+        "sha3_384", "sha3_512", "shake128", "shake256")
     binary = os.environ.get("GSEC_HASH_BIN", "")
     if not binary:
         sys.stderr.write("GSEC_HASH_BIN is not set\n")
@@ -449,6 +451,17 @@ def diff_wide():
          b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn"
          b"hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"),
         ("pad-55", b"a" * 55),
+        ("rate-71", b"a" * 71),
+        ("rate-72", b"a" * 72),
+        ("rate-103", b"a" * 103),
+        ("rate-104", b"a" * 104),
+        ("rate-135", b"a" * 135),
+        ("rate-136", b"a" * 136),
+        ("rate-143", b"a" * 143),
+        ("rate-144", b"a" * 144),
+        ("rate-167", b"a" * 167),
+        ("rate-168", b"a" * 168),
+
         ("pad-56", b"a" * 56),
         ("pad-63", b"a" * 63),
         ("pad-64", b"a" * 64),
@@ -462,7 +475,11 @@ def diff_wide():
         ("bytes", bytes(range(256))),
     ]
     algs = (("sha512", "-sha512", 128), ("sha384", "-sha384", 96),
-            ("sha224", "-sha224", 56), ("sha512_256", "-sha512-256", 64))
+            ("sha224", "-sha224", 56),
+            ("sha3_224", "-sha3-224", 56), ("sha3_256", "-sha3-256", 64),
+            ("sha3_384", "-sha3-384", 96), ("sha3_512", "-sha3-512", 128),
+            ("shake128", "-shake128 -xoflen 32", 64), ("shake256", "-shake256 -xoflen 64", 128),
+            ("sha512_256", "-sha512-256", 64))
     for alg, flag, hexlen in algs:
         for name, data in messages:
             want = openssl_wide(flag, data)
