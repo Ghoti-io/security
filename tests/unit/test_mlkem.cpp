@@ -1125,6 +1125,9 @@ void one_call(void * arg) {
     mlkem_decaps_internal(ps.p, r->f->dk.data(), r->f->ct.data(), key);
     r->ok = true;
     break;
+  case 7:
+    r->ok = ps.from_seed(r->dz.data(), r->dz.size(), ek, dk) == GSEC_OK;
+    break;
   default:
     break;
   }
@@ -1134,6 +1137,7 @@ void one_call(void * arg) {
 bool outputs_match(const Residue & r) {
   switch (r.call) {
   case 4:
+  case 7:
     return std::equal(g_ek, g_ek + r.ps->ek, r.f->ek.begin());
   case 5:
     return std::equal(g_ct, g_ct + r.ps->ct, r.f->ct.begin());
@@ -1254,14 +1258,15 @@ void scan_set(const Set & ps) {
   ASSERT_FALSE(reencrypted.empty());
 
   const char * names[] = {"keygen_internal", "encaps_internal", "decaps",
-      "decaps of a rejected ciphertext", "keygen", "encaps", "decaps_internal"};
+      "decaps of a rejected ciphertext", "keygen", "encaps", "decaps_internal",
+      "keygen_from_seed"};
   gsectest::ScanStack stack(kStack);
   /* The scan is shown a call that does leave a needle before it is trusted
    * to say that no other one did. */
   stack.run(gsectest::leave_on_stack, &needles.front().second);
   ASSERT_TRUE(stack.holds(needles.front().second))
       << "the scan cannot see what a call leaves";
-  for (int call = 0; call < 7; call++) {
+  for (int call = 0; call < 8; call++) {
     SCOPED_TRACE(names[call]);
     Residue r{&ps, &f, &bad, {}, call};
     r.dz = f.d;

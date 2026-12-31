@@ -420,7 +420,7 @@ EC_LINKAGE int EC(point_decode)(
 EC_LINKAGE int EC(point_affine)(
     EC_FE * x_out, EC_FE * y_out, const EC_POINT * p) {
   unsigned char zb[EC_BYTES];
-  static const unsigned char zero[EC_BYTES];
+  static const unsigned char zero[EC_BYTES] = {0};
   EC_FE inv;
   int infinity;
 

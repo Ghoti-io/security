@@ -1101,7 +1101,7 @@ need_gate_compilers = [ -n "$(strip $(GATE_COMPILERS))" ] || { \
 STACK_LEVELS := O0 O1 O3 Og Os
 STACK_SCAN_FILTER := *LeftOnTheStack*
 STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack testCurve25519_stack \
-	testSymmetric_stack testPrivate_stack
+	testSymmetric_stack testPrivate_stack testBrainpool_curve448_stack
 
 check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)

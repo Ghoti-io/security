@@ -194,6 +194,13 @@ skipped.
 A figure read from one compiler's `-fstack-usage` went stale without anything
 saying so.
 
+The stack residue scans ask the other question: whether a secret that can be
+named is still there. Each private-key call runs on a stack the test painted,
+and the key, the nonce, what is computed from them and the projective points
+are looked for in what it left. `make check-stack-levels` runs them with GCC
+and Clang at `-O0`, `-O1`, `-O3`, `-Og` and `-Os`, and `make test` at the
+release level as well.
+
 32-bit Arm frames are deeper on the curves too, and in Thumb-1 code (armv5te
 or armv6 with `-mthumb`) GCC with optimization builds frames for P-384 and
 P-521 signing that are the deepest of any target. So the clears there are
