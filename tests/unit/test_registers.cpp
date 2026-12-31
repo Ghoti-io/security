@@ -641,6 +641,12 @@ void curve25519(void) {
     Bytes ct(GSEC_MLKEM##S##_CT_LEN);                                          \
     Bytes ss(GSEC_MLKEM##S##_SS_LEN);                                          \
     CALL(gsec_mlkem##S##_keygen, ek.data(), dk.data());                        \
+    Bytes seed(GSEC_MLKEM##S##_SEED_LEN, 0x6b);                                \
+    CALL(gsec_mlkem##S##_keygen_from_seed, seed.data(), seed.size(),           \
+        ek.data(), dk.data());                                                 \
+    REFUSE(gsec_mlkem##S##_keygen_from_seed, seed.data(), seed.size() - 1,     \
+        ek.data(), dk.data());                                                 \
+    CALL(gsec_mlkem##S##_keygen, ek.data(), dk.data());                        \
     CALL(gsec_mlkem##S##_encaps, ek.data(), ek.size(), ct.data(), ss.data());  \
     CALL(gsec_mlkem##S##_decaps, dk.data(), dk.size(), ct.data(), ct.size(),   \
         ss.data());                                                            \
@@ -649,6 +655,7 @@ void curve25519(void) {
     REFUSE(gsec_mlkem##S##_decaps, bad_dk.data(), bad_dk.size(), ct.data(),    \
         ct.size(), ss.data());                                                 \
     NULLS(gsec_mlkem##S##_keygen);                                             \
+    NULLS(gsec_mlkem##S##_keygen_from_seed);                                   \
     NULLS(gsec_mlkem##S##_encaps);                                             \
     NULLS(gsec_mlkem##S##_decaps);                                             \
   }

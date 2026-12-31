@@ -171,12 +171,18 @@
 #define gsec_mlkem1024_decaps GHOTIIO_SECURITY(gsec_mlkem1024_decaps)
 #define gsec_mlkem1024_encaps GHOTIIO_SECURITY(gsec_mlkem1024_encaps)
 #define gsec_mlkem1024_keygen GHOTIIO_SECURITY(gsec_mlkem1024_keygen)
+#define gsec_mlkem1024_keygen_from_seed \
+  GHOTIIO_SECURITY(gsec_mlkem1024_keygen_from_seed)
 #define gsec_mlkem512_decaps GHOTIIO_SECURITY(gsec_mlkem512_decaps)
 #define gsec_mlkem512_encaps GHOTIIO_SECURITY(gsec_mlkem512_encaps)
 #define gsec_mlkem512_keygen GHOTIIO_SECURITY(gsec_mlkem512_keygen)
+#define gsec_mlkem512_keygen_from_seed \
+  GHOTIIO_SECURITY(gsec_mlkem512_keygen_from_seed)
 #define gsec_mlkem768_decaps GHOTIIO_SECURITY(gsec_mlkem768_decaps)
 #define gsec_mlkem768_encaps GHOTIIO_SECURITY(gsec_mlkem768_encaps)
 #define gsec_mlkem768_keygen GHOTIIO_SECURITY(gsec_mlkem768_keygen)
+#define gsec_mlkem768_keygen_from_seed \
+  GHOTIIO_SECURITY(gsec_mlkem768_keygen_from_seed)
 #define gsec_ecdh_p256 GHOTIIO_SECURITY(gsec_ecdh_p256)
 #define gsec_ecdh_p256_public GHOTIIO_SECURITY(gsec_ecdh_p256_public)
 #define gsec_ecdh_brainpoolp256r1 GHOTIIO_SECURITY(gsec_ecdh_brainpoolp256r1)

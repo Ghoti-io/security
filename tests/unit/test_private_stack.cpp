@@ -563,6 +563,10 @@ bool load_rsa(RsaKey * key) {
       }                                                                       \
       return r;                                                               \
     }});                                                                      \
+    calls.push_back({"mlkem" #S " keygen from seed", [] {                     \
+      static const unsigned char seed[GSEC_MLKEM##S##_SEED_LEN] = {0x6b};     \
+      return gsec_mlkem##S##_keygen_from_seed(seed, sizeof seed, ek, dk);     \
+    }});                                                                      \
     calls.push_back({"mlkem" #S " decaps", [] {                               \
       return gsec_mlkem##S##_decaps(dk, sizeof dk, ct, sizeof ct, ss);        \
     }});                                                                      \

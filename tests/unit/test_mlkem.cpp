@@ -66,19 +66,20 @@ struct Set {
   GSEC_Result (*decaps)(const void *, size_t, const void *, size_t, void *);
   const char * primitive;
   const char * primitive_tr1;
+  GSEC_Result (*from_seed)(const void *, size_t, void *, void *);
 };
 
 const Set kSets[] = {
   {"Mlkem512", &mlkem512_params, GSEC_MLKEM512_EK_LEN, GSEC_MLKEM512_DK_LEN,
       GSEC_MLKEM512_CT_LEN, gsec_mlkem512_keygen, gsec_mlkem512_encaps,
-      gsec_mlkem512_decaps, "mlkem512", "mlkem512_tr1"},
+      gsec_mlkem512_decaps, "mlkem512", "mlkem512_tr1", gsec_mlkem512_keygen_from_seed},
   {"Mlkem768", &mlkem768_params, GSEC_MLKEM768_EK_LEN, GSEC_MLKEM768_DK_LEN,
       GSEC_MLKEM768_CT_LEN, gsec_mlkem768_keygen, gsec_mlkem768_encaps,
-      gsec_mlkem768_decaps, "mlkem768", "mlkem768_tr1"},
+      gsec_mlkem768_decaps, "mlkem768", "mlkem768_tr1", gsec_mlkem768_keygen_from_seed},
   {"Mlkem1024", &mlkem1024_params, GSEC_MLKEM1024_EK_LEN,
       GSEC_MLKEM1024_DK_LEN, GSEC_MLKEM1024_CT_LEN, gsec_mlkem1024_keygen,
       gsec_mlkem1024_encaps, gsec_mlkem1024_decaps, "mlkem1024",
-      "mlkem1024_tr1"},
+      "mlkem1024_tr1", gsec_mlkem1024_keygen_from_seed},
 };
 
 std::vector<VecCase> load(const std::string & file,
@@ -133,6 +134,14 @@ Counts run(const Set & ps, const std::string & primitive) {
           d.data(), z.data(), ek.data(), dk.data());
       EXPECT_EQ(ek, gsectest::vec_bytes(c, "ek"));
       EXPECT_EQ(dk, gsectest::vec_bytes(c, "dk"));
+      Bytes seed = d;
+      seed.insert(seed.end(), z.begin(), z.end());
+      Bytes pub_ek(ps.ek, 0xee);
+      Bytes pub_dk(ps.dk, 0xee);
+      EXPECT_EQ(ps.from_seed(seed.data(), seed.size(), pub_ek.data(),
+          pub_dk.data()), GSEC_OK);
+      EXPECT_EQ(pub_ek, ek);
+      EXPECT_EQ(pub_dk, dk);
       n.keygen++;
     } else if (kind == "encaps") {
       Bytes ek = gsectest::vec_bytes(c, "ek");
@@ -234,6 +243,53 @@ struct Fixture {
 }  /* namespace */
 
 class Mlkem : public ::testing::TestWithParam<Set> {};
+
+TEST_P(Mlkem, KeygenFromSeedRefusesAndKeepsTheSeed) {
+  const Set & ps = GetParam();
+  const Bytes wiped_ek(ps.ek, 0);
+  const Bytes wiped_dk(ps.dk, 0);
+  const Bytes seed(65, 0x6b);
+  Bytes ek(ps.ek, 0xee);
+  Bytes dk(ps.dk, 0xee);
+
+  for (size_t len : {size_t{0}, size_t{32}, size_t{63}, size_t{65}}) {
+    SCOPED_TRACE(len);
+    ek.assign(ps.ek, 0xee);
+    dk.assign(ps.dk, 0xee);
+    EXPECT_EQ(ps.from_seed(seed.data(), len, ek.data(), dk.data()),
+        GSEC_ERR_INVALID);
+    EXPECT_EQ(ek, wiped_ek);
+    EXPECT_EQ(dk, wiped_dk);
+  }
+  ek.assign(ps.ek, 0xee);
+  dk.assign(ps.dk, 0xee);
+  EXPECT_EQ(ps.from_seed(nullptr, 64, ek.data(), dk.data()), GSEC_ERR_INVALID);
+  EXPECT_EQ(ek, wiped_ek);
+  EXPECT_EQ(dk, wiped_dk);
+  EXPECT_EQ(ps.from_seed(seed.data(), 64, nullptr, dk.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(ps.from_seed(seed.data(), 64, ek.data(), nullptr),
+      GSEC_ERR_INVALID);
+
+  /* The outputs over each other. */
+  Bytes both(ps.ek + ps.dk, 0xee);
+  EXPECT_EQ(ps.from_seed(seed.data(), 64, both.data(), both.data() + 1),
+      GSEC_ERR_INVALID);
+
+  /* An output over the seed: the seed is kept, the other output wiped. */
+  Bytes held(ps.dk, 0x6b);
+  const Bytes kept = held;
+  ek.assign(ps.ek, 0xee);
+  EXPECT_EQ(ps.from_seed(held.data(), 64, ek.data(), held.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(held, kept);
+  EXPECT_EQ(ek, wiped_ek);
+  dk.assign(ps.dk, 0xee);
+  EXPECT_EQ(ps.from_seed(held.data(), 64, held.data(), dk.data()),
+      GSEC_ERR_INVALID);
+  EXPECT_EQ(held, kept);
+  EXPECT_EQ(dk, wiped_dk);
+}
 
 TEST_P(Mlkem, KeygenEncapsDecapsMatchAcvp) {
   const Set & ps = GetParam();

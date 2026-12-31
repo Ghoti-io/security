@@ -685,6 +685,40 @@ static GSEC_Result mlkem_keygen(const MlkemParams * p, void * ek, void * dk) {
   return result;
 }
 
+GSEC_OUT_OF_LINE
+static GSEC_Result seeded_body(const MlkemParams * p, const void * seed,
+    size_t seed_len, void * ek, void * dk) {
+  /* The caller's seed is read once, into this copy: d, then z. */
+  unsigned char dz[GSEC_MLKEM768_SEED_LEN];
+  size_t span = input_span(seed_len, sizeof dz);
+  int ek_in = touches(ek, p->ek_len, seed, span);
+  int dk_in = touches(dk, p->dk_len, seed, span);
+
+  if (seed == NULL || ek == NULL || dk == NULL || ek_in || dk_in ||
+      gsec_ranges_overlap(ek, p->ek_len, dk, p->dk_len) ||
+      seed_len != sizeof dz) {
+    if (!ek_in) {
+      wipe_out(ek, p->ek_len);
+    }
+    if (!dk_in) {
+      wipe_out(dk, p->dk_len);
+    }
+    return GSEC_ERR_INVALID;
+  }
+  memcpy(dz, seed, sizeof dz);
+  keygen_core(p, dz, dz + 32, (unsigned char *)ek, (unsigned char *)dk);
+  gsec_wipe(dz, sizeof dz);
+  return GSEC_OK;
+}
+
+static GSEC_Result mlkem_keygen_from_seed(const MlkemParams * p,
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  GSEC_Result result = seeded_body(p, seed, seed_len, ek, dk);
+
+  scrub_stack();
+  return result;
+}
+
 /* An output that overlaps an input is refused before anything is written,
  * and the refusal wipes only the outputs that overlap no input: a wipe
  * through an alias would destroy the caller's key. Once past the first
@@ -786,6 +820,21 @@ GSEC_Result gsec_mlkem512_keygen(void * ek, void * dk) {
   return registers_clear_then(mlkem512_keygen_body_private(ek, dk));
 }
 
+GSEC_OUT_OF_LINE static GSEC_Result mlkem512_keygen_from_seed_body(
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  return mlkem_keygen_from_seed(
+      &mlkem512_params, seed, seed_len, ek, dk);
+}
+
+GSEC_ON_PRIVATE_STACK(mlkem512_keygen_from_seed_body, const void *, seed,
+    size_t, seed_len, void *, ek, void *, dk)
+
+GSEC_Result gsec_mlkem512_keygen_from_seed(
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  return registers_clear_then(
+      mlkem512_keygen_from_seed_body_private(seed, seed_len, ek, dk));
+}
+
 GSEC_OUT_OF_LINE static GSEC_Result mlkem512_encaps_body(
     const void * ek, size_t ek_len, void * ct, void * ss) {
   return mlkem_encaps(&mlkem512_params, ek, ek_len, ct, ss);
@@ -818,6 +867,21 @@ GSEC_ON_PRIVATE_STACK(mlkem768_keygen_body, void *, ek, void *, dk)
 
 GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
   return registers_clear_then(mlkem768_keygen_body_private(ek, dk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem768_keygen_from_seed_body(
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  return mlkem_keygen_from_seed(
+      &mlkem768_params, seed, seed_len, ek, dk);
+}
+
+GSEC_ON_PRIVATE_STACK(mlkem768_keygen_from_seed_body, const void *, seed,
+    size_t, seed_len, void *, ek, void *, dk)
+
+GSEC_Result gsec_mlkem768_keygen_from_seed(
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  return registers_clear_then(
+      mlkem768_keygen_from_seed_body_private(seed, seed_len, ek, dk));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem768_encaps_body(
@@ -853,6 +917,21 @@ GSEC_ON_PRIVATE_STACK(mlkem1024_keygen_body, void *, ek, void *, dk)
 
 GSEC_Result gsec_mlkem1024_keygen(void * ek, void * dk) {
   return registers_clear_then(mlkem1024_keygen_body_private(ek, dk));
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_keygen_from_seed_body(
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  return mlkem_keygen_from_seed(
+      &mlkem1024_params, seed, seed_len, ek, dk);
+}
+
+GSEC_ON_PRIVATE_STACK(mlkem1024_keygen_from_seed_body, const void *, seed,
+    size_t, seed_len, void *, ek, void *, dk)
+
+GSEC_Result gsec_mlkem1024_keygen_from_seed(
+    const void * seed, size_t seed_len, void * ek, void * dk) {
+  return registers_clear_then(
+      mlkem1024_keygen_from_seed_body_private(seed, seed_len, ek, dk));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_encaps_body(

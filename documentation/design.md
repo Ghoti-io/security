@@ -641,6 +641,7 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_bcrypt`, `gsec_bcrypt_2a`, `gsec_bcrypt_2x` | `$2b$`, which is also `$2y$`; the other two check a `$2a$` and a `$2x$` hash. The salt is the caller's 16 bytes and the cost is log2 of the round count. A password past 72 bytes is `GSEC_ERR_INVALID` rather than silently truncated. The output is the 24-byte ciphertext, not a modular-crypt string. The key schedule indexes from the password, so this is not in the gate. |
 | `gsec_argon2`, `gsec_argon2_version`, `gsec_argon2_phc`, `gsec_argon2_phc_verify` | RFC 9106 at version 0x13, with Argon2id the type for a new store. `gsec_argon2_version` also takes 0x10 to check an old hash, and a PHC string with no version is read as that version. The salt is at least 8 bytes, and the cost parameters are public. Argon2d, and Argon2id after the first half of the first pass, index from the password, so none of the three is in the gate. |
 | `gsec_mlkem768_keygen` | FIPS 203 ML-KEM-768 key generation, with d and z from the kernel generator. The encapsulation key is 1184 bytes and the decapsulation key 2400. Outputs that overlap are `GSEC_ERR_INVALID`; a generator failure is `GSEC_ERR_IO`. Both outputs are wiped on any failure. |
+| `gsec_mlkem768_keygen_from_seed` | The key pair a 64-byte seed, d then z, stands for (FIPS 203 algorithm 16), for a private key kept as its seed (RFC 9936). Another length, a null or an overlap is `GSEC_ERR_INVALID`; a refusal wipes the outputs that do not overlap the seed. |
 | `gsec_mlkem768_encaps` | Encapsulation to a peer's key, with m from the kernel generator: a 1088-byte ciphertext and a 32-byte shared secret. A key of the wrong length is `GSEC_ERR_INVALID`, and one with a coefficient not below q (the modulus check of section 7.2) is `GSEC_ERR_CORRUPT`. Neither output may overlap the key or the other output (`GSEC_ERR_INVALID`, and the key is left as it was); both are wiped on any other failure. The key is copied once, and the copy is what is checked and used. |
 | `gsec_mlkem768_decaps` | Decapsulation. A key or ciphertext of the wrong length is `GSEC_ERR_INVALID`; a key whose stored hash is not the hash of its encapsulation key (section 7.3) is `GSEC_ERR_CORRUPT`. A ciphertext that does not re-encrypt is not an error: the result is the implicit-rejection key J(z ‖ c), chosen by a mask, so neither the return value nor the time says which. The output may not overlap either input (`GSEC_ERR_INVALID`, and the input is left as it was); it is wiped on any other failure. |
 | `gsec_mlkem1024_keygen`, `_encaps`, `_decaps` | ML-KEM-1024, with the contract of the three rows above. The encapsulation key and the ciphertext are 1568 bytes each, the decapsulation key 3168, the shared secret 32. A key or ciphertext of the other set is a wrong length. |
@@ -1016,7 +1017,9 @@ on has the AES extensions; `check-ct` prints that it skipped the path. The code
 has no table lookup by a secret, which is read from the source and not tested.
 
 The deterministic forms (`KeyGen_internal`, `Encaps_internal`) take d, z and m
-from the caller, and section 3.3 keeps them for testing; they are hidden in
+from the caller. One use of them is public: section 3.3 lets a key be kept as
+its seed (d, z) and expanded again, the private-key form of RFC 9936, and
+`gsec_mlkem*_keygen_from_seed` does that. The internal forms are hidden in
 the shared library and declared in no public header, and `make check-symbols`
 fails when the shared library exports any symbol that is not a `gsec_`
 function a header in `include/` declares with `GSEC_API` (the namespace
@@ -1026,7 +1029,7 @@ which is how the ACVP key-generation and encapsulation vectors run. NIST's
 revised ML-KEM test set, which adds the seed form of the decapsulation key and
 ciphertexts made to fail re-encryption by one coefficient, runs beside the
 first; a seed-form case checks that the seed makes the expanded key it gives,
-because this library takes the expanded key only.
+because decapsulation takes the expanded key.
 
 `make check-oracle` holds each set to its four Wycheproof files and to
 OpenSSL. In each set, Wycheproof's test file has 20 cases whose seed is not

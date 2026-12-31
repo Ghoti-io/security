@@ -743,6 +743,18 @@ int main(void) {
       memset(seed, 0x6b, sizeof seed);
       gsec_poison(seed, sizeof seed);
       mlkem_keygen_internal(p, seed, seed + 32, ek, dk);
+      /* The public form a caller with a stored seed takes. */
+      {
+        GSEC_Result made = set == 0
+            ? gsec_mlkem512_keygen_from_seed(seed, sizeof seed, ek, dk)
+            : set == 1
+            ? gsec_mlkem768_keygen_from_seed(seed, sizeof seed, ek, dk)
+            : gsec_mlkem1024_keygen_from_seed(seed, sizeof seed, ek, dk);
+
+        if (made != GSEC_OK) {
+          return 72;
+        }
+      }
       gsec_unpoison(ek, sizeof ek);
       gsec_poison(seed, 32);
       mlkem_encaps_internal(p, ek, seed, key, ct);

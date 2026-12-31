@@ -30,10 +30,10 @@
  * exchange's; that combination is the TLS library's, not this one's.
  * ML-KEM-768 is in mlkem768.h, and ML-KEM-512 in mlkem512.h.
  *
- * Key generation draws d and z, and encapsulation draws m, from the kernel
- * generator. The deterministic forms of FIPS 203 section 6, which take those
- * values from the caller, are not part of this interface: section 3.3 keeps
- * them for testing.
+ * gsec_mlkem1024_keygen() draws d and z, and encapsulation draws m, from the
+ * kernel generator. Key generation also has a form that takes d and z, for a
+ * private key kept as its seed. Encapsulation with a given m is not part of
+ * this interface: FIPS 203 section 3.3 keeps it for testing.
  *
  * The input checks of section 7 are made on every call. Encapsulation checks
  * the length of the encapsulation key and that each of its coefficients is
@@ -82,6 +82,8 @@ extern "C" {
 #define GSEC_MLKEM1024_CT_LEN 1568u
 /** Shared secret length. */
 #define GSEC_MLKEM1024_SS_LEN 32u
+/** Key generation seed length: d, then z. */
+#define GSEC_MLKEM1024_SEED_LEN 64u
 
 /**
  * @brief Generate a key pair (FIPS 203 algorithm 19).
@@ -94,6 +96,26 @@ extern "C" {
  *   failure.
  */
 GSEC_API GSEC_Result gsec_mlkem1024_keygen(void * ek, void * dk);
+
+/**
+ * @brief Make the key pair a 64-byte seed stands for (FIPS 203 algorithm 16).
+ *
+ * For a private key that is kept as its seed, the form RFC 9936 gives in a
+ * certificate library's private-key structures. FIPS 203 section 3.3 allows
+ * the seed to be stored and expanded again; it is as secret as the
+ * decapsulation key, and a new one must come from a cryptographic generator.
+ * To generate a new pair, call gsec_mlkem1024_keygen().
+ *
+ * @param seed d followed by z, as that algorithm names them.
+ * @param seed_len Its length; anything but ::GSEC_MLKEM1024_SEED_LEN fails.
+ * @param ek Receives the encapsulation key, ::GSEC_MLKEM1024_EK_LEN bytes.
+ * @param dk Receives the decapsulation key, ::GSEC_MLKEM1024_DK_LEN bytes.
+ *   Neither output may overlap @p seed or the other.
+ * @return ::GSEC_OK; or ::GSEC_ERR_INVALID for a null argument, an overlap or
+ *   a wrong length. A refusal wipes the outputs that do not overlap @p seed.
+ */
+GSEC_API GSEC_Result gsec_mlkem1024_keygen_from_seed(
+    const void * seed, size_t seed_len, void * ek, void * dk);
 
 /**
  * @brief Encapsulate to an encapsulation key (algorithm 20, after the

@@ -298,6 +298,10 @@ void ed25519(gsectest::ScanStack & stack) {
     Bytes ss(GSEC_MLKEM##S##_SS_LEN);                                         \
     measure(stack, p + "keygen", [&]() {                                      \
       return gsec_mlkem##S##_keygen(ek.data(), dk.data()); });                \
+    Bytes seed(GSEC_MLKEM##S##_SEED_LEN, 0x6b);                               \
+    measure(stack, p + "keygen from seed", [&]() {                            \
+      return gsec_mlkem##S##_keygen_from_seed(seed.data(), seed.size(),       \
+          ek.data(), dk.data()); });                                          \
     measure(stack, p + "encaps", [&]() {                                      \
       return gsec_mlkem##S##_encaps(ek.data(), ek.size(), ct.data(),          \
           ss.data()); });                                                     \
