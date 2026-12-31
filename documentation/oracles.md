@@ -118,7 +118,17 @@ runs the pinned `ecdsa_secp521r1_sha512_p1363_test.json` and
 `ecdh_secp521r1_ecpoint_test.json` the same way. OpenSSL and this library also
 exchange fresh P-256, P-384 and P-521 keys for 24 rounds each: public keys,
 shared secrets, and signatures made by each side and verified by the other.
-The P-521 unit tests run without a container against RFC 6979 appendix A.2.7,
+The
+Brainpool curves (P256r1, P384r1, P512r1) run the pinned Wycheproof
+`ecdsa_brainpoolP*_p1363` and `ecdh_brainpoolP*` files, the latter for the
+keys whose wrapping is the curve's own, and take part in the same 24 rounds
+with OpenSSL. Their unit tests run without a container against RFC 7027,
+a selection of the Wycheproof cases, and signatures made by a separate
+implementation of RFC 6979. Ed448 and X448
+are compared with OpenSSL for 16 rounds of fresh keys: public keys, the X448
+shared secret, and Ed448 signatures, which are deterministic and so must be
+equal. Their unit tests run RFC 8032 sections 7.4 and 7.5, RFC 7748 and
+Wycheproof cases. The P-521 unit tests run without a container against RFC 6979 appendix A.2.7,
 and against NIST's ACVP sets (`ecdsa_p521_acvp.vec`: key generation, key
 validation, verification and deterministic signing; `ecdh_p521_acvp.vec`: the
 KAS-ECC shared secret). RSA

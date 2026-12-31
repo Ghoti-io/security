@@ -19,6 +19,14 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include <ghoti.io/security/ed448.h>
+#include <ghoti.io/security/x448.h>
+#include <ghoti.io/security/ecdh_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp512r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp512r1.h>
 #include <ghoti.io/security/security.h>
 
 #include <gtest/gtest.h>
@@ -534,6 +542,69 @@ CURVE(256)
 CURVE(384)
 CURVE(521)
 
+#define BRAINPOOL(B)                                                           \
+  void brainpool_##B(void) {                                                   \
+    Bytes d(GSEC_BRAINPOOLP##B##R1_LEN);                                       \
+    Bytes pub(GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN);                        \
+    Bytes sig(GSEC_ECDSA_BRAINPOOLP##B##R1_SIG_LEN);                           \
+    Bytes out(GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN);                        \
+    Bytes digest(64, 0x5c);                                                    \
+    CALL(gsec_ecdsa_brainpoolp##B##r1_keygen, d.data(), pub.data());           \
+    CALL(gsec_ecdsa_brainpoolp##B##r1_public, d.data(), out.data());           \
+    CALL(gsec_ecdsa_brainpoolp##B##r1_sign, d.data(), "sample", 6, sig.data()); \
+    CALL(gsec_ecdsa_brainpoolp##B##r1_sign_digest, d.data(), GSEC_HMAC_SHA256, \
+        digest.data(), 32, sig.data());                                        \
+    CALL(gsec_ecdh_brainpoolp##B##r1_keygen, d.data(), pub.data());            \
+    CALL(gsec_ecdh_brainpoolp##B##r1_public, d.data(), out.data());            \
+    CALL(gsec_ecdh_brainpoolp##B##r1, d.data(), pub.data(), out.data());       \
+    const Bytes zero(GSEC_BRAINPOOLP##B##R1_LEN, 0);                           \
+    const Bytes off(GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN, 1);               \
+    REFUSE(gsec_ecdsa_brainpoolp##B##r1_public, zero.data(), out.data());      \
+    REFUSE(gsec_ecdsa_brainpoolp##B##r1_sign_digest, zero.data(), GSEC_HMAC_SHA256, \
+        digest.data(), 32, sig.data());                                        \
+    REFUSE(gsec_ecdh_brainpoolp##B##r1_public, zero.data(), out.data());       \
+    REFUSE(gsec_ecdh_brainpoolp##B##r1, zero.data(), pub.data(), out.data());  \
+    REFUSE(gsec_ecdh_brainpoolp##B##r1, d.data(), off.data(), out.data());     \
+    NULLS(gsec_ecdsa_brainpoolp##B##r1_keygen);                                \
+    NULLS(gsec_ecdsa_brainpoolp##B##r1_public);                                \
+    NULLS(gsec_ecdsa_brainpoolp##B##r1_sign);                                  \
+    NULLS(gsec_ecdsa_brainpoolp##B##r1_sign_digest);                           \
+    NULLS(gsec_ecdh_brainpoolp##B##r1_keygen);                                 \
+    NULLS(gsec_ecdh_brainpoolp##B##r1_public);                                 \
+    NULLS(gsec_ecdh_brainpoolp##B##r1);                                        \
+  }
+
+BRAINPOOL(256)
+BRAINPOOL(384)
+BRAINPOOL(512)
+
+void curve448(void) {
+  Bytes d(GSEC_X448_LEN);
+  Bytes pub(GSEC_X448_LEN);
+  Bytes out(GSEC_X448_LEN);
+  const Bytes low_order(GSEC_X448_LEN, 0);
+  Bytes seed(GSEC_ED448_LEN);
+  Bytes epub(GSEC_ED448_LEN);
+  Bytes sig(GSEC_ED448_SIG_LEN);
+  CALL(gsec_x448_keygen, d.data(), pub.data());
+  CALL(gsec_x448_public, d.data(), out.data());
+  CALL(gsec_x448, d.data(), pub.data(), out.data());
+  REFUSE(gsec_x448, d.data(), low_order.data(), out.data());
+  CALL(gsec_ed448_keygen, seed.data(), epub.data());
+  CALL(gsec_ed448_public, seed.data(), epub.data());
+  CALL(gsec_ed448_sign, seed.data(), "sample", 6, sig.data());
+  CALL(gsec_ed448_ctx_sign, seed.data(), "sample", 6, "ctx", 3, sig.data());
+  CALL(gsec_ed448_ph_sign, seed.data(), "sample", 6, nullptr, 0, sig.data());
+  NULLS(gsec_x448_keygen);
+  NULLS(gsec_x448_public);
+  NULLS(gsec_x448);
+  NULLS(gsec_ed448_keygen);
+  NULLS(gsec_ed448_public);
+  NULLS(gsec_ed448_sign);
+  NULLS(gsec_ed448_ctx_sign);
+  NULLS(gsec_ed448_ph_sign);
+}
+
 void curve25519(void) {
   Bytes d(GSEC_X25519_LEN);
   Bytes pub(GSEC_X25519_LEN);
@@ -812,8 +883,9 @@ REGISTER_TEST(Hashes, hashes())
 REGISTER_TEST(MacsAndKdfs, macs_and_kdfs())
 REGISTER_TEST(Aes, aes())
 REGISTER_TEST(OtherCiphers, other_ciphers())
-REGISTER_TEST(Curves, curve_256(); curve_384(); curve_521())
-REGISTER_TEST(Curve25519, curve25519())
+REGISTER_TEST(Curves, curve_256(); curve_384(); curve_521();
+    brainpool_256(); brainpool_384(); brainpool_512())
+REGISTER_TEST(Curve25519, curve25519(); curve448())
 REGISTER_TEST(Mlkem, mlkem_512(); mlkem_768(); mlkem_1024())
 REGISTER_TEST(Mldsa, mldsa_44(); mldsa_65(); mldsa_87())
 REGISTER_TEST(Slhdsa, slhdsa())

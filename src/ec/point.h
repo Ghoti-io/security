@@ -58,6 +58,13 @@
 
 #include <string.h>
 
+/* Brainpool's curves have no table of multiples of G: a file that defines
+ * EC_GENERATOR, the generator as a point, multiplies it as any other point.
+ * EC_LINKAGE is empty unless a file wants its copies to be static. */
+#ifndef EC_LINKAGE
+#define EC_LINKAGE
+#endif
+
 /* (bits + window) / window, so that the recoding's last carry has a window. */
 #define EC_WINDOWS ((EC_BITS + EC_WINDOW) / EC_WINDOW)
 
@@ -140,6 +147,7 @@ static void point_add(EC_POINT * o, const EC_POINT * p, const EC_POINT * q) {
   gsec_wipe(&z3, sizeof z3);
 }
 
+#ifndef EC_GENERATOR
 /* Algorithm 5: q is affine, and so is not the identity. o may be p. */
 static void point_add_affine(EC_POINT * o, const EC_POINT * p,
     const EC_AFFINE * q) {
@@ -200,6 +208,8 @@ static void point_add_affine(EC_POINT * o, const EC_POINT * p,
   gsec_wipe(&y3, sizeof y3);
   gsec_wipe(&z3, sizeof z3);
 }
+
+#endif /* EC_GENERATOR */
 
 /* Algorithm 6. o may be p. */
 static void point_double(EC_POINT * o, const EC_POINT * p) {
@@ -302,7 +312,8 @@ static void negate_if(EC_FE * y, uint32_t negative) {
   gsec_wipe(&minus, sizeof minus);
 }
 
-void EC(scalarmult_proj)(EC_POINT * out, const unsigned char scalar[EC_BYTES],
+EC_LINKAGE void EC(scalarmult_proj)(
+    EC_POINT * out, const unsigned char scalar[EC_BYTES],
     const EC_POINT * base) {
   EC_POINT table[EC_TABLE];
   EC_POINT r;
@@ -336,7 +347,13 @@ void EC(scalarmult_proj)(EC_POINT * out, const unsigned char scalar[EC_BYTES],
   gsec_wipe(&t, sizeof t);
 }
 
-void EC(scalarmult_base_proj)(EC_POINT * out,
+#ifdef EC_GENERATOR
+EC_LINKAGE void EC(scalarmult_base_proj)(EC_POINT * out,
+    const unsigned char scalar[EC_BYTES]) {
+  EC(scalarmult_proj)(out, scalar, &EC_GENERATOR);
+}
+#else
+EC_LINKAGE void EC(scalarmult_base_proj)(EC_POINT * out,
     const unsigned char scalar[EC_BYTES]) {
   EC_POINT r;
   EC_POINT sum;
@@ -366,6 +383,7 @@ void EC(scalarmult_base_proj)(EC_POINT * out,
   gsec_wipe(&sum, sizeof sum);
   gsec_wipe(&t, sizeof t);
 }
+#endif /* EC_GENERATOR */
 
 /* y^2 = x^3 - 3 x + b. Public. */
 static int on_curve(const EC_FE * x, const EC_FE * y) {
@@ -387,7 +405,8 @@ static int on_curve(const EC_FE * x, const EC_FE * y) {
   return gsec_equal(left, right, EC_BYTES) == GSEC_OK;
 }
 
-int EC(point_decode)(EC_POINT * p, const unsigned char xy[2 * EC_BYTES]) {
+EC_LINKAGE int EC(point_decode)(
+    EC_POINT * p, const unsigned char xy[2 * EC_BYTES]) {
   if (!EF(from_bytes)(&p->x, xy) || !EF(from_bytes)(&p->y, xy + EC_BYTES)) {
     return 0;
   }
@@ -398,7 +417,8 @@ int EC(point_decode)(EC_POINT * p, const unsigned char xy[2 * EC_BYTES]) {
   return 1;
 }
 
-int EC(point_affine)(EC_FE * x_out, EC_FE * y_out, const EC_POINT * p) {
+EC_LINKAGE int EC(point_affine)(
+    EC_FE * x_out, EC_FE * y_out, const EC_POINT * p) {
   unsigned char zb[EC_BYTES];
   static const unsigned char zero[EC_BYTES];
   EC_FE inv;
@@ -419,7 +439,7 @@ int EC(point_affine)(EC_FE * x_out, EC_FE * y_out, const EC_POINT * p) {
   return 1;
 }
 
-int EC(scalarmult)(EC_FE * x_out, EC_FE * y_out,
+EC_LINKAGE int EC(scalarmult)(EC_FE * x_out, EC_FE * y_out,
     const unsigned char scalar[EC_BYTES], const EC_POINT * base) {
   EC_POINT r;
   int ok;
@@ -430,7 +450,7 @@ int EC(scalarmult)(EC_FE * x_out, EC_FE * y_out,
   return ok;
 }
 
-int EC(scalarmult_base)(EC_FE * x_out, EC_FE * y_out,
+EC_LINKAGE int EC(scalarmult_base)(EC_FE * x_out, EC_FE * y_out,
     const unsigned char scalar[EC_BYTES]) {
   EC_POINT r;
   int ok;

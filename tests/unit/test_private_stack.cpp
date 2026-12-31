@@ -30,6 +30,14 @@
  * the substitute alternate signal stack, and requires the tests here to fail.
  */
 
+#include <ghoti.io/security/ed448.h>
+#include <ghoti.io/security/x448.h>
+#include <ghoti.io/security/ecdh_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp512r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp512r1.h>
 #include <ghoti.io/security/security.h>
 
 extern "C" {
@@ -515,6 +523,33 @@ bool load_rsa(RsaKey * key) {
         [] { return gsec_ecdh_p##C(b, bpub, shared); }});                     \
   } while (0)
 
+#define BRAINPOOL_CALLS(B)                                                     \
+  do {                                                                         \
+    static unsigned char a[GSEC_ECDSA_BRAINPOOLP##B##R1_LEN];                  \
+    static unsigned char apub[GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN];        \
+    static unsigned char b[GSEC_BRAINPOOLP##B##R1_LEN];                        \
+    static unsigned char bpub[GSEC_BRAINPOOLP##B##R1_PUBLIC_LEN];              \
+    static unsigned char sig[GSEC_ECDSA_BRAINPOOLP##B##R1_SIG_LEN];            \
+    static unsigned char shared[GSEC_BRAINPOOLP##B##R1_LEN];                   \
+    static unsigned char digest[32] = {1};                                     \
+    calls.push_back({"ecdsa bp" #B " keygen",                                  \
+        [] { return gsec_ecdsa_brainpoolp##B##r1_keygen(a, apub); }});         \
+    calls.push_back({"ecdsa bp" #B " public",                                  \
+        [] { return gsec_ecdsa_brainpoolp##B##r1_public(a, apub); }});         \
+    calls.push_back({"ecdsa bp" #B " sign",                                    \
+        [] { return gsec_ecdsa_brainpoolp##B##r1_sign(a, "sample", 6, sig); }}); \
+    calls.push_back({"ecdsa bp" #B " sign digest", [] {                        \
+      return gsec_ecdsa_brainpoolp##B##r1_sign_digest(                         \
+          a, GSEC_HMAC_SHA256, digest, sizeof digest, sig);                    \
+    }});                                                                       \
+    calls.push_back({"ecdh bp" #B " keygen",                                   \
+        [] { return gsec_ecdh_brainpoolp##B##r1_keygen(b, bpub); }});          \
+    calls.push_back({"ecdh bp" #B " public",                                   \
+        [] { return gsec_ecdh_brainpoolp##B##r1_public(b, bpub); }});          \
+    calls.push_back({"ecdh bp" #B,                                             \
+        [] { return gsec_ecdh_brainpoolp##B##r1(b, bpub, shared); }});         \
+  } while (0)
+
 #define MLKEM_CALLS(S)                                                        \
   do {                                                                        \
     static unsigned char ek[GSEC_MLKEM##S##_EK_LEN];                          \
@@ -560,6 +595,32 @@ std::vector<Named> private_calls(const RsaKey & k) {
   CURVE_CALLS(256);
   CURVE_CALLS(384);
   CURVE_CALLS(521);
+  BRAINPOOL_CALLS(256);
+  BRAINPOOL_CALLS(384);
+  BRAINPOOL_CALLS(512);
+
+  static unsigned char x4s[GSEC_X448_LEN];
+  static unsigned char x4p[GSEC_X448_LEN];
+  static unsigned char x4k[GSEC_X448_LEN];
+  calls.push_back({"x448 keygen", [] { return gsec_x448_keygen(x4s, x4p); }});
+  calls.push_back({"x448 public", [] { return gsec_x448_public(x4s, x4p); }});
+  calls.push_back({"x448", [] { return gsec_x448(x4s, x4p, x4k); }});
+
+  static unsigned char seed448[GSEC_ED448_LEN];
+  static unsigned char epub448[GSEC_ED448_LEN];
+  static unsigned char esig448[GSEC_ED448_SIG_LEN];
+  calls.push_back({"ed448 keygen",
+      [] { return gsec_ed448_keygen(seed448, epub448); }});
+  calls.push_back({"ed448 public",
+      [] { return gsec_ed448_public(seed448, epub448); }});
+  calls.push_back({"ed448 sign",
+      [] { return gsec_ed448_sign(seed448, "x", 1, esig448); }});
+  calls.push_back({"ed448 ctx sign", [] {
+    return gsec_ed448_ctx_sign(seed448, "x", 1, "c", 1, esig448);
+  }});
+  calls.push_back({"ed448 ph sign", [] {
+    return gsec_ed448_ph_sign(seed448, "x", 1, nullptr, 0, esig448);
+  }});
 
   static unsigned char xs[GSEC_X25519_LEN];
   static unsigned char xp[GSEC_X25519_LEN];

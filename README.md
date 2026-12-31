@@ -78,9 +78,9 @@ every one of them.
 | Wrap a key under another key (CMS, key stores) | [`aes_kw.h`](include/ghoti.io/security/aes_kw.h) |
 | Derive a key from an ECDH secret where a format names ANSI X9.63 | [`x963kdf.h`](include/ghoti.io/security/x963kdf.h) |
 | Turn a password into a key | [`pbkdf2.h`](include/ghoti.io/security/pbkdf2.h) |
-| Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`ecdsa_p521.h`](include/ghoti.io/security/ecdsa_p521.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS) |
+| Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ed448.h`](include/ghoti.io/security/ed448.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`ecdsa_p521.h`](include/ghoti.io/security/ecdsa_p521.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS), [`ecdsa_brainpoolp256r1.h`](include/ghoti.io/security/ecdsa_brainpoolp256r1.h), [`ecdsa_brainpoolp384r1.h`](include/ghoti.io/security/ecdsa_brainpoolp384r1.h), [`ecdsa_brainpoolp512r1.h`](include/ghoti.io/security/ecdsa_brainpoolp512r1.h) |
 | Sign or verify a digest made elsewhere | [`rsa.h`](include/ghoti.io/security/rsa.h) (`..._sign_digest`, `..._verify_digest`), the `..._digest` calls of the ECDSA headers |
-| Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h), [`ecdh_p521.h`](include/ghoti.io/security/ecdh_p521.h) |
+| Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`x448.h`](include/ghoti.io/security/x448.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h), [`ecdh_p521.h`](include/ghoti.io/security/ecdh_p521.h), [`ecdh_brainpoolp256r1.h`](include/ghoti.io/security/ecdh_brainpoolp256r1.h), [`ecdh_brainpoolp384r1.h`](include/ghoti.io/security/ecdh_brainpoolp384r1.h), [`ecdh_brainpoolp512r1.h`](include/ghoti.io/security/ecdh_brainpoolp512r1.h) |
 | Do that in a way meant to withstand quantum computers | [`mlkem512.h`](include/ghoti.io/security/mlkem512.h) (ML-KEM-512), [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) or [`mlkem1024.h`](include/ghoti.io/security/mlkem1024.h) (ML-KEM-1024) to agree on a secret, [`mldsa.h`](include/ghoti.io/security/mldsa.h) (ML-DSA) or [`slhdsa.h`](include/ghoti.io/security/slhdsa.h) (SLH-DSA) to sign |
 | Encrypt to an RSA key | [`rsa.h`](include/ghoti.io/security/rsa.h) (OAEP) |
 | Make an RSA key pair | [`rsa.h`](include/ghoti.io/security/rsa.h) (`gsec_rsa_keygen`, 2048, 3072 or 4096 bits) |
@@ -230,7 +230,8 @@ There is a small program for each algorithm in [`examples/`](examples).
   given the primes, it signs and decrypts several times faster.
 - **Private-key calls need stack, even ones that only refuse their arguments.**
   About 26 KB for RSA, 13 KB for SLH-DSA, 11 KB for ML-KEM, 11 KB for P-256,
-  P-384 and P-521, 9 KB for X25519 and Ed25519, and 7 KB for ML-DSA. Of these,
+  P-384 and P-521, 15 KB for the Brainpool curves, X448 and Ed448, 9 KB for
+  X25519 and Ed25519, and 7 KB for ML-DSA. Of these,
   only ML-DSA fits a thread with an 8 KB stack, and only just. 32-bit Arm
   needs more: 15 KB for P-256, P-384 and P-521, 12 KB for ML-KEM, and in
   Thumb-1 code 18 KB for P-384 and 36 KB for P-521.

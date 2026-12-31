@@ -122,7 +122,7 @@ HASH_NAME = {
 COVERED = (
     "sha224", "sha256", "sha3_224", "sha3_256", "sha3_384", "sha3_512",
     "shake128", "shake256", "sha384", "sha512", "sha512_256", "sha1", "md5",
-    "hmac", "hkdf", "pbkdf2", "x963kdf", "aes_kw", "aes_kwp",
+    "hmac", "hkdf", "pbkdf2", "x963kdf", "aes_kw", "aes_kwp", "ed448", "x448", "ecdsa_brainpoolp256r1", "ecdh_brainpoolp256r1", "ecdsa_brainpoolp384r1", "ecdh_brainpoolp384r1", "ecdsa_brainpoolp512r1", "ecdh_brainpoolp512r1",
     "aes_encrypt", "aes_decrypt", "aes_ctr", "aes_cbc", "aes_gcm",
     "chacha20_poly1305", "des", "rc2", "rc4",
     "x25519", "ed25519", "ecdh_p256", "ecdh_p384", "ecdh_p521",
@@ -224,7 +224,7 @@ def diff_x963kdf():
                     alg, got.stdout.strip(), want))
                 return 1
             print("x963kdf %s %s" % (alg, want))
-    return finish()
+    return diff_brainpool()
 
 
 def finish():
@@ -1379,7 +1379,172 @@ EC_CURVES = (
         "GSEC_ECDH_P384_BIN"),
     ("p521", "P-521", "sha512", 66, "GSEC_ECDSA_P521_BIN",
         "GSEC_ECDH_P521_BIN"),
+) + tuple(
+    ("brainpoolp%dr1" % bits, "brainpoolP%dr1" % bits, "sha%d" % bits,
+        bits // 8, "GSEC_ECDSA_BRAINPOOL_BIN", "GSEC_ECDH_BRAINPOOL_BIN")
+    for bits in (256, 384, 512)
 )
+
+# (bits, fewest Wycheproof cases of each file that run)
+BRAINPOOL_WYCHEPROOF = ((256, 250, 500), (384, 280, 600), (512, 320, 500))
+
+
+def brainpool_wycheproof(bits, least_ecdsa, least_ecdh):
+    """Every Wycheproof case of one curve. An error string, or None."""
+    def load(name):
+        proc = subprocess.run(oracle_env.command("wycheproof",
+            ["cat", "/opt/wycheproof/testvectors_v1/" + name]),
+            capture_output=True)
+        if proc.returncode != 0:
+            raise OSError(proc.stderr.decode("utf-8", "replace"))
+        return json.loads(proc.stdout.decode("utf-8"))
+
+    ecdsa = os.environ["GSEC_ECDSA_BRAINPOOL_BIN"]
+    ecdh = os.environ["GSEC_ECDH_BRAINPOOL_BIN"]
+    size = bits // 8
+    checked = 0
+    data = load("ecdsa_brainpoolP%dr1_sha%d_p1363_test.json" % (bits, bits))
+    for group in data["testGroups"]:
+        pub = group["publicKey"]["uncompressed"]
+        for case in group["tests"]:
+            checked += 1
+            code = subprocess.run([ecdsa, "verify", pub, case["msg"] or "-",
+                case["sig"]], capture_output=True).returncode
+            if (code == 0) != (case["result"] == "valid"):
+                return "ecdsa tc %s is %s and exited %s" % (
+                    case["tcId"], case["result"], code)
+    if checked < least_ecdsa:
+        return "ran %s ecdsa cases" % checked
+    data = load("ecdh_brainpoolP%dr1_test.json" % bits)
+    cases = [case for group in data["testGroups"] for case in group["tests"]]
+    # A public key is a SubjectPublicKeyInfo. The library takes the point, so
+    # only those whose wrapping is the curve's own reach it.
+    prefix = cases[0]["public"][:-4 * size - 2]
+    checked = 0
+    for case in cases:
+        public = case["public"]
+        if public[:-4 * size - 2] != prefix or \
+                len(public) != len(cases[0]["public"]):
+            if case["result"] == "valid":
+                return "ecdh tc %s is valid and wrapped differently" % (
+                    case["tcId"])
+            continue
+        checked += 1
+        scalar = int(case["private"], 16).to_bytes(size, "big").hex()
+        code, text = library_ecdh_p256(ecdh, scalar, public[-4 * size - 2:])
+        if case["result"] == "valid":
+            if code != 0 or not compare.hex_equal(text.strip(),
+                    case["shared"].rjust(2 * size, "0")):
+                return "ecdh tc %s exited %s or differed" % (case["tcId"], code)
+        elif case["result"] == "invalid" and code == 0:
+            return "ecdh tc %s was accepted" % case["tcId"]
+    if checked < least_ecdh:
+        return "ran %s ecdh cases" % checked
+    print("brainpoolp%dr1 wycheproof, %s ecdh" % (bits, checked))
+    return None
+
+
+CURVE448_ROUNDS = 16
+
+
+def curve448_round(binary, scratch, round_number):
+    """Fresh Ed448 and X448 keys, each side judging the other. An error
+    string, or None."""
+    def run(argv):
+        return subprocess.run(oracle_env.command("openssl", argv,
+            scratch=scratch), capture_output=True)
+
+    def path(what):
+        return os.path.join(scratch, "%s-%s" % (what, round_number))
+
+    def library(*args):
+        proc = subprocess.run([binary] + list(args), capture_output=True,
+            text=True)
+        return proc.returncode, proc.stdout.strip()
+
+    def key(algorithm, who):
+        name = path(who + ".pem")
+        if run(["openssl", "genpkey", "-algorithm", algorithm, "-out",
+                name]).returncode:
+            raise OSError("openssl genpkey %s failed" % algorithm)
+        text = run(["openssl", "pkey", "-in", name, "-noout",
+            "-text"]).stdout.decode("utf-8", "replace")
+        return (name, openssl_text_block(text, "priv").hex(),
+            openssl_text_block(text, "pub").hex())
+
+    key_a, priv_a, pub_a = key("X448", "xa")
+    key_b, priv_b, pub_b = key("X448", "xb")
+    other, secret = path("xb.pub"), path("secret")
+    if run(["openssl", "pkey", "-in", key_b, "-pubout", "-out",
+            other]).returncode or run(["openssl", "pkeyutl", "-derive",
+            "-inkey", key_a, "-peerkey", other, "-out", secret]).returncode:
+        return "openssl x448 derive failed"
+    with open(secret, "rb") as handle:
+        want = handle.read().hex()
+    for mine, theirs in ((priv_a, pub_b), (priv_b, pub_a)):
+        code, out = library("x", mine, theirs)
+        if code != 0 or not compare.hex_equal(out, want):
+            return "x448 exited %s or differed" % code
+    code, out = library("x-public", priv_a)
+    if code != 0 or not compare.hex_equal(out, pub_a):
+        return "x448 public key differed"
+    key_e, seed, pub = key("ED448", "ed")
+    code, out = library("ed-public", seed)
+    if code != 0 or not compare.hex_equal(out, pub):
+        return "ed448 public key differed"
+    message = os.urandom(1 + round_number * 19)
+    with open(path("message"), "wb") as handle:
+        handle.write(message)
+    if run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key_e, "-in",
+            path("message"), "-out", path("sig")]).returncode:
+        return "openssl ed448 sign failed"
+    with open(path("sig"), "rb") as handle:
+        theirs = handle.read()
+    # Ed448 is deterministic, so the two signatures are one.
+    code, out = library("ed-sign", seed, message.hex(), "-")
+    if code != 0 or not compare.hex_equal(out, theirs.hex()):
+        return "ed448 signature differed"
+    code, _ = library("ed-verify", pub, message.hex(), "-", theirs.hex())
+    if code != 0:
+        return "we refused OpenSSL's ed448 signature"
+    changed = bytearray(theirs)
+    changed[(round_number * 11) % len(changed)] ^= 1
+    code, _ = library("ed-verify", pub, message.hex(), "-",
+        bytes(changed).hex())
+    if code != 1:
+        return "a changed ed448 signature exited %s" % code
+    return None
+
+
+def diff_curve448():
+    saw("ed448", "x448")
+    binary = os.environ.get("GSEC_CURVE448_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_CURVE448_BIN is not set\n")
+        return 1
+    scratch = tempfile.mkdtemp(prefix="gsec-448-")
+    try:
+        for round_number in range(CURVE448_ROUNDS):
+            error = curve448_round(binary, scratch, round_number)
+            if error:
+                sys.stderr.write("curve448 openssl round %s: %s\n" % (
+                    round_number, error))
+                return 1
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    print("ed448 and x448 openssl both ways: %s rounds" % CURVE448_ROUNDS)
+    return finish()
+
+
+def diff_brainpool():
+    for bits, least_ecdsa, least_ecdh in BRAINPOOL_WYCHEPROOF:
+        saw("ecdsa_brainpoolp%dr1" % bits)
+        saw("ecdh_brainpoolp%dr1" % bits)
+        error = brainpool_wycheproof(bits, least_ecdsa, least_ecdh)
+        if error:
+            sys.stderr.write("brainpoolp%dr1 %s\n" % (bits, error))
+            return 1
+    return diff_curve448()
 
 
 def der_integer(raw):

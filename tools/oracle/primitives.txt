@@ -65,10 +65,16 @@ mldsa65	implemented	nist	tests/data/vectors/mldsa65.vec
 mldsa87	implemented	nist	tests/data/vectors/mldsa87.vec
 slhdsa	implemented	nist	tests/data/vectors/slhdsa.vec
 
-# Not now. x448 stays excluded so the foundation check still has a plant.
+# Not now. dsa stays excluded so the foundation check still has a plant.
 aes_cbc	implemented	openssl	tests/data/vectors/aes_cbc.vec
 aes_kw	implemented	wycheproof	tests/data/vectors/aes_kw.vec
 aes_kwp	implemented	wycheproof	tests/data/vectors/aes_kwp.vec
+ecdh_brainpoolp256r1	implemented	wycheproof	tests/data/vectors/ecdh_brainpoolp256r1.vec
+ecdsa_brainpoolp256r1	implemented	openssl	tests/data/vectors/ecdsa_brainpoolp256r1.vec
+ecdh_brainpoolp384r1	implemented	wycheproof	tests/data/vectors/ecdh_brainpoolp384r1.vec
+ecdsa_brainpoolp384r1	implemented	openssl	tests/data/vectors/ecdsa_brainpoolp384r1.vec
+ecdh_brainpoolp512r1	implemented	wycheproof	tests/data/vectors/ecdh_brainpoolp512r1.vec
+ecdsa_brainpoolp512r1	implemented	openssl	tests/data/vectors/ecdsa_brainpoolp512r1.vec
 des	implemented	openssl	tests/data/vectors/des.vec
 rc2	implemented	rfc	tests/data/vectors/rc2.vec
 rc4	implemented	openssl	tests/data/vectors/rc4.vec
@@ -77,4 +83,6 @@ scrypt	implemented	openssl	tests/data/vectors/scrypt.vec
 bcrypt	implemented	libcrypt	tests/data/vectors/bcrypt.vec
 
 md5	implemented	openssl	tests/data/vectors/md5.vec
-x448	excluded	none	-
+ed448	implemented	openssl	tests/data/vectors/ed448.vec
+x448	implemented	openssl	tests/data/vectors/x448.vec
+dsa	excluded	none	-

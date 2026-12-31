@@ -55,6 +55,13 @@
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
 #include <ghoti.io/security/ecdsa_p521.h>
+#include <ghoti.io/security/ecdh_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp512r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp512r1.h>
+#include <ghoti.io/security/ed448.h>
 #include <ghoti.io/security/ecdh_p256.h>
 #include <ghoti.io/security/ecdh_p384.h>
 #include <ghoti.io/security/ecdh_p521.h>
@@ -83,6 +90,7 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
 #include <ghoti.io/security/x25519.h>
+#include <ghoti.io/security/x448.h>
 #include <ghoti.io/security/x963kdf.h>
 
 #endif /* GHOTI_IO_GSEC_SECURITY_H */

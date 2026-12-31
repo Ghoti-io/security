@@ -37,8 +37,16 @@ NO_SECRET = {
         "gsec_ecdsa_p256_verify", "gsec_ecdsa_p256_verify_digest",
         "gsec_ecdsa_p384_verify", "gsec_ecdsa_p384_verify_digest",
         "gsec_ecdsa_p521_verify", "gsec_ecdsa_p521_verify_digest",
+        "gsec_ecdsa_brainpoolp256r1_verify",
+        "gsec_ecdsa_brainpoolp256r1_verify_digest",
+        "gsec_ecdsa_brainpoolp384r1_verify",
+        "gsec_ecdsa_brainpoolp384r1_verify_digest",
+        "gsec_ecdsa_brainpoolp512r1_verify",
+        "gsec_ecdsa_brainpoolp512r1_verify_digest",
         "gsec_ed25519_verify", "gsec_ed25519_ctx_verify",
         "gsec_ed25519_ph_verify",
+        "gsec_ed448_verify", "gsec_ed448_ctx_verify",
+        "gsec_ed448_ph_verify",
         "gsec_mldsa44_verify", "gsec_mldsa65_verify", "gsec_mldsa87_verify",
         "gsec_slhdsa_verify", "gsec_slhdsa_verify_prehash",
         "gsec_slhdsa_public_key_len", "gsec_slhdsa_private_key_len",
@@ -92,7 +100,8 @@ def tested():
     for pattern in re.findall(r"\b(?:CALL|REFUSE)\((gsec_\w+?##\w+?(?:##\w*)?)\s*[,)]", text):
         head, _, tail = pattern.partition("##")
         hole, _, rest = tail.partition("##")
-        values = {"C": ["256", "384", "521"]}.get(hole)
+        values = {"C": ["256", "384", "521"],
+            "B": ["256", "384", "512"]}.get(hole)
         if head.endswith("mlkem"):
             values = ["512", "768", "1024"]
         elif head.endswith("mldsa"):
@@ -121,7 +130,8 @@ def unwrapped(names):
 # The public-key sources, whose functions clear below a body of their own
 # (src/ec/burn.h, src/rsa/rsa_key.h) and are held to it by name in
 # tests/unit/test_burn_depth.cpp.
-PUBLIC_KEY = ("ecdh_", "ecdsa_", "ed25519", "x25519", "mlkem", "mldsa",
+PUBLIC_KEY = ("brainpool/", "ecdh_", "ecdsa_", "ed25519", "x25519",
+    "ed448", "x448", "mlkem", "mldsa",
     "slhdsa", "rsa/rsa_key.c", "rsa/rsa_keygen.c",
     "rsa/rsa_sign.c")
 

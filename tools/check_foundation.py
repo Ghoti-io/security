@@ -15,7 +15,7 @@ run that fails when two files that are supposed to name one pin have drifted,
 or when a primitive was declared without a row saying who judges it.
 
 The classifier is run on a planted declaration before it is trusted on the
-tree. A planted `gsec_x448` is excluded and must be reported. If it is
+tree. A planted `gsec_dsa` is excluded and must be reported. If it is
 not, this program is not a gate.
 """
 
@@ -303,6 +303,44 @@ def main():
         "gsec_ed25519_ctx_sign", "gsec_ed25519_ctx_verify",
         "gsec_ed25519_ph_sign", "gsec_ed25519_ph_verify",
         "gsec_ecdh_p256", "gsec_ecdh_p256_public",
+        "gsec_ecdh_brainpoolp256r1",
+        "gsec_ecdh_brainpoolp256r1_public",
+        "gsec_ecdh_brainpoolp256r1_keygen",
+        "gsec_ecdsa_brainpoolp256r1_public",
+        "gsec_ecdsa_brainpoolp256r1_keygen",
+        "gsec_ecdsa_brainpoolp256r1_sign",
+        "gsec_ecdsa_brainpoolp256r1_sign_digest",
+        "gsec_ecdsa_brainpoolp256r1_verify",
+        "gsec_ecdsa_brainpoolp256r1_verify_digest",
+        "gsec_ecdh_brainpoolp384r1",
+        "gsec_ecdh_brainpoolp384r1_public",
+        "gsec_ecdh_brainpoolp384r1_keygen",
+        "gsec_ecdsa_brainpoolp384r1_public",
+        "gsec_ecdsa_brainpoolp384r1_keygen",
+        "gsec_ecdsa_brainpoolp384r1_sign",
+        "gsec_ecdsa_brainpoolp384r1_sign_digest",
+        "gsec_ecdsa_brainpoolp384r1_verify",
+        "gsec_ecdsa_brainpoolp384r1_verify_digest",
+        "gsec_ecdh_brainpoolp512r1",
+        "gsec_ecdh_brainpoolp512r1_public",
+        "gsec_ecdh_brainpoolp512r1_keygen",
+        "gsec_ecdsa_brainpoolp512r1_public",
+        "gsec_ecdsa_brainpoolp512r1_keygen",
+        "gsec_ecdsa_brainpoolp512r1_sign",
+        "gsec_ecdsa_brainpoolp512r1_sign_digest",
+        "gsec_ecdsa_brainpoolp512r1_verify",
+        "gsec_ecdsa_brainpoolp512r1_verify_digest",
+        "gsec_ed448_public",
+        "gsec_ed448_keygen",
+        "gsec_ed448_sign",
+        "gsec_ed448_verify",
+        "gsec_ed448_ctx_sign",
+        "gsec_ed448_ctx_verify",
+        "gsec_ed448_ph_sign",
+        "gsec_ed448_ph_verify",
+        "gsec_x448",
+        "gsec_x448_public",
+        "gsec_x448_keygen",
         "gsec_ecdh_p384", "gsec_ecdh_p384_public",
         "gsec_ecdh_p521", "gsec_ecdh_p521_public",
         "gsec_des_encrypt", "gsec_des_decrypt",
@@ -335,9 +373,9 @@ def main():
     clean = classify(present, rows)
     if clean:
         fail("the implemented set was rejected: %r" % clean)
-    planted = classify(present | {"gsec_x448"}, rows)
-    if not any("x448" in item and "excluded" in item for item in planted):
-        fail("a planted gsec_x448 was not rejected: %r" % planted)
+    planted = classify(present | {"gsec_dsa"}, rows)
+    if not any("dsa " in item and "excluded" in item for item in planted):
+        fail("a planted gsec_dsa was not rejected: %r" % planted)
     only = {fn for fn in present
             if fn.startswith("gsec_sha512_256")
             or not fn.startswith("gsec_sha512")}

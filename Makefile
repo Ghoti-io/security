@@ -285,7 +285,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
-	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
+	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-brainpool-params check-curve448-params check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
 	check-registers check-registers-asm check-stack-clear \
 	check-private-stack check-static-wipe
@@ -411,7 +411,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SECLIBRARY) $(CUTIL_LIBS)
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
-.PHONY: check-ec-tables check-ec-vectors check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
+.PHONY: check-ec-tables check-ec-vectors check-brainpool-params check-curve448-params check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
 .PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-burn-depth-cross check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
@@ -607,6 +607,12 @@ check-ec-vectors: ## Fail if the elliptic-curve edge vectors are not what their 
 
 check-ec-tables: ## Fail if the tables of multiples of G are not what their generator writes
 	@python3 tools/gen-ec-tables.py --check
+
+check-brainpool-params: ## Fail if the Brainpool constants are not what their generator writes
+	@python3 tools/gen-brainpool.py --check
+
+check-curve448-params: ## Fail if the edwards448 constants are not what their generator writes
+	@python3 tools/gen-curve448.py --check
 
 check-foundation: ## Fail if the registry, the manifest, or the oracle pins disagree
 	@python3 tools/check_foundation.py
@@ -1553,8 +1559,12 @@ $(eval $(call fuzz-rule,fuzz_mldsa_sk,mldsa_sk))
 $(eval $(call fuzz-rule,fuzz_slhdsa_verify,slhdsa_verify))
 $(eval $(call fuzz-rule,fuzz_slhdsa_sk,slhdsa_sk))
 $(eval $(call fuzz-rule,fuzz_ed25519,ed25519))
+$(eval $(call fuzz-rule,fuzz_ed448,ed448))
+$(eval $(call fuzz-rule,fuzz_x448,x448))
 $(eval $(call fuzz-rule,fuzz_ecdh_p256,ecdh_p256))
 $(eval $(call fuzz-rule,fuzz_ecdh_p384,ecdh_p384))
+$(eval $(call fuzz-rule,fuzz_ecdh_brainpool,ecdh_brainpool))
+$(eval $(call fuzz-rule,fuzz_ecdsa_brainpool,ecdsa_brainpool))
 $(eval $(call fuzz-rule,fuzz_ecdh_p521,ecdh_p521))
 $(eval $(call fuzz-rule,fuzz_ecdsa_p256,ecdsa_p256))
 $(eval $(call fuzz-rule,fuzz_ecdsa_p384,ecdsa_p384))
@@ -1573,7 +1583,7 @@ $(eval $(call fuzz-rule,fuzz_sha256,sha256))
 $(eval $(call fuzz-rule,fuzz_sha512,sha512))
 $(eval $(call fuzz-rule,fuzz_sha3,sha3))
 
-FUZZERS := aes aes_cbc aes_ctr aes_gcm aes_kw x963kdf des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem512_decaps mlkem512_ek mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 ecdh_p521 ecdsa_p521 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512 sha3
+FUZZERS := aes aes_cbc aes_ctr aes_gcm aes_kw x963kdf des rc2 rc4 scrypt bcrypt argon2 chacha20_poly1305 x25519 mlkem512_decaps mlkem512_ek mlkem768_decaps mlkem768_ek mlkem1024_decaps mlkem1024_ek mldsa_verify mldsa_sk slhdsa_verify slhdsa_sk ed25519 ed448 x448 ecdh_brainpool ecdsa_brainpool ecdh_p256 ecdh_p384 ecdsa_p256 ecdsa_p384 ecdh_p521 ecdsa_p521 rsa_verify rsa_sign rsa_crypt equal wipe hkdf hmac md5 pbkdf2 sha1 sha256 sha512 sha3
 
 fuzz: $(addprefix fuzz-run-,$(FUZZERS)) ## Build and run every fuzzer
 
@@ -1722,6 +1732,9 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/argon2$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/ecdh_brainpool$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/curve448$(EXE_EXTENSION) \
+		$(APP_DIR)/examples/ecdsa_brainpool$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/ecdh_p521$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION) \
 		$(APP_DIR)/examples/rsa_keygen$(EXE_EXTENSION) \
@@ -1753,6 +1766,9 @@ check-oracle: $(APP_DIR)/examples/sha256$(EXE_EXTENSION) \
 		GSEC_ARGON2_BIN="$(APP_DIR)/examples/argon2$(EXE_EXTENSION)" \
 		GSEC_BCRYPT_BIN="$(APP_DIR)/examples/bcrypt$(EXE_EXTENSION)" \
 		GSEC_ECDH_P384_BIN="$(APP_DIR)/examples/ecdh_p384$(EXE_EXTENSION)" \
+		GSEC_CURVE448_BIN="$(APP_DIR)/examples/curve448$(EXE_EXTENSION)" \
+		GSEC_ECDH_BRAINPOOL_BIN="$(APP_DIR)/examples/ecdh_brainpool$(EXE_EXTENSION)" \
+		GSEC_ECDSA_BRAINPOOL_BIN="$(APP_DIR)/examples/ecdsa_brainpool$(EXE_EXTENSION)" \
 		GSEC_ECDH_P521_BIN="$(APP_DIR)/examples/ecdh_p521$(EXE_EXTENSION)" \
 		GSEC_RSA_CRYPT_BIN="$(APP_DIR)/examples/rsa_crypt$(EXE_EXTENSION)" \
 		GSEC_RSA_KEYGEN_BIN="$(APP_DIR)/examples/rsa_keygen$(EXE_EXTENSION)" \

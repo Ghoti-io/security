@@ -157,7 +157,8 @@ and a private-key call on the NIST curves needs about 17 KB.
 
 For the elliptic curves each public private-key function, and the public key of
 a private key, ends by clearing below itself: 10,752 bytes for P-256, P-384 and
-P-521, and 8,192 for X25519 and Ed25519 (8,448 on SPARC V9). That is more than a kilobyte over the
+P-521, 14,336 for the Brainpool curves, X448 and Ed448, and 8,192 for X25519
+and Ed25519 (8,448 on SPARC V9). That is more than a kilobyte over the
 most a call reaches under either compiler at `-O0` to `-O3`, `-Og` and `-Os`, on
 x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest. So a private-key
 call needs about **11 KB** on the NIST curves and **9 KB** on X25519 and
@@ -622,6 +623,10 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_ecdsa_p256_sign_digest`, `gsec_ecdsa_p256_verify_digest`, and the P-384 and P-521 pairs | The same over a digest the caller made, because a certificate may name any of the curves with any hash: SHA-2 (224 to 512 bits) or SHA-3 for signing, whose nonce generator is HMAC with that hash, and any digest at all for verifying, SHAKE's included. A SHAKE digest of 32 or 64 bytes (RFC 8702) is signed by passing the SHA-256 or SHA-512 id, which only derives the nonce. A digest longer than the order is cut to its leftmost bits, and a shorter one is the smaller integer; on P-521 every digest is shorter. A 20-byte digest verifies, so an old SHA-1 signature can be identified, and is not signed. |
 | `gsec_ecdsa_p384_public`, `gsec_ecdsa_p384_keygen`, `gsec_ecdsa_p384_sign`, `gsec_ecdsa_p384_verify` | The same contract on P-384: SHA-384 of the message, an RFC 6979 nonce, and a 96-byte signature, r then s. |
 | `gsec_ecdsa_p521_public`, `gsec_ecdsa_p521_keygen`, `gsec_ecdsa_p521_sign`, `gsec_ecdsa_p521_verify` | The same contract on P-521: SHA-512 of the message, an RFC 6979 nonce, and a 132-byte signature, r then s. |
+| `gsec_ed448_public`, `gsec_ed448_keygen`, `gsec_ed448_sign`, `gsec_ed448_verify`, `gsec_ed448_ctx_sign`, `gsec_ed448_ctx_verify`, `gsec_ed448_ph_sign`, `gsec_ed448_ph_verify` | RFC 8032 section 5.2. A 57-byte seed and public key and a 114-byte signature, with a context of at most 255 bytes, and Ed448ph over 64 bytes of SHAKE256. Verification refuses a non-canonical encoding and an S at or above the order, and checks the equation without the cofactor, as Ed25519's does. The field and the scalar field are `src/ec/mont.h`; G has no table of its own. |
+| `gsec_x448`, `gsec_x448_public`, `gsec_x448_keygen` | RFC 7748 X448: 56-byte scalar and u-coordinate, clamped inside; the all-zero shared secret is refused, as X25519's is. |
+| `gsec_ecdh_brainpoolp256r1`, `_public`, `_keygen`, and the brainpoolP384r1 and P512r1 sets | ECDH on the curves of RFC 5639: the P-256 contract with 32, 48 or 64-byte numbers. The arithmetic is done on the RFC's own twist with a = -3, to which points are moved on the way in and from which they are moved back, so the same complete addition formulas and the same constant-time table walk as P-256 serve, over the generic Montgomery arithmetic of `src/ec/mont.h`. A scalar, a point and a signature are those of the named (untwisted) curve. No table of multiples of G is kept: G is multiplied as any point is, so key generation and signing cost about what an ECDH does. |
+| `gsec_ecdsa_brainpoolp256r1_public`, `_keygen`, `_sign`, `_sign_digest`, `_verify`, `_verify_digest`, and the P384r1 and P512r1 sets | ECDSA on the same curves, with the rules of the P-384 functions: SHA-256, SHA-384 or SHA-512 of the message, an RFC 6979 nonce, the low s emitted and a high s accepted. Verification uses no variable-time code. |
 | `gsec_rsa_pkcs1_v15_verify`, `gsec_rsa_pss_verify` | The public exponent. PKCS#1 v1.5 accepts the DER DigestInfo, including the NULL, and at least eight 0xff bytes. PSS takes the salt length and encodes one bit shorter than the modulus. A modulus past 4096 bits is `GSEC_ERR_LIMIT`. |
 | `gsec_rsa_private_pkcs1_v15_sign`, `gsec_rsa_private_pss_sign` | The same encodings, raised to the private exponent. The exponentiation does not branch on that exponent. The base is blinded with a value from the kernel generator, and the signature bytes are still the unblinded result. The PSS salt is the caller's. A failure wipes the signature. |
 | The hashes of RSA | MD5 and SHA-1 (verify only), SHA-224 to SHA-512 and SHA3-224 to SHA3-512 for PKCS#1 v1.5, PSS and OAEP (RFC 9688), and SHAKE128 and SHAKE256 for PSS alone, in RFC 8702's form: 32 or 64 bytes of digest, the SHAKE itself as the mask, and the same id for both. FIPS 186-5 also allows a SHAKE beside MGF1 or beside another hash; those pairings are refused. |
@@ -1373,7 +1378,7 @@ everything else.
 
 | Id | Why it is absent |
 | --- | --- |
-| `x448` | No caller asks for it. X25519 is the Montgomery key this library agrees. |
+| `dsa` | FIPS 186-5 withdraws it for new signatures, and no caller asks to verify an old one. |
 
 ## 7. Phases
 
@@ -1406,6 +1411,8 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |
 | 21 | P-521 ECDH and ECDSA are implemented | CNSA 1.0 and existing private PKIs name the curve. The same operations and rules as P-384, with SHA-512 for a message and 66-byte numbers |
 | 22 | AES key wrap, with and without padding, and the X9.63 KDF are implemented | What CMS EnvelopedData needs beside what was here: the key encryption of its ECDH and pre-shared key recipients |
+| 23 | Brainpool P256r1, P384r1 and P512r1 are implemented, ECDSA and ECDH | European profiles (BSI TR-03111, eIDAS, travel documents) name them for signatures and key agreement, so certificates, CMS and TLS peers carry them |
+| 24 | Ed448 and X448 are implemented | The 224-bit level of RFC 8032 and RFC 7748, which certificates (RFC 8410), CMS (RFC 8419, RFC 8418) and TLS 1.3 name |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

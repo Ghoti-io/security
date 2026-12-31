@@ -122,6 +122,8 @@
 #define p384_burn GHOTIIO_SECURITY(p384_burn)
 #define p521_burn GHOTIIO_SECURITY(p521_burn)
 #define curve25519_burn GHOTIIO_SECURITY(curve25519_burn)
+#define brainpool_burn GHOTIIO_SECURITY(brainpool_burn)
+#define curve448_burn GHOTIIO_SECURITY(curve448_burn)
 #define fe25519_add GHOTIIO_SECURITY(fe25519_add)
 #define fe25519_cmov GHOTIIO_SECURITY(fe25519_cmov)
 #define fe25519_cswap GHOTIIO_SECURITY(fe25519_cswap)

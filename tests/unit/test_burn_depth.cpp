@@ -20,6 +20,14 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include <ghoti.io/security/ed448.h>
+#include <ghoti.io/security/x448.h>
+#include <ghoti.io/security/ecdh_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp512r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp512r1.h>
 #include <ghoti.io/security/security.h>
 
 #include <gtest/gtest.h>
@@ -164,6 +172,88 @@ void measure(gsectest::ScanStack & stack, const std::string & name,
 CURVE(256)
 CURVE(384)
 CURVE(521)
+
+#define BRAINPOOL(B)                                                           \
+  void brainpool_##B(gsectest::ScanStack & stack) {                            \
+    const std::string p = "bp" #B " ";                                         \
+    Bytes d(GSEC_BRAINPOOLP##B##R1_LEN);                                       \
+    Bytes pub(GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN);                        \
+    Bytes sig(GSEC_ECDSA_BRAINPOOLP##B##R1_SIG_LEN);                           \
+    Bytes out(GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN);                        \
+    Bytes digest(64, 0x5c);                                                    \
+    measure(stack, p + "ecdsa keygen", [&]() {                                 \
+      return gsec_ecdsa_brainpoolp##B##r1_keygen(d.data(), pub.data()); });    \
+    measure(stack, p + "ecdsa public", [&]() {                                 \
+      return gsec_ecdsa_brainpoolp##B##r1_public(d.data(), out.data()); });    \
+    measure(stack, p + "ecdsa sign", [&]() {                                   \
+      return gsec_ecdsa_brainpoolp##B##r1_sign(d.data(), "sample", 6, sig.data()); }); \
+    for (uint32_t hash : {GSEC_HMAC_SHA256, GSEC_HMAC_SHA384,                  \
+             GSEC_HMAC_SHA512, GSEC_HMAC_SHA224, GSEC_HMAC_SHA3_224,           \
+             GSEC_HMAC_SHA3_512}) {                                            \
+      const size_t n = hash == GSEC_HMAC_SHA256 ? 32u                          \
+          : hash == GSEC_HMAC_SHA384 ? 48u                                     \
+          : hash == GSEC_HMAC_SHA224 || hash == GSEC_HMAC_SHA3_224 ? 28u       \
+          : 64u;                                                               \
+      measure(stack, p + "ecdsa sign_digest " + std::to_string(n), [&]() {     \
+        return gsec_ecdsa_brainpoolp##B##r1_sign_digest(d.data(), hash, digest.data(), \
+            n, sig.data()); });                                                \
+    }                                                                          \
+    measure(stack, p + "ecdh keygen", [&]() {                                  \
+      return gsec_ecdh_brainpoolp##B##r1_keygen(d.data(), pub.data()); });     \
+    measure(stack, p + "ecdh public", [&]() {                                  \
+      return gsec_ecdh_brainpoolp##B##r1_public(d.data(), out.data()); });     \
+    measure(stack, p + "ecdh", [&]() {                                         \
+      return gsec_ecdh_brainpoolp##B##r1(d.data(), pub.data(), out.data()); }); \
+    const Bytes zero(GSEC_BRAINPOOLP##B##R1_LEN, 0);                           \
+    const Bytes off(GSEC_ECDSA_BRAINPOOLP##B##R1_PUBLIC_LEN, 1);               \
+    measure(stack, p + "ecdsa public refused", [&]() {                         \
+      return gsec_ecdsa_brainpoolp##B##r1_public(zero.data(), out.data()); },  \
+      Expect::refused);                                                        \
+    measure(stack, p + "ecdsa sign_digest refused", [&]() {                    \
+      return gsec_ecdsa_brainpoolp##B##r1_sign_digest(zero.data(), GSEC_HMAC_SHA256, \
+          digest.data(), 32, sig.data()); }, Expect::refused);                 \
+    measure(stack, p + "ecdh refused scalar", [&]() {                          \
+      return gsec_ecdh_brainpoolp##B##r1(zero.data(), pub.data(), out.data()); }, \
+      Expect::refused);                                                        \
+    measure(stack, p + "ecdh refused peer", [&]() {                            \
+      return gsec_ecdh_brainpoolp##B##r1(d.data(), off.data(), out.data()); }, \
+      Expect::refused);                                                        \
+  }
+
+BRAINPOOL(256)
+BRAINPOOL(384)
+BRAINPOOL(512)
+
+void curve448(gsectest::ScanStack & stack) {
+  Bytes d(GSEC_X448_LEN);
+  Bytes pub(GSEC_X448_LEN);
+  Bytes out(GSEC_X448_LEN);
+  const Bytes low_order(GSEC_X448_LEN, 0);
+  Bytes seed(GSEC_ED448_LEN);
+  Bytes epub(GSEC_ED448_LEN);
+  Bytes sig(GSEC_ED448_SIG_LEN);
+  measure(stack, "x448 keygen", [&]() {
+    return gsec_x448_keygen(d.data(), pub.data()); });
+  measure(stack, "x448 public", [&]() {
+    return gsec_x448_public(d.data(), out.data()); });
+  measure(stack, "x448", [&]() {
+    return gsec_x448(d.data(), pub.data(), out.data()); });
+  measure(stack, "x448 refused", [&]() {
+    return gsec_x448(d.data(), low_order.data(), out.data()); },
+    Expect::refused);
+  measure(stack, "ed448 keygen", [&]() {
+    return gsec_ed448_keygen(seed.data(), epub.data()); });
+  measure(stack, "ed448 public", [&]() {
+    return gsec_ed448_public(seed.data(), epub.data()); });
+  measure(stack, "ed448 sign", [&]() {
+    return gsec_ed448_sign(seed.data(), "sample", 6, sig.data()); });
+  measure(stack, "ed448 ctx_sign", [&]() {
+    return gsec_ed448_ctx_sign(seed.data(), "sample", 6, "ctx", 3,
+        sig.data()); });
+  measure(stack, "ed448 ph_sign", [&]() {
+    return gsec_ed448_ph_sign(seed.data(), "sample", 6, nullptr, 0,
+        sig.data()); });
+}
 
 void x25519(gsectest::ScanStack & stack) {
   Bytes d(GSEC_X25519_LEN);
@@ -475,8 +565,9 @@ void symmetric(gsectest::ScanStack & stack) {
     body;                                                                     \
   }
 
-DEPTH_TEST(Curves, curve_256(stack); curve_384(stack); curve_521(stack))
-DEPTH_TEST(X25519, x25519(stack))
+DEPTH_TEST(Curves, curve_256(stack); curve_384(stack); curve_521(stack);
+    brainpool_256(stack); brainpool_384(stack); brainpool_512(stack))
+DEPTH_TEST(X25519, x25519(stack); curve448(stack))
 DEPTH_TEST(Ed25519, ed25519(stack))
 DEPTH_TEST(Mlkem, mlkem_512(stack); mlkem_768(stack); mlkem_1024(stack))
 DEPTH_TEST(Mldsa, mldsa_44(stack); mldsa_65(stack); mldsa_87(stack))

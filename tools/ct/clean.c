@@ -28,6 +28,14 @@
 #include <ghoti.io/security/ecdsa_p384.h>
 #include <ghoti.io/security/ecdsa_p521.h>
 #include <ghoti.io/security/ecdh_p256.h>
+#include <ghoti.io/security/ecdh_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdh_brainpoolp512r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp256r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp384r1.h>
+#include <ghoti.io/security/ecdsa_brainpoolp512r1.h>
+#include <ghoti.io/security/ed448.h>
+#include <ghoti.io/security/x448.h>
 #include <ghoti.io/security/ecdh_p384.h>
 #include <ghoti.io/security/ecdh_p521.h>
 #include <ghoti.io/security/ed25519.h>
@@ -427,6 +435,115 @@ static int rsa_keygen_cases(void) {
     puts("ct-rsa-keygen: checked");
   }
   return result;
+}
+
+/* The Brainpool curves: every operation that takes a private key. */
+static int brainpool_cases(void) {
+  {
+    unsigned char scalar[GSEC_BRAINPOOLP256R1_LEN];
+    unsigned char pub[GSEC_BRAINPOOLP256R1_PUBLIC_LEN];
+    unsigned char out[GSEC_BRAINPOOLP256R1_PUBLIC_LEN];
+    unsigned char sig[GSEC_ECDSA_BRAINPOOLP256R1_SIG_LEN];
+    static const unsigned char message[1] = {0x72};
+
+    memset(scalar, 0x3c, sizeof scalar);
+    if (gsec_ecdh_brainpoolp256r1_public(scalar, pub) != GSEC_OK) {
+      return 1;
+    }
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdh_brainpoolp256r1_public(scalar, out) != GSEC_OK ||
+        gsec_ecdh_brainpoolp256r1(scalar, pub, out) != GSEC_OK ||
+        gsec_ecdsa_brainpoolp256r1_public(scalar, out) != GSEC_OK ||
+        gsec_ecdsa_brainpoolp256r1_sign(scalar, message, sizeof message, sig)
+            != GSEC_OK ||
+        gsec_ecdsa_brainpoolp256r1_sign_digest(scalar, GSEC_HMAC_SHA256, pub, 32, sig)
+            != GSEC_OK) {
+      return 1;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(sig, sizeof sig);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  {
+    unsigned char scalar[GSEC_BRAINPOOLP384R1_LEN];
+    unsigned char pub[GSEC_BRAINPOOLP384R1_PUBLIC_LEN];
+    unsigned char out[GSEC_BRAINPOOLP384R1_PUBLIC_LEN];
+    unsigned char sig[GSEC_ECDSA_BRAINPOOLP384R1_SIG_LEN];
+    static const unsigned char message[1] = {0x72};
+
+    memset(scalar, 0x3c, sizeof scalar);
+    if (gsec_ecdh_brainpoolp384r1_public(scalar, pub) != GSEC_OK) {
+      return 1;
+    }
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdh_brainpoolp384r1_public(scalar, out) != GSEC_OK ||
+        gsec_ecdh_brainpoolp384r1(scalar, pub, out) != GSEC_OK ||
+        gsec_ecdsa_brainpoolp384r1_public(scalar, out) != GSEC_OK ||
+        gsec_ecdsa_brainpoolp384r1_sign(scalar, message, sizeof message, sig)
+            != GSEC_OK ||
+        gsec_ecdsa_brainpoolp384r1_sign_digest(scalar, GSEC_HMAC_SHA256, pub, 32, sig)
+            != GSEC_OK) {
+      return 1;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(sig, sizeof sig);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  {
+    unsigned char scalar[GSEC_BRAINPOOLP512R1_LEN];
+    unsigned char pub[GSEC_BRAINPOOLP512R1_PUBLIC_LEN];
+    unsigned char out[GSEC_BRAINPOOLP512R1_PUBLIC_LEN];
+    unsigned char sig[GSEC_ECDSA_BRAINPOOLP512R1_SIG_LEN];
+    static const unsigned char message[1] = {0x72};
+
+    memset(scalar, 0x3c, sizeof scalar);
+    if (gsec_ecdh_brainpoolp512r1_public(scalar, pub) != GSEC_OK) {
+      return 1;
+    }
+    gsec_poison(scalar, sizeof scalar);
+    if (gsec_ecdh_brainpoolp512r1_public(scalar, out) != GSEC_OK ||
+        gsec_ecdh_brainpoolp512r1(scalar, pub, out) != GSEC_OK ||
+        gsec_ecdsa_brainpoolp512r1_public(scalar, out) != GSEC_OK ||
+        gsec_ecdsa_brainpoolp512r1_sign(scalar, message, sizeof message, sig)
+            != GSEC_OK ||
+        gsec_ecdsa_brainpoolp512r1_sign_digest(scalar, GSEC_HMAC_SHA256, pub, 32, sig)
+            != GSEC_OK) {
+      return 1;
+    }
+    gsec_wipe(out, sizeof out);
+    gsec_wipe(sig, sizeof sig);
+    gsec_wipe(scalar, sizeof scalar);
+  }
+  return 0;
+}
+
+/* X448 and Ed448: every operation that takes a private key. */
+static int curve448_cases(void) {
+  unsigned char scalar[GSEC_ED448_LEN];
+  unsigned char pub[GSEC_X448_LEN];
+  unsigned char out[GSEC_ED448_LEN];
+  unsigned char sig[GSEC_ED448_SIG_LEN];
+  static const unsigned char message[1] = {0x72};
+
+  memset(scalar, 0x3c, sizeof scalar);
+  if (gsec_x448_public(scalar, pub) != GSEC_OK) {
+    return 1;
+  }
+  gsec_poison(scalar, sizeof scalar);
+  if (gsec_x448_public(scalar, out) != GSEC_OK ||
+      gsec_x448(scalar, pub, out) != GSEC_OK ||
+      gsec_ed448_public(scalar, out) != GSEC_OK ||
+      gsec_ed448_sign(scalar, message, sizeof message, sig) != GSEC_OK ||
+      gsec_ed448_ctx_sign(scalar, message, sizeof message, message,
+          sizeof message, sig) != GSEC_OK ||
+      gsec_ed448_ph_sign(scalar, message, sizeof message, NULL, 0, sig)
+          != GSEC_OK) {
+    return 1;
+  }
+  gsec_wipe(out, sizeof out);
+  gsec_wipe(sig, sizeof sig);
+  gsec_wipe(scalar, sizeof scalar);
+  return 0;
 }
 
 int main(void) {
@@ -1419,6 +1536,12 @@ int main(void) {
   }
   if (cms_cases() != 0) {
     return 60;
+  }
+  if (brainpool_cases() != 0) {
+    return 70;
+  }
+  if (curve448_cases() != 0) {
+    return 71;
   }
   if (rsa_keygen_cases() != 0) {
     return 43;

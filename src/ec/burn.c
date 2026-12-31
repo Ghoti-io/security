@@ -63,6 +63,38 @@
 #define P521_BURN_BYTES 10752u
 #endif
 
+/* The Brainpool curves. One figure for the three: the 512-bit one has eight
+ * limbs, between P-384 and P-521, and it multiplies G as it does any point,
+ * with the table of multiples on the stack. */
+#if defined(__thumb__) && !defined(__thumb2__)
+#define BRAINPOOL_BURN_BYTES 35840u
+#elif defined(__arm__)
+#define BRAINPOOL_BURN_BYTES 16384u
+#elif defined(__s390x__)
+#define BRAINPOOL_BURN_BYTES 23552u
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define BRAINPOOL_BURN_BYTES 18432u
+#elif defined(__powerpc__)
+#define BRAINPOOL_BURN_BYTES 18432u
+#else
+#define BRAINPOOL_BURN_BYTES 14336u
+#endif
+
+/* X448 and Ed448: seven limbs, and for Ed448 a table of sixteen points. */
+#if defined(__thumb__) && !defined(__thumb2__)
+#define CURVE448_BURN_BYTES 35840u
+#elif defined(__arm__)
+#define CURVE448_BURN_BYTES 16384u
+#elif defined(__s390x__)
+#define CURVE448_BURN_BYTES 23552u
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define CURVE448_BURN_BYTES 18432u
+#elif defined(__powerpc__)
+#define CURVE448_BURN_BYTES 18432u
+#else
+#define CURVE448_BURN_BYTES 14336u
+#endif
+
 /* X25519 and Ed25519, whose field elements are sixteen 64-bit limbs. The
  * deepest, an Ed25519 signature, used about 6.3 KB, and 8.1 KB on SPARC V9. */
 #if defined(__sparc__) && defined(__arch64__)
@@ -81,6 +113,14 @@ void p384_burn(void) {
 
 void p521_burn(void) {
   GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_CURVES, P521_BURN_BYTES));
+}
+
+void brainpool_burn(void) {
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_CURVES, BRAINPOOL_BURN_BYTES));
+}
+
+void curve448_burn(void) {
+  GSEC_BURN_STACK(GSEC_CLEAR_SIZE(GSEC_CLEAR_CURVES, CURVE448_BURN_BYTES));
 }
 
 void curve25519_burn(void) {
