@@ -84,6 +84,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
             std::memcmp(again, msg, msg_len) != 0)) {
       __builtin_trap();
     }
+    /* Implicit rejection answers whenever the variable form does, the same
+     * way twice, and with that form's bytes where the lengths meet. */
+    if (result == GSEC_OK) {
+      unsigned char one[16];
+      unsigned char two[16];
+
+      if (gsec_rsa_pkcs1_v15_decrypt_implicit(kN, sizeof kN, kE, sizeof kE, kD,
+              sizeof kD, ct, sizeof ct, one, sizeof one) != GSEC_OK ||
+          gsec_rsa_pkcs1_v15_decrypt_implicit(kN, sizeof kN, kE, sizeof kE, kD,
+              sizeof kD, ct, sizeof ct, two, sizeof two) != GSEC_OK ||
+          std::memcmp(one, two, sizeof one) != 0 ||
+          (msg_len == sizeof one && std::memcmp(one, msg, msg_len) != 0)) {
+        __builtin_trap();
+      }
+    }
     std::memset(fixed, 0xa5, sizeof fixed);
     result = gsec_rsa_pkcs1_v15_decrypt_fixed(kN, sizeof kN, kE, sizeof kE, kD,
         sizeof kD, ct, sizeof ct, fixed, sizeof fixed);

@@ -1156,6 +1156,11 @@ int main(void) {
         return 34;
       }
       gsec_wipe(got, sizeof got);
+      if (gsec_rsa_pkcs1_v15_decrypt_implicit(n, sizeof n, e, sizeof e, d,
+          sizeof d, sig, sizeof sig, got, sizeof message) != GSEC_OK) {
+        return 73;
+      }
+      gsec_wipe(got, sizeof got);
     }
     {
       /* The same two with a bad padding, where the substitute is the answer
@@ -1173,6 +1178,10 @@ int main(void) {
       if (gsec_rsa_pkcs1_v15_decrypt_fixed(n, sizeof n, e, sizeof e, d,
           sizeof d, sig, sizeof sig, got, sizeof message) != GSEC_OK) {
         return 36;
+      }
+      if (gsec_rsa_pkcs1_v15_decrypt_implicit(n, sizeof n, e, sizeof e, d,
+          sizeof d, sig, sizeof sig, got, sizeof message) != GSEC_OK) {
+        return 74;
       }
       gsec_wipe(got, sizeof got);
     }
@@ -1275,6 +1284,9 @@ int main(void) {
                    got, sizeof got, &got_len) != GSEC_OK ||
         got_len != sizeof message || got[0] != message[0]) {
       failed = 70;
+    } else if (gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(key, sig,
+                   sizeof sig, got, sizeof message) != GSEC_OK) {
+      failed = 75;
     } else {
       /* A bad padding, where the substitute is the answer. */
       sig[20] ^= 1u;
@@ -1287,6 +1299,10 @@ int main(void) {
       if (gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(key, sig, sizeof sig,
               got, sizeof message) != GSEC_OK) {
         failed = 72;
+      }
+      if (gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(key, sig,
+              sizeof sig, got, sizeof message) != GSEC_OK) {
+        failed = 76;
       }
     }
     gsec_rsa_private_key_free(key);

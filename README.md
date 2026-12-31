@@ -83,6 +83,7 @@ every one of them.
 | Agree on a secret with someone else | [`x25519.h`](include/ghoti.io/security/x25519.h), [`x448.h`](include/ghoti.io/security/x448.h), [`ecdh_p256.h`](include/ghoti.io/security/ecdh_p256.h), [`ecdh_p384.h`](include/ghoti.io/security/ecdh_p384.h), [`ecdh_p521.h`](include/ghoti.io/security/ecdh_p521.h), [`ecdh_brainpoolp256r1.h`](include/ghoti.io/security/ecdh_brainpoolp256r1.h), [`ecdh_brainpoolp384r1.h`](include/ghoti.io/security/ecdh_brainpoolp384r1.h), [`ecdh_brainpoolp512r1.h`](include/ghoti.io/security/ecdh_brainpoolp512r1.h) |
 | Do that in a way meant to withstand quantum computers | [`mlkem512.h`](include/ghoti.io/security/mlkem512.h) (ML-KEM-512), [`mlkem768.h`](include/ghoti.io/security/mlkem768.h) (ML-KEM-768) or [`mlkem1024.h`](include/ghoti.io/security/mlkem1024.h) (ML-KEM-1024) to agree on a secret, [`mldsa.h`](include/ghoti.io/security/mldsa.h) (ML-DSA) or [`slhdsa.h`](include/ghoti.io/security/slhdsa.h) (SLH-DSA) to sign |
 | Encrypt to an RSA key | [`rsa.h`](include/ghoti.io/security/rsa.h) (OAEP) |
+| Open a key someone sent under RSA PKCS#1 v1.5, as CMS does | [`rsa.h`](include/ghoti.io/security/rsa.h) (`gsec_rsa_pkcs1_v15_decrypt_implicit`) |
 | Make an RSA key pair | [`rsa.h`](include/ghoti.io/security/rsa.h) (`gsec_rsa_keygen`, 2048, 3072 or 4096 bits) |
 | Compare secrets, or erase them from memory | [`secret.h`](include/ghoti.io/security/secret.h) |
 | Check the library works on this machine at startup | [`selftest.h`](include/ghoti.io/security/selftest.h) |

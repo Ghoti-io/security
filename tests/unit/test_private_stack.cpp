@@ -761,6 +761,10 @@ std::vector<Named> private_calls(const RsaKey & k) {
     return gsec_rsa_pkcs1_v15_decrypt_fixed(
         KEY_PARTS, cipher.data(), cipher.size(), out.data(), 6);
   }});
+  calls.push_back({"rsa pkcs1 decrypt implicit", [&k] {
+    return gsec_rsa_pkcs1_v15_decrypt_implicit(
+        KEY_PARTS, cipher.data(), cipher.size(), out.data(), 6);
+  }});
   calls.push_back({"rsa oaep decrypt", [&k] {
     return gsec_rsa_oaep_decrypt(GSEC_RSA_SHA256, KEY_PARTS, nullptr, 0,
         oaep.data(), oaep.size(), out.data(), out.size(), &got);
@@ -804,6 +808,10 @@ std::vector<Named> private_calls(const RsaKey & k) {
   }});
   calls.push_back({"rsa key pkcs1 decrypt fixed", [] {
     return gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
+        made, cipher.data(), cipher.size(), out.data(), 6);
+  }});
+  calls.push_back({"rsa key pkcs1 decrypt implicit", [] {
+    return gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(
         made, cipher.data(), cipher.size(), out.data(), 6);
   }});
   calls.push_back({"rsa key oaep decrypt", [] {

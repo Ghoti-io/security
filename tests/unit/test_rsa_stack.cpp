@@ -236,6 +236,10 @@ enum What {
   kSignPssOneShot,
   kDecryptFixedOneShot,
   kDecryptOaepOneShot,
+  kDecryptImplicit,
+  kDecryptImplicitBad,
+  kDecryptImplicitOneShot,
+  kDecryptImplicitBadOneShot,
   kExport,
   kSignPkcs1Digest,
   kSignPssDigest,
@@ -341,6 +345,17 @@ void one_call(void * arg) {
         k.d.size(), nullptr, 0, c->cipher->data(), c->cipher->size(), out,
         c->out->size(), &len);
     break;
+  case kDecryptImplicit:
+  case kDecryptImplicitBad:
+    c->result = gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(c->made,
+        c->cipher->data(), c->cipher->size(), out, 32);
+    break;
+  case kDecryptImplicitOneShot:
+  case kDecryptImplicitBadOneShot:
+    c->result = gsec_rsa_pkcs1_v15_decrypt_implicit(k.n.data(), k.n.size(),
+        k.e.data(), k.e.size(), k.d.data(), k.d.size(), c->cipher->data(),
+        c->cipher->size(), out, 32);
+    break;
   default:
     c->result = gsec_rsa_pkcs1_v15_decrypt(k.n.data(), k.n.size(),
         k.e.data(), k.e.size(), k.d.data(), k.d.size(), c->cipher->data(),
@@ -435,6 +450,21 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
       GSEC_OK);
   Bytes bad = pkcs1;
   bad.back() ^= 1u;
+  /* What an implicit rejection of the bad ciphertext derives on the way. */
+  Bytes d(k.n.size(), 0);
+  std::copy(k.d.begin(), k.d.end(), d.end() - k.d.size());
+  Bytes hash(GSEC_SHA256_DIGEST_LEN, 0);
+  Bytes kdk(GSEC_SHA256_DIGEST_LEN, 0);
+  ASSERT_EQ(gsec_sha256(d.data(), d.size(), hash.data()), GSEC_OK);
+  ASSERT_EQ(gsec_hmac(GSEC_HMAC_SHA256, hash.data(), hash.size(), bad.data(),
+                bad.size(), kdk.data()),
+      GSEC_OK);
+  Bytes stand_in(32);
+  ASSERT_EQ(gsec_rsa_pkcs1_v15_decrypt_implicit(k.n.data(), k.n.size(),
+                k.e.data(), k.e.size(), k.d.data(), k.d.size(), bad.data(),
+                bad.size(), stand_in.data(), stand_in.size()),
+      GSEC_OK);
+  ASSERT_NE(stand_in, plain);
   Key refused = k;
   refused.dq.back() ^= 2u;
 
@@ -450,7 +480,9 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
         0);
     Call call{static_cast<What>(what), what == kRefuse ? &refused : &k, made,
         what == kDecryptOaep || what == kDecryptOaepOneShot ? &oaep
-                             : what == kDecryptBad ? &bad : &pkcs1,
+                             : what == kDecryptBad || what == kDecryptImplicitBad ||
+                                     what == kDecryptImplicitBadOneShot
+                                 ? &bad : &pkcs1,
         &out, GSEC_ERR_INTERNAL};
     g_known_random = true;
     stack.run(one_call, &call);
@@ -476,6 +508,16 @@ void check(gsectest::ScanStack & stack, const std::string & name) {
         what == kDecryptOaepOneShot) {
       ASSERT_TRUE(std::equal(plain.begin(), plain.end(), out.begin()));
       gsectest::add_number(wanted, "message", plain.data(), plain.size());
+    }
+    if (what == kDecryptImplicit || what == kDecryptImplicitOneShot) {
+      ASSERT_TRUE(std::equal(plain.begin(), plain.end(), out.begin()));
+      gsectest::add_number(wanted, "message", plain.data(), plain.size());
+    }
+    if (what == kDecryptImplicitBad || what == kDecryptImplicitBadOneShot) {
+      ASSERT_TRUE(std::equal(stand_in.begin(), stand_in.end(), out.begin()));
+      gsectest::add_number(wanted, "substitute", stand_in.data(),
+          stand_in.size());
+      gsectest::add_number(wanted, "its key", kdk.data(), kdk.size());
     }
 #if defined(__linux__)
     if (what != kMake && what != kRefuse && what != kExport) {

@@ -452,9 +452,10 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_encrypt(const void * n, size_t n_len,
  * the thing it was used for does not verify.
  *
  * A caller that knows how long the message must be, as TLS does, wants
- * ::gsec_rsa_pkcs1_v15_decrypt_fixed: here the length is an answer, and a
- * caller that acts differently on an unexpected length has told the peer
- * something.
+ * ::gsec_rsa_pkcs1_v15_decrypt_implicit, or
+ * ::gsec_rsa_pkcs1_v15_decrypt_fixed to choose the substitute itself: here the
+ * length is an answer, and a caller that acts differently on an unexpected
+ * length has told the peer something.
  *
  * @param n Modulus, big-endian. A leading 0x00 is ignored.
  * @param n_len Length of @p n.
@@ -505,6 +506,54 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt(const void * n, size_t n_len,
  *   modulus length.
  */
 GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len);
+
+/**
+ * @brief Decrypt a message of a known length with RSAES-PKCS1-v1_5, with
+ * implicit rejection.
+ *
+ * For a key that was encrypted to this one, as in CMS EnvelopedData: the
+ * caller knows how long it must be. @p msg always receives @p msg_len bytes.
+ * When the padding is good and the message is exactly @p msg_len bytes, they
+ * are the message. Otherwise they are a substitute that only the holder of the
+ * key can compute and that is the same every time for the same key,
+ * ciphertext and length. Both are ::GSEC_OK, and neither the time nor the
+ * result says which happened. A caller finds out the way it finds out that a
+ * real key is wrong: what it was used for does not verify.
+ *
+ * The substitute is made as the IRTF's draft-irtf-cfrg-rsa-guidance makes its
+ * alternative message: the last @p msg_len bytes of the string derived from
+ * the SHA-256 of @p d and the ciphertext. So wherever
+ * ::gsec_rsa_pkcs1_v15_decrypt gives a message of @p msg_len bytes for a
+ * ciphertext, this gives the same bytes. It depends on the value of @p d, so
+ * two private exponents that are both right for one public key, one reduced
+ * modulo lambda(n) and one modulo phi(n), give different substitutes. Keep
+ * using the @p d the key was stored with.
+ *
+ * ::gsec_rsa_pkcs1_v15_decrypt_fixed differs in that the caller supplies the
+ * substitute, which TLS 1.2 requires.
+ *
+ * @param n Modulus, big-endian. A leading 0x00 is ignored.
+ * @param n_len Length of @p n.
+ * @param e Public exponent, big-endian. Used to check the blinded result.
+ * @param e_len Length of @p e.
+ * @param d Private exponent, big-endian. Same rules as
+ *   ::gsec_rsa_private_pkcs1_v15_sign.
+ * @param d_len Length of @p d.
+ * @param cipher Ciphertext, big-endian.
+ * @param cipher_len Length of @p cipher.
+ * @param msg Output buffer of @p msg_len bytes. May alias @p cipher. Holds a
+ *   result only on ::GSEC_OK. A refused argument leaves it alone, and a
+ *   failure after that, a ciphertext not below the modulus among them, wipes
+ *   it.
+ * @param msg_len The length the message must have, at least 1 and at most
+ *   eleven less than the stripped modulus.
+ * @return ::GSEC_OK, ::GSEC_ERR_INVALID, ::GSEC_ERR_LIMIT, ::GSEC_ERR_IO, or
+ *   ::GSEC_ERR_INTERNAL. ::GSEC_ERR_MISMATCH is a ciphertext that is not the
+ *   modulus length.
+ */
+GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt_implicit(const void * n,
     size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
     const void * cipher, size_t cipher_len, void * msg, size_t msg_len);
 
@@ -666,7 +715,8 @@ GSEC_API GSEC_Result gsec_rsa_public_key_oaep_encrypt(
  * So @p d may have been reduced modulo lambda(n), as RFC 8017 has it, or
  * modulo phi(n). It matters although the operations of a key object do not
  * raise to it: the message ::gsec_rsa_private_key_pkcs1_v15_decrypt gives for
- * a bad padding is made from it. @p p and @p q are not tested for being prime.
+ * a bad padding, and the substitute of
+ * ::gsec_rsa_private_key_pkcs1_v15_decrypt_implicit, are made from it. @p p and @p q are not tested for being prime.
  * The time taken does not depend on the values, except that the lengths of the
  * primes are public and a key that fails a check is refused early.
  *
@@ -810,6 +860,12 @@ GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt(
 
 /** ::gsec_rsa_pkcs1_v15_decrypt_fixed with a key object. */
 GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_len);
+
+/** ::gsec_rsa_pkcs1_v15_decrypt_implicit with a key object. The substitute is
+ * made from the @p d the key object was made with. */
+GSEC_API GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(
     const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
     void * msg, size_t msg_len);
 

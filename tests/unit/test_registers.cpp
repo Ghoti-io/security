@@ -807,6 +807,8 @@ void rsa(void) {
       k, &len);
   CALL(gsec_rsa_private_key_pkcs1_v15_decrypt_fixed, key, pkcs1.data(), k,
       out.data(), 32);
+  CALL(gsec_rsa_private_key_pkcs1_v15_decrypt_implicit, key, pkcs1.data(), k,
+      out.data(), 32);
   CALL(gsec_rsa_private_key_oaep_decrypt, key, h, h, nullptr, 0, oaep.data(), k,
       out.data(), k, &len);
   REFUSE(gsec_rsa_private_key_oaep_decrypt, key, h, h, nullptr, 0, pkcs1.data(),
@@ -820,6 +822,8 @@ void rsa(void) {
   CALL(gsec_rsa_pkcs1_v15_decrypt, n.data(), k, e.data(), e.size(), d.data(),
       d.size(), pkcs1.data(), k, out.data(), k, &len);
   CALL(gsec_rsa_pkcs1_v15_decrypt_fixed, n.data(), k, e.data(), e.size(),
+      d.data(), d.size(), pkcs1.data(), k, out.data(), 32);
+  CALL(gsec_rsa_pkcs1_v15_decrypt_implicit, n.data(), k, e.data(), e.size(),
       d.data(), d.size(), pkcs1.data(), k, out.data(), 32);
   CALL(gsec_rsa_oaep_mgf_decrypt, h, h, n.data(), k, e.data(), e.size(),
       d.data(), d.size(), nullptr, 0, oaep.data(), k, out.data(), k, &len);
@@ -853,6 +857,7 @@ void rsa(void) {
   NULLS(gsec_rsa_private_key_pss_sign_random);
   NULLS(gsec_rsa_private_key_pkcs1_v15_decrypt);
   NULLS(gsec_rsa_private_key_pkcs1_v15_decrypt_fixed);
+  NULLS(gsec_rsa_private_key_pkcs1_v15_decrypt_implicit);
   NULLS(gsec_rsa_private_key_oaep_decrypt);
   NULLS(gsec_rsa_private_pkcs1_v15_sign);
   NULLS(gsec_rsa_private_pss_sign);
@@ -865,6 +870,7 @@ void rsa(void) {
   NULLS(gsec_rsa_private_pss_sign_digest_random);
   NULLS(gsec_rsa_pkcs1_v15_decrypt);
   NULLS(gsec_rsa_pkcs1_v15_decrypt_fixed);
+  NULLS(gsec_rsa_pkcs1_v15_decrypt_implicit);
   NULLS(gsec_rsa_oaep_mgf_decrypt);
   NULLS(gsec_rsa_oaep_decrypt);
 }

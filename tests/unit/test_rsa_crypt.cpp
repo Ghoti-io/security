@@ -12,6 +12,10 @@
 
 #include "test_helpers.h"
 
+#include <ghoti.io/security/hmac.h>
+#include <ghoti.io/security/sha256.h>
+
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -314,6 +318,117 @@ TEST(RsaCrypt, TheFixedLengthFormKeepsOrReplaces) {
   ct.assign(n.end() - 128, n.end());  /* Not below the modulus. */
   EXPECT_EQ(call(128, 48), GSEC_ERR_INVALID);
   EXPECT_EQ(out, kept(48));
+}
+
+/* The alternative message of draft-irtf-cfrg-rsa-guidance section 7, written
+ * again here from its text: k bytes made from d and the ciphertext. */
+std::vector<unsigned char> alternative(const std::vector<unsigned char> & d,
+    const std::vector<unsigned char> & cipher) {
+  const size_t k = cipher.size();
+  std::vector<unsigned char> wide(k, 0);
+  std::copy(d.end() - std::min(d.size(), k), d.end(),
+      wide.end() - std::min(d.size(), k));
+  unsigned char hash[32];
+  unsigned char kdk[32];
+  EXPECT_EQ(gsec_sha256(wide.data(), wide.size(), hash), GSEC_OK);
+  EXPECT_EQ(gsec_hmac(GSEC_HMAC_SHA256, hash, sizeof hash, cipher.data(),
+      cipher.size(), kdk), GSEC_OK);
+  std::vector<unsigned char> out;
+  for (unsigned i = 0; out.size() < k; i++) {
+    std::vector<unsigned char> in = {static_cast<unsigned char>(i >> 8),
+        static_cast<unsigned char>(i), 'm', 'e', 's', 's', 'a', 'g', 'e',
+        static_cast<unsigned char>((k * 8) >> 8),
+        static_cast<unsigned char>(k * 8)};
+    unsigned char block[32];
+    EXPECT_EQ(gsec_hmac(GSEC_HMAC_SHA256, kdk, sizeof kdk, in.data(),
+        in.size(), block), GSEC_OK);
+    out.insert(out.end(), block, block + sizeof block);
+  }
+  out.resize(k);
+  return out;
+}
+
+std::vector<unsigned char> tail(const std::vector<unsigned char> & all,
+    size_t n) {
+  return std::vector<unsigned char>(all.end() - n, all.end());
+}
+
+TEST(RsaCrypt, ImplicitRejectionGivesTheMessageOrTheSubstitute) {
+  auto n = unhex(kN);
+  auto d = unhex(kD);
+  unsigned char e[3] = {0x01, 0x00, 0x01};
+  auto run = [&](const std::vector<unsigned char> & cipher, size_t len) {
+    std::vector<unsigned char> out(len, 0x77);
+    EXPECT_EQ(gsec_rsa_pkcs1_v15_decrypt_implicit(n.data(), n.size(), e,
+        sizeof e, d.data(), d.size(), cipher.data(), cipher.size(), out.data(),
+        out.size()), GSEC_OK);
+    return out;
+  };
+
+  std::vector<unsigned char> secret(32);
+  for (size_t i = 0; i < secret.size(); i++) {
+    secret[i] = static_cast<unsigned char>(i + 1u);
+  }
+  std::vector<unsigned char> ct(128);
+  ASSERT_EQ(gsec_rsa_pkcs1_v15_encrypt(n.data(), n.size(), e, sizeof e,
+      secret.data(), secret.size(), ct.data(), ct.size()), GSEC_OK);
+  EXPECT_EQ(run(ct, 32), secret);
+  /* A good padding around another length gets the substitute. */
+  const auto am = alternative(d, ct);
+  for (size_t len : {1u, 16u, 31u, 33u, 64u, 117u}) {
+    SCOPED_TRACE(len);
+    EXPECT_EQ(run(ct, len), tail(am, len));
+  }
+
+  for (const Implicit & item : kImplicit) {
+    SCOPED_TRACE(item.name);
+    const auto cipher = unhex(item.cipher);
+    const auto want = unhex(item.message);
+    const auto other = alternative(d, cipher);
+    /* At the length OpenSSL answers with, the bytes are OpenSSL's, whether
+     * they are the message or the substitute. */
+    if (!want.empty()) {
+      EXPECT_EQ(run(cipher, want.size()), want);
+    }
+    for (size_t len : {1u, 16u, 32u, 117u}) {
+      SCOPED_TRACE(len);
+      if (item.good && len == want.size()) {
+        continue;
+      }
+      const auto got = run(cipher, len);
+      EXPECT_EQ(got, tail(other, len));
+      EXPECT_EQ(run(cipher, len), got);
+      /* In place. */
+      auto same = cipher;
+      EXPECT_EQ(gsec_rsa_pkcs1_v15_decrypt_implicit(n.data(), n.size(), e,
+          sizeof e, d.data(), d.size(), same.data(), same.size(), same.data(),
+          len), GSEC_OK);
+      same.resize(len);
+      EXPECT_EQ(same, got);
+    }
+  }
+  /* Another ciphertext, another substitute. */
+  auto first = ct;
+  first[100] ^= 1u;
+  auto second = ct;
+  second[100] ^= 2u;
+  EXPECT_NE(run(first, 48), run(second, 48));
+
+  /* What is public is still an error. */
+  std::vector<unsigned char> out(48, 0x77);
+  const std::vector<unsigned char> kept = out;
+  auto call = [&](size_t cipher_len, void * msg, size_t len) {
+    return gsec_rsa_pkcs1_v15_decrypt_implicit(n.data(), n.size(), e, sizeof e,
+        d.data(), d.size(), ct.data(), cipher_len, msg, len);
+  };
+  EXPECT_EQ(call(127, out.data(), 48), GSEC_ERR_MISMATCH);
+  EXPECT_EQ(call(128, out.data(), 0), GSEC_ERR_INVALID);
+  EXPECT_EQ(call(128, out.data(), 118), GSEC_ERR_INVALID);
+  EXPECT_EQ(call(128, nullptr, 48), GSEC_ERR_INVALID);
+  EXPECT_EQ(out, kept);
+  ct.assign(n.end() - 128, n.end());  /* Not below the modulus. */
+  EXPECT_EQ(call(128, out.data(), 48), GSEC_ERR_INVALID);
+  EXPECT_EQ(out, std::vector<unsigned char>(48, 0));
 }
 
 TEST(RsaCrypt, OaepRejectsABadCiphertext) {

@@ -179,6 +179,41 @@ TEST(RsaKey, SignsAndVerifiesWhatTheVectorsSay) {
   }
 }
 
+TEST(RsaKey, ImplicitRejectionBelongsToTheKey) {
+  std::vector<Bytes> seen;
+  std::vector<Bytes> moduli;
+  for (const Key & k : keys()) {
+    SCOPED_TRACE(k.name);
+    Private priv(k);
+    ASSERT_EQ(priv.made, GSEC_OK);
+    /* The ciphertext 1, below every modulus, with no padding behind it. */
+    Bytes cipher(k.n.size(), 0);
+    cipher.back() = 1;
+    Bytes a(32, 0);
+    Bytes b(32, 0);
+    Bytes c(32, 0);
+    ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(priv.key,
+                  cipher.data(), cipher.size(), a.data(), a.size()),
+        GSEC_OK);
+    ASSERT_EQ(gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(priv.key,
+                  cipher.data(), cipher.size(), b.data(), b.size()),
+        GSEC_OK);
+    ASSERT_EQ(gsec_rsa_pkcs1_v15_decrypt_implicit(k.n.data(), k.n.size(),
+                  k.e.data(), k.e.size(), k.d.data(), k.d.size(),
+                  cipher.data(), cipher.size(), c.data(), c.size()),
+        GSEC_OK);
+    EXPECT_EQ(a, b);
+    EXPECT_EQ(a, c);
+    /* A key listed twice is one key. */
+    if (std::find(moduli.begin(), moduli.end(), k.n) == moduli.end()) {
+      EXPECT_EQ(std::find(seen.begin(), seen.end(), a), seen.end());
+      seen.push_back(a);
+      moduli.push_back(k.n);
+    }
+  }
+  EXPECT_GT(seen.size(), 1u);
+}
+
 TEST(RsaKey, DecryptsWhatThePublicKeyEncrypted) {
   for (const Key & k : keys()) {
     SCOPED_TRACE(k.name);

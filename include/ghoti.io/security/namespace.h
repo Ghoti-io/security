@@ -269,6 +269,8 @@
 #define gsec_rsa_pkcs1_v15_decrypt GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_decrypt)
 #define gsec_rsa_pkcs1_v15_decrypt_fixed                                       \
   GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_decrypt_fixed)
+#define gsec_rsa_pkcs1_v15_decrypt_implicit                                    \
+  GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_decrypt_implicit)
 #define gsec_rsa_pkcs1_v15_encrypt GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_encrypt)
 #define gsec_rsa_pkcs1_v15_verify GHOTIIO_SECURITY(gsec_rsa_pkcs1_v15_verify)
 #define gsec_rsa_pkcs1_v15_verify_digest                                       \
@@ -322,6 +324,8 @@
   GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_decrypt)
 #define gsec_rsa_private_key_pkcs1_v15_decrypt_fixed                           \
   GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_decrypt_fixed)
+#define gsec_rsa_private_key_pkcs1_v15_decrypt_implicit                        \
+  GHOTIIO_SECURITY(gsec_rsa_private_key_pkcs1_v15_decrypt_implicit)
 #define gsec_rsa_private_key_oaep_decrypt                                      \
   GHOTIIO_SECURITY(gsec_rsa_private_key_oaep_decrypt)
 #define gsec_scrypt GHOTIIO_SECURITY(gsec_scrypt)

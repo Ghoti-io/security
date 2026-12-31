@@ -30,7 +30,9 @@
  * of its relatives. A bad padding therefore has a message too: one derived
  * from the private exponent and the ciphertext, as the IRTF's
  * draft-irtf-cfrg-rsa-guidance describes, so the same ciphertext always gives
- * the same bytes and nothing but the key tells them from a real message.
+ * the same bytes and nothing but the key tells them from a real message. For a
+ * caller that names the length, the same bytes also stand for a good padding
+ * around a message of another length.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -391,12 +393,28 @@ static GSEC_Result expand(unsigned char * out, size_t n,
 
 #define CANDIDATES 128u
 
+/* The key derivation key of a ciphertext: HMAC, under the hash of d, of the
+ * ciphertext. */
+static GSEC_Result rejection_key(unsigned char kdk[GSEC_SHA256_DIGEST_LEN],
+    size_t k, const bn * exponent, const unsigned char * cipher) {
+  unsigned char d[GSEC_RSA_MODULUS_MAX];
+  unsigned char hash[GSEC_SHA256_DIGEST_LEN];
+  GSEC_Result result;
+
+  bn_to_be(d, k, exponent);
+  result = sha256_body(d, k, hash);
+  gsec_wipe(d, sizeof d);
+  if (result == GSEC_OK) {
+    result = hmac_body(GSEC_HMAC_SHA256, hash, sizeof hash, cipher, k, kdk);
+  }
+  gsec_wipe(hash, sizeof hash);
+  return result;
+}
+
 /* The message a bad padding stands for: k bytes, of which the last *len are
  * it. */
 static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
     const bn * exponent, const unsigned char * cipher) {
-  unsigned char d[GSEC_RSA_MODULUS_MAX];
-  unsigned char hash[GSEC_SHA256_DIGEST_LEN];
   unsigned char kdk[GSEC_SHA256_DIGEST_LEN];
   unsigned char lengths[CANDIDATES * 2u];
   /* A message needs room for the two leading bytes, eight of padding, and
@@ -407,12 +425,7 @@ static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
   size_t i;
   GSEC_Result result;
 
-  bn_to_be(d, k, exponent);
-  result = sha256_body(d, k, hash);
-  gsec_wipe(d, sizeof d);
-  if (result == GSEC_OK) {
-    result = hmac_body(GSEC_HMAC_SHA256, hash, sizeof hash, cipher, k, kdk);
-  }
+  result = rejection_key(kdk, k, exponent, cipher);
   if (result == GSEC_OK) {
     result = expand(lengths, sizeof lengths, kdk, "length", 6);
   }
@@ -435,7 +448,6 @@ static GSEC_Result substitute(unsigned char * out, uint32_t * len, size_t k,
     }
     *len = pick;
   }
-  gsec_wipe(hash, sizeof hash);
   gsec_wipe(kdk, sizeof kdk);
   gsec_wipe(lengths, sizeof lengths);
   return result;
@@ -552,6 +564,53 @@ static GSEC_Result decrypt_fixed(const rsa_private * priv,
     }
   }
   gsec_wipe(em, sizeof em);
+  return result;
+}
+
+/* The message of exactly msg_len bytes, or the last msg_len bytes of the
+ * message a bad padding stands for. Those are what decrypt_pkcs1 gives when the
+ * length it draws is msg_len, so the two agree wherever they can. Both are made
+ * and both are read whatever the padding is. */
+static GSEC_Result decrypt_implicit(const rsa_private * priv,
+    const void * cipher, void * msg, size_t msg_len) {
+  unsigned char em[GSEC_RSA_MODULUS_MAX];
+  unsigned char other[GSEC_RSA_MODULUS_MAX];
+  unsigned char kdk[GSEC_SHA256_DIGEST_LEN];
+  const volatile unsigned char * secret = em;
+  const volatile unsigned char * stand_in = other;
+  unsigned char * out = (unsigned char *)msg;
+  size_t k = priv->pub->k;
+  size_t i;
+  uint32_t ok = 0;
+  uint32_t start = 0;
+  uint32_t mask;
+  GSEC_Result result;
+
+  if (!pkcs1_room(k) || msg_len > k - 11u) {
+    return GSEC_ERR_INVALID;
+  }
+  /* Both read the ciphertext before msg, which may be it, is written. */
+  result = rejection_key(kdk, k, priv->d, (const unsigned char *)cipher);
+  if (result == GSEC_OK) {
+    result = expand(other, k, kdk, "message", 7);
+  }
+  if (result == GSEC_OK) {
+    result = open_pkcs1(em, &ok, &start, priv, cipher);
+  }
+  if (result == GSEC_OK) {
+    ok &= eq_u32(start, (uint32_t)(k - msg_len));
+    mask = gsec_mask32(ok);
+    for (i = 0; i < msg_len; i++) {
+      size_t at = k - msg_len + i;
+
+      out[i] = (unsigned char)((secret[at] & mask) | (stand_in[at] & ~mask));
+    }
+  } else {
+    gsec_wipe(msg, msg_len);
+  }
+  gsec_wipe(em, sizeof em);
+  gsec_wipe(other, sizeof other);
+  gsec_wipe(kdk, sizeof kdk);
   return result;
 }
 
@@ -711,6 +770,90 @@ GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(
     void * msg, size_t msg_len) {
   return registers_clear_then(
       rsa_private_key_pkcs1_v15_decrypt_fixed_body_private(
+          key, cipher, cipher_len, msg, msg_len));
+}
+
+RSA_BODY static GSEC_Result one_shot_implicit_decrypt(const void * n,
+    size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
+  rsa_public pub;
+  bn exponent;
+  rsa_private priv = {&pub, &exponent, NULL};
+  size_t unused = 0;
+  GSEC_Result result;
+
+  if (msg_len == 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = open_private(&pub, &exponent, n, n_len, e, e_len, d, d_len, cipher,
+      cipher_len, msg, &unused);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  result = decrypt_implicit(&priv, cipher, msg, msg_len);
+  gsec_wipe(&exponent, sizeof exponent);
+  return result;
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result rsa_pkcs1_v15_decrypt_implicit_body(
+    const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
+    size_t d_len, const void * cipher, size_t cipher_len, void * msg,
+    size_t msg_len) {
+  GSEC_Result result = one_shot_implicit_decrypt(n, n_len, e, e_len, d, d_len,
+      cipher, cipher_len, msg, msg_len);
+
+  rsa_burn();
+  return result;
+}
+
+GSEC_ON_PRIVATE_STACK(rsa_pkcs1_v15_decrypt_implicit_body, const void *, n,
+    size_t, n_len, const void *, e, size_t, e_len, const void *, d, size_t,
+    d_len, const void *, cipher, size_t, cipher_len, void *, msg, size_t,
+    msg_len)
+
+GSEC_Result gsec_rsa_pkcs1_v15_decrypt_implicit(const void * n, size_t n_len,
+    const void * e, size_t e_len, const void * d, size_t d_len,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
+  return registers_clear_then(rsa_pkcs1_v15_decrypt_implicit_body_private(
+      n, n_len, e, e_len, d, d_len, cipher, cipher_len, msg, msg_len));
+}
+
+RSA_BODY static GSEC_Result key_implicit_decrypt(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_len) {
+  rsa_private priv;
+  size_t unused = 0;
+  GSEC_Result result;
+
+  if (msg_len == 0) {
+    return GSEC_ERR_INVALID;
+  }
+  result = key_private(key, &priv, cipher, cipher_len, msg, &unused);
+  if (result != GSEC_OK) {
+    return result;
+  }
+  return decrypt_implicit(&priv, cipher, msg, msg_len);
+}
+
+GSEC_OUT_OF_LINE static GSEC_Result
+rsa_private_key_pkcs1_v15_decrypt_implicit_body(const GSEC_RsaPrivateKey * key,
+    const void * cipher, size_t cipher_len, void * msg, size_t msg_len) {
+  GSEC_Result result = key_implicit_decrypt(key, cipher, cipher_len, msg,
+      msg_len);
+
+  rsa_burn();
+  return result;
+}
+
+GSEC_ON_PRIVATE_STACK(rsa_private_key_pkcs1_v15_decrypt_implicit_body,
+    const GSEC_RsaPrivateKey *, key, const void *, cipher, size_t, cipher_len,
+    void *, msg, size_t, msg_len)
+
+GSEC_Result gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(
+    const GSEC_RsaPrivateKey * key, const void * cipher, size_t cipher_len,
+    void * msg, size_t msg_len) {
+  return registers_clear_then(
+      rsa_private_key_pkcs1_v15_decrypt_implicit_body_private(
           key, cipher, cipher_len, msg, msg_len));
 }
 

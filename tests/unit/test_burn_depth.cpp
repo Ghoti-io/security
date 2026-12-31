@@ -481,6 +481,9 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
   measure(stack, p + "key decrypt_fixed", [&]() {
     return gsec_rsa_private_key_pkcs1_v15_decrypt_fixed(key, pkcs1.data(),
         pkcs1.size(), out.data(), 32); });
+  measure(stack, p + "key decrypt_implicit", [&]() {
+    return gsec_rsa_private_key_pkcs1_v15_decrypt_implicit(key, pkcs1.data(),
+        pkcs1.size(), out.data(), 32); });
   measure(stack, p + "key oaep", [&]() {
     return gsec_rsa_private_key_oaep_decrypt(key, h, h, nullptr, 0,
         oaep.data(), oaep.size(), out.data(), out.size(), &len); });
@@ -501,6 +504,10 @@ void rsa(gsectest::ScanStack & stack, const std::string & key_name) {
         &len); });
   measure(stack, p + "decrypt_fixed", [&]() {
     return gsec_rsa_pkcs1_v15_decrypt_fixed(n.data(), n.size(), e.data(),
+        e.size(), d.data(), d.size(), pkcs1.data(), pkcs1.size(), out.data(),
+        32); });
+  measure(stack, p + "decrypt_implicit", [&]() {
+    return gsec_rsa_pkcs1_v15_decrypt_implicit(n.data(), n.size(), e.data(),
         e.size(), d.data(), d.size(), pkcs1.data(), pkcs1.size(), out.data(),
         32); });
   measure(stack, p + "oaep", [&]() {
