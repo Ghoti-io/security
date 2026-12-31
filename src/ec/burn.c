@@ -71,7 +71,10 @@
 #elif defined(__arm__)
 #define BRAINPOOL_BURN_BYTES 16384u
 #elif defined(__s390x__)
-#define BRAINPOOL_BURN_BYTES 23552u
+/* brainpoolP512r1 used 31 KB under GCC -O3, the rest far less. */
+#define BRAINPOOL_BURN_BYTES 34816u
+#elif defined(__sparc__) && defined(__arch64__)
+#define BRAINPOOL_BURN_BYTES 35840u
 #elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define BRAINPOOL_BURN_BYTES 18432u
 #elif defined(__powerpc__)
@@ -86,10 +89,17 @@
 #elif defined(__arm__)
 #define CURVE448_BURN_BYTES 16384u
 #elif defined(__s390x__)
-#define CURVE448_BURN_BYTES 23552u
+/* X448 used 27 KB under GCC -O3. */
+#define CURVE448_BURN_BYTES 29696u
+#elif defined(__sparc__) && defined(__arch64__)
+#define CURVE448_BURN_BYTES 26624u
 #elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define CURVE448_BURN_BYTES 18432u
 #elif defined(__powerpc__)
+/* An Ed448 signature used 19 KB without optimization. */
+#define CURVE448_BURN_BYTES 21504u
+#elif defined(__aarch64__)
+/* X448 used 14 KB without optimization, which leaves 14336 no margin. */
 #define CURVE448_BURN_BYTES 18432u
 #else
 #define CURVE448_BURN_BYTES 14336u
