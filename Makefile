@@ -288,7 +288,7 @@ TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harde
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
 	check-registers check-registers-asm check-stack-clear \
-	check-private-stack
+	check-private-stack check-static-wipe
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -1235,6 +1235,39 @@ ifeq ($(OS_NAME), Linux)
 	done
 else
 	@printf 'check-private-stack: skipped (Linux only)\n'
+endif
+
+# A program that only wipes a buffer takes in no fiber code: cutil's fiber
+# object lacks the mark that lets an executable enforce a shadow stack. The
+# second program is the control, which calls the one and must be seen to have
+# them. Without --whole-archive, as a program links.
+check-static-wipe: $(APP_DIR)/$(STATIC_TARGET) ## Fail if linking gsec_wipe statically takes in the private stacks
+ifeq ($(OS_NAME), Linux)
+	@mkdir -p $(BUILD_DIR)/static-wipe
+	@for name in wipe prepare; do \
+		case $$name in \
+			wipe) call='unsigned char b[4]; return (int)gsec_wipe(b, sizeof b);';; \
+			prepare) call='return (int)gsec_private_stack_prepare();';; \
+		esac; \
+		printf '#include <ghoti.io/security/secret.h>\nint main(void) { %s }\n' "$$call" \
+			> $(BUILD_DIR)/static-wipe/$$name.c; \
+		$(CC) $(CFLAGS) $(INCLUDE) -o $(BUILD_DIR)/static-wipe/$$name \
+			$(BUILD_DIR)/static-wipe/$$name.c $(LDFLAGS) \
+			$(APP_DIR)/$(STATIC_TARGET) $(CUTIL_LIBS) || exit 1; \
+		nm $(BUILD_DIR)/static-wipe/$$name > $(BUILD_DIR)/static-wipe/$$name.nm || exit 1; \
+	done; \
+	if ! grep -q 'gcu_fiber' $(BUILD_DIR)/static-wipe/prepare.nm \
+			&& grep -q 'private_stack_run' $(BUILD_DIR)/static-wipe/prepare.nm; then \
+		printf 'check-static-wipe: there are no private stacks here\n'; exit 0; \
+	fi; \
+	grep -q 'gcu_fiber' $(BUILD_DIR)/static-wipe/prepare.nm \
+		|| { printf 'check-static-wipe: the control shows no fiber\n' >&2; exit 1; }; \
+	if grep -E 'gcu_fiber|private_stack' $(BUILD_DIR)/static-wipe/wipe.nm >&2; then \
+		printf 'check-static-wipe: a program that only calls gsec_wipe links the above\n' >&2; exit 1; \
+	fi; \
+	printf 'check-static-wipe: gsec_wipe takes in no fiber\n'
+else
+	@printf 'check-static-wipe: skipped (Linux only)\n'
 endif
 
 check-stack-clear: ## Fail if the symmetric stack scan passes a library that clears nothing

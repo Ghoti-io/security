@@ -242,6 +242,7 @@
 #define registers_clear GHOTIIO_SECURITY(registers_clear)
 #define registers_clear_then GHOTIIO_SECURITY(registers_clear_then)
 #define registers_clear_windows GHOTIIO_SECURITY(registers_clear_windows)
+#define private_stack_close GHOTIIO_SECURITY(private_stack_close)
 #define private_stack_in_place GHOTIIO_SECURITY(private_stack_in_place)
 #define private_stack_prepare GHOTIIO_SECURITY(private_stack_prepare)
 #define private_stack_ranges GHOTIIO_SECURITY(private_stack_ranges)

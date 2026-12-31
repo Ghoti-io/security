@@ -330,9 +330,9 @@ whatever the call was doing, and its handler goes on down from there, so no
 depth chosen in advance is sure to cover it, and on an alternate signal stack
 nothing clears it at all. Measured on an arm64 host, with one signal at a random
 moment in each of 1,440 P-256 signatures and a handler on an alternate stack,
-103 of them left pieces of the secrets there, the private scalar and the nonce
-among them, after the clears and the register clear. With the private stacks,
-none did.
+about one in fifteen left pieces of the secrets there (91 and 103 in two runs),
+the private scalar and the nonce among them, after the clears and the register
+clear. With the private stacks, none did.
 
 So the private-key operations run on a stack of the library's own
 (`src/core/private_stack.c`): ECDSA, Ed25519, ECDH and X25519, with their key
@@ -344,6 +344,9 @@ the caller's stack, with their clears.
 
 Each thread has one stack of 128 KiB, a guard page below it, made by its first
 such call (or `gsec_private_stack_prepare`) and freed when the thread ends.
+A program that calls none of these links none of the private stacks, nor
+cutil's fibers, from the static archive; one that only verifies with a curve or
+with RSA still does, since verification is in the same object as signing.
 The operation runs 2 KiB below the loop that waits at the top. When it
 returns, the library blocks every signal, clears the registers, switches back,
 and from the caller's stack zeroes the private one from the lowest word that
@@ -354,14 +357,23 @@ variable, saves registers in a frame some kilobytes deep. Since a stack is zero
 between calls, the lowest nonzero word is the high-water mark, whatever wrote
 it. The switch is cutil's fiber.
 
+The 2 KiB are there for the wipe: the frames the fiber is suspended in while
+the caller wipes it lie in the upper half, which is left alone, and everything
+the operation wrote lies below them.
+
 Signals:
 
 - A handler with no alternate stack of its own runs on the private stack, and
   what it leaves is zeroed with the rest. It has what the operation has not
   used of 128 KiB.
 - A thread with an alternate signal stack has the library's substituted for
-  the call, at least as large as the program's and no smaller than 64 KiB, and
-  zeroed afterwards. The program's is put back as it was.
+  the call, at least as large as the program's and no smaller than 64 KiB,
+  with the program's `SS_AUTODISARM` if it has it. The program's is put back as
+  it was. The library's is zeroed if a signal was taken on it: the kernel
+  starts at the top, so the library reads the top 16 KiB, and reads the rest,
+  which is as large as the program's stack, only if they are not all zero. A
+  signal during a call therefore costs, on top of its handler, the time to read
+  a stack of that size.
 - A call made while on the alternate stack stays on it: switching away would
   let the kernel start the next handler at the top of that stack, over the
   frames of the one that is running.
@@ -370,11 +382,39 @@ Signals:
 - A handler must not leave a call by `longjmp` or by throwing. If one does,
   the thread's later calls run on the caller's stack, its alternate signal
   stack is still the library's, and nothing is wiped.
+- A handler should not call `pthread_exit` during a call either. When one does,
+  the thread's destructor puts back the program's alternate stack and wipes and
+  unmaps the library's stacks, and the small record cutil keeps for the fiber
+  stays allocated. With a C library that runs destructors without unwinding
+  first, as musl does, they run on the private stack, which then stays mapped
+  and unwiped.
 
 Cancellation is disabled for the length of a call, since unwinding cannot pass
 the first frame of a private stack. A debugger or `backtrace` sees the frames
-of the call and stops there. An allocator callback runs on the private stack;
-it may switch fibers if it switches back, and must not unwind.
+of the call and stops there. No call takes a callback, but a `malloc` of the
+program's runs on the private stack if the library calls it there; it must not
+unwind, and if it yields a cutil fiber to reach a scheduler of its own it is
+resumed at once.
+
+`gsec_private_stack_disable` turns the private stacks off for the rest of the
+process, for a program that cannot have a library switch stacks under it. After
+it, private-key calls run on the caller's stack with the fixed clears, and the
+library makes none of the system calls above. A program needs it, or a build
+with `GSEC_NO_PRIVATE_STACK`, when:
+
+- a collector, a profiler or a crash reporter signals threads and expects each
+  stack pointer to lie in the stack the thread was made with;
+- a system call filter does not allow `sigaltstack`, `rt_sigprocmask`, `mmap`,
+  `mprotect` or `munmap` in a thread that signs;
+- a thread's first private-key call can be made in a signal handler, and the
+  program cannot call `gsec_private_stack_prepare` on that thread beforehand.
+  That first call allocates memory, maps a stack and registers a thread
+  destructor, none of which is safe there.
+
+Two smaller cases leave a thread's stack mapped, zero, until the process ends:
+`dlclose` of the library while other threads that used it are alive, and a
+thread destructor of the program's that makes its first private-key call, or
+one after the library's destructor, in the last round of destructors.
 
 A call that cannot get a stack runs on the caller's and clears as before. It
 does not fail: what it leaves is what every call left before there were
@@ -398,7 +438,8 @@ figures in the tables above still hold everywhere, because a call that falls
 back runs on the caller's stack.
 
 Cost. A call pays for two switches, the signal mask, the question whether
-there is an alternate stack, and reading 128 KiB to find how far it wrote.
+there is an alternate stack, reading 128 KiB to find how far it wrote, and,
+where there is an alternate stack, reading the top 16 KiB of the library's.
 Measured with GCC 16 as the fastest of repeated runs, that is about 3 us on an
 x86-64 host and 13 us on an arm64 one: a P-256 signature goes from 59 to
 62 us and from 216 to 229 us, an ML-KEM-768 decapsulation from 80 to 85 us and
@@ -410,13 +451,16 @@ the room.
 
 Limits. The copy a debugger, a tracer or the kernel takes of a running call is
 out of reach. A fiber switch does not move a CET shadow stack, so a process
-that enforces one cannot use fibers, and linking cutil's statically leaves the
-executable without the mark that asks for one. Under AddressSanitizer with
+that enforces one cannot use fibers, and an executable that links cutil's fiber
+object statically, which one that signs with this library's static archive and
+cutil's does, is left without the mark that asks for one. Under AddressSanitizer with
 use-after-return detection, locals are not on the stack at all.
 
 `make test` requires every private-key function to run on a private stack and
 leave it zero, and a marker a handler left during a call to be gone, with the
-same call on the caller's stack as the control. `make check-private-stack`
+same call on the caller's stack as the control. `make check-static-wipe`
+links a program that only calls `gsec_wipe` with the archive and requires it to
+hold no fiber. `make check-private-stack`
 builds the library without the wipe, and without the substitute alternate
 stack, and requires those tests to fail. The tests of the fixed clears run
 with the private stacks switched off.

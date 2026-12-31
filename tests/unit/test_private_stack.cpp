@@ -73,8 +73,10 @@ extern "C" {
 #endif
 #endif
 
+#include <dlfcn.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -97,6 +99,151 @@ void (*g_in_call)() = nullptr;
 }  // namespace
 
 #if defined(__linux__)
+/* A test's way into a call: the library comes from the static archive and
+ * cutil from its shared library, so these definitions are the ones called.
+ * Each passes on to the real one. */
+#define GSEC_NAME_OF_(x) #x
+#define GSEC_NAME_OF(x) GSEC_NAME_OF_(x)
+
+namespace {
+int g_fibers_made = 0;
+int g_fibers_destroyed = 0;
+void (*g_in_destroy)() = nullptr;
+
+template <class F> F next(const char * name) {
+  return reinterpret_cast<F>(dlsym(RTLD_NEXT, name));
+}
+}  // namespace
+
+extern "C" GCU_Fiber_Result gcu_fiber_create(GCU_Fiber ** out,
+    GCU_Fiber_Entry entry, void * arg, size_t stack_size,
+    const GCU_Allocator * allocator) {
+  __atomic_add_fetch(&g_fibers_made, 1, __ATOMIC_RELAXED);
+  return next<decltype(&gcu_fiber_create)>(GSEC_NAME_OF(gcu_fiber_create))(
+      out, entry, arg, stack_size, allocator);
+}
+
+extern "C" GCU_Fiber_Result gcu_fiber_destroy(GCU_Fiber * fiber) {
+  __atomic_add_fetch(&g_fibers_destroyed, 1, __ATOMIC_RELAXED);
+  if (g_in_destroy != nullptr) {
+    void (*then)() = g_in_destroy;
+    g_in_destroy = nullptr;
+    then();
+  }
+  return next<decltype(&gcu_fiber_destroy)>(GSEC_NAME_OF(gcu_fiber_destroy))(
+      fiber);
+}
+
+/* The sanitizers have their own definitions of the signal calls, and run code
+ * of theirs between the library's and these. */
+#if !defined(GSEC_UNDER_ASAN) && !defined(GSEC_UNDER_TSAN)
+#define GSEC_INTERPOSE 1
+
+#if defined(__x86_64__)
+#define GSEC_VECTORS 1
+#define GSEC_EACH_XMM(M)                                                      \
+  M(0) M(1) M(2) M(3) M(4) M(5) M(6) M(7) M(8) M(9) M(10) M(11) M(12) M(13)   \
+  M(14) M(15)
+#elif defined(__aarch64__)
+#define GSEC_VECTORS 1
+#endif
+
+namespace {
+/* Where the next call of each is to raise SIGUSR1, or read the vector
+ * registers: set by a test, and cleared when done. */
+volatile sig_atomic_t g_raise_at_yield = 0;
+volatile sig_atomic_t g_read_at_yield = 0;
+volatile sig_atomic_t g_read_at_restore = 0;
+const void * volatile g_raise_at_alt = nullptr;
+
+#if defined(GSEC_VECTORS)
+/* v8 to v15 keep their low halves across a call on arm64, so only the
+ * registers a callee may destroy are read and filled. */
+#if defined(__x86_64__)
+unsigned char g_vectors[16 * 16];
+#else
+unsigned char g_vectors[24 * 16];
+#endif
+
+__attribute__((always_inline)) inline void read_vectors() {
+#if defined(__x86_64__)
+#define GSEC_STORE(n) "movdqu %%xmm" #n ", " #n "*16(%0)\n\t"
+  __asm__ __volatile__(GSEC_EACH_XMM(GSEC_STORE)::"r"(g_vectors) : "memory");
+#else
+  __asm__ __volatile__("stp q0, q1, [%0, #0]\n\t"
+                       "stp q2, q3, [%0, #32]\n\t"
+                       "stp q4, q5, [%0, #64]\n\t"
+                       "stp q6, q7, [%0, #96]\n\t"
+                       "stp q16, q17, [%0, #128]\n\t"
+                       "stp q18, q19, [%0, #160]\n\t"
+                       "stp q20, q21, [%0, #192]\n\t"
+                       "stp q22, q23, [%0, #224]\n\t"
+                       "stp q24, q25, [%0, #256]\n\t"
+                       "stp q26, q27, [%0, #288]\n\t"
+                       "stp q28, q29, [%0, #320]\n\t"
+                       "stp q30, q31, [%0, #352]" ::"r"(g_vectors)
+                       : "memory");
+#endif
+}
+
+__attribute__((noinline)) void fill_vectors() {
+#if defined(__x86_64__)
+#define GSEC_SET(n) "pcmpeqd %%xmm" #n ", %%xmm" #n "\n\t"
+  __asm__ __volatile__(GSEC_EACH_XMM(GSEC_SET)::
+                           : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5",
+      "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13",
+      "xmm14", "xmm15");
+#else
+#define GSEC_SET(n) "movi v" #n ".16b, #0xff\n\t"
+  __asm__ __volatile__(GSEC_SET(0) GSEC_SET(1) GSEC_SET(2) GSEC_SET(3)
+          GSEC_SET(4) GSEC_SET(5) GSEC_SET(6) GSEC_SET(7) GSEC_SET(16)
+              GSEC_SET(17) GSEC_SET(18) GSEC_SET(19) GSEC_SET(20) GSEC_SET(21)
+                  GSEC_SET(22) GSEC_SET(23) GSEC_SET(24) GSEC_SET(25)
+                      GSEC_SET(26) GSEC_SET(27) GSEC_SET(28) GSEC_SET(29)
+                          GSEC_SET(30) GSEC_SET(31)::
+                              : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+      "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25",
+      "v26", "v27", "v28", "v29", "v30", "v31");
+#endif
+}
+#else
+inline void read_vectors() {
+}
+#endif
+}  // namespace
+
+extern "C" GCU_Fiber_Result gcu_fiber_yield(void) {
+  if (g_read_at_yield) {
+    read_vectors();
+    g_read_at_yield = 0;
+  }
+  if (g_raise_at_yield) {
+    g_raise_at_yield = 0;
+    raise(SIGUSR1);
+  }
+  return next<decltype(&gcu_fiber_yield)>(GSEC_NAME_OF(gcu_fiber_yield))();
+}
+
+extern "C" int pthread_sigmask(
+    int how, const sigset_t * set, sigset_t * old) noexcept {
+  if (g_read_at_restore && how == SIG_SETMASK) {
+    read_vectors();
+    g_read_at_restore = 0;
+  }
+  return next<int (*)(int, const sigset_t *, sigset_t *)>("pthread_sigmask")(
+      how, set, old);
+}
+
+extern "C" int sigaltstack(const stack_t * now, stack_t * old) noexcept {
+  if (now != nullptr && g_raise_at_alt != nullptr &&
+      now->ss_sp == g_raise_at_alt) {
+    g_raise_at_alt = nullptr;
+    raise(SIGUSR1);
+  }
+  return next<int (*)(const stack_t *, stack_t *)>("sigaltstack")(now, old);
+}
+#endif
+
 /* The library is linked in from the static archive, so this is the getrandom
  * it calls. */
 extern "C" ssize_t getrandom(void * buf, size_t n, unsigned flags) {
@@ -110,19 +257,6 @@ extern "C" ssize_t getrandom(void * buf, size_t n, unsigned flags) {
 #endif
 
 namespace {
-
-/* The frames at the top of a private stack are those of the loop that waits
- * there, and of its calls into the C library after the wipe; the operation
- * starts 2 KiB further down than they reach. On SPARC V9 the register clear
- * also takes thirty-one windows of frames there. */
-#if defined(__sparc__) && defined(__arch64__)
-constexpr size_t kTopKept = 8192;
-#elif defined(GSEC_UNDER_ASAN) || defined(GSEC_UNDER_TSAN)
-/* A sanitizer's interceptors of those calls take larger frames. */
-constexpr size_t kTopKept = 8192;
-#else
-constexpr size_t kTopKept = 2048;
-#endif
 
 /* The tests below read stacks that nothing is running on, which is out of
  * bounds to memcheck and, where a frame was left poisoned, to
@@ -152,10 +286,13 @@ __attribute__((no_sanitize_address)) size_t nonzero(const unsigned char * from, 
   const unsigned char * alt = nullptr;
   size_t stack_size = 0;
   size_t alt_size = 0;
-  if (!private_stack_ranges(&stack, &stack_size, &alt, &alt_size)) {
+  if (!private_stack_ranges(&stack, &stack_size, &alt, &alt_size) ||
+      stack == nullptr) {
     return ::testing::AssertionFailure() << "no private stack";
   }
-  const size_t left = nonzero(stack, stack_size - kTopKept);
+  /* The whole of what the library says it wipes: nothing runs on the stack
+   * after the wipe. */
+  const size_t left = nonzero(stack, stack_size);
   if (left != 0) {
     return ::testing::AssertionFailure()
         << left << " bytes left on the private stack";
@@ -247,14 +384,22 @@ struct Handler {
 struct AltStack {
   Bytes mem;
   stack_t before;
-  explicit AltStack(size_t n) : mem(n, 0) {
+  bool ok;
+  explicit AltStack(size_t n, int flags = 0) : mem(n, 0) {
     stack_t mine;
     std::memset(&mine, 0, sizeof mine);
     mine.ss_sp = mem.data();
     mine.ss_size = mem.size();
-    EXPECT_EQ(sigaltstack(&mine, &before), 0);
+    mine.ss_flags = flags;
+    ok = sigaltstack(&mine, &before) == 0;
+    if (flags == 0) {
+      EXPECT_TRUE(ok);
+    }
   }
   ~AltStack() {
+    if (!ok) {
+      return;
+    }
     stack_t off = before;
     if ((off.ss_flags & SS_DISABLE) != 0) {
       off.ss_flags = SS_DISABLE;
@@ -944,6 +1089,354 @@ TEST(PrivateStack, ACallFromAProgramsOwnFiberUsesIt) {
   EXPECT_EQ(gcu_fiber_destroy(fiber), GCU_FIBER_OK);
 }
 
+/* What the operation runs in is below what the wipe leaves alone. */
+namespace {
+uintptr_t g_probe_frame = 0;
+GSEC_Result probe(void *) {
+  g_probe_frame = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+  return GSEC_OK;
+}
+}  // namespace
+
+TEST(PrivateStack, AnOperationRunsWhollyInWhatIsWiped) {
+  NEEDS_PRIVATE_STACK();
+  ASSERT_EQ(private_stack_run(probe, nullptr), GSEC_OK);
+  const unsigned char * stack;
+  const unsigned char * alt;
+  size_t stack_size;
+  size_t alt_size;
+  ASSERT_TRUE(private_stack_ranges(&stack, &stack_size, &alt, &alt_size));
+  EXPECT_GT(g_probe_frame, reinterpret_cast<uintptr_t>(stack));
+  EXPECT_LE(g_probe_frame, reinterpret_cast<uintptr_t>(stack) + stack_size)
+      << "the operation's first frame is above the wiped part";
+}
+
+TEST(PrivateStack, PrepareReservesTheAlternateStackToo) {
+  pthread_t t;
+  ASSERT_EQ(pthread_create(&t, nullptr, [](void *) -> void * {
+    const AltStack app(256 * 1024);
+    const unsigned char * stack;
+    const unsigned char * alt = nullptr;
+    size_t stack_size;
+    size_t alt_size = 0;
+    EXPECT_EQ(gsec_private_stack_prepare(), GSEC_OK);
+    EXPECT_TRUE(private_stack_ranges(&stack, &stack_size, &alt, &alt_size));
+    EXPECT_NE(alt, nullptr);
+    EXPECT_GE(alt_size, size_t(256 * 1024));
+    return nullptr;
+  }, nullptr), 0);
+  ASSERT_EQ(pthread_join(t, nullptr), 0);
+}
+
+#if defined(__linux__)
+namespace {
+#if !defined(SS_AUTODISARM)
+#define SS_AUTODISARM (1U << 31)
+#endif
+stack_t g_during;
+void look_at_alt_stack() {
+  sigaltstack(nullptr, &g_during);
+}
+/* Whether the page holding p has memory behind it. */
+bool resident(const unsigned char * p) {
+  const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  unsigned char in = 0;
+  const uintptr_t at = reinterpret_cast<uintptr_t>(p) & ~(page - 1);
+  EXPECT_EQ(mincore(reinterpret_cast<void *>(at), page, &in), 0);
+  return (in & 1) != 0;
+}
+}  // namespace
+
+TEST(PrivateStack, TheSubstituteKeepsAutodisarm) {
+  NEEDS_PRIVATE_STACK();
+  const AltStack app(128 * 1024, static_cast<int>(SS_AUTODISARM));
+  if (!app.ok) {
+    GTEST_SKIP() << "no SS_AUTODISARM here";
+  }
+  std::memset(&g_during, 0, sizeof g_during);
+  g_in_call = look_at_alt_stack;
+  ASSERT_EQ(keygen(), GSEC_OK);
+  EXPECT_NE(g_during.ss_sp, static_cast<const void *>(app.mem.data()));
+  EXPECT_NE(static_cast<unsigned>(g_during.ss_flags) & SS_AUTODISARM, 0u);
+}
+
+/* A large alternate stack costs a call nothing until a signal is taken. */
+TEST(PrivateStack, AnAlternateStackNothingRanOnIsNotReadThrough) {
+  if (std::getenv("GSEC_TEST_SLOW_TOOL") != nullptr) {
+    GTEST_SKIP() << "Valgrind has its own idea of what is in memory";
+  }
+  pthread_t t;
+  ASSERT_EQ(pthread_create(&t, nullptr, [](void *) -> void * {
+    const AltStack app(32 * 1024 * 1024);
+    const unsigned char * stack;
+    const unsigned char * alt = nullptr;
+    size_t stack_size;
+    size_t alt_size = 0;
+    EXPECT_TRUE(signs_correctly());
+    EXPECT_TRUE(private_stack_ranges(&stack, &stack_size, &alt, &alt_size));
+    if (alt == nullptr) {
+      ADD_FAILURE() << "no substitute stack";
+      return nullptr;
+    }
+    EXPECT_FALSE(resident(alt + alt_size / 2));
+    /* The control, and a signal taken is still wiped after. */
+    const Handler handler(deep_handler, SA_ONSTACK);
+    g_in_call = raise_usr1;
+    EXPECT_EQ(keygen(), GSEC_OK);
+    EXPECT_NE(g_handler_at, 0u);
+    EXPECT_TRUE(resident(alt + alt_size / 2));
+    EXPECT_TRUE(stacks_are_clean());
+    return nullptr;
+  }, nullptr), 0);
+  ASSERT_EQ(pthread_join(t, nullptr), 0);
+}
+#endif
+
+#if defined(GSEC_INTERPOSE)
+namespace {
+volatile sig_atomic_t g_wiped_when_delivered = 0;
+void note_whether_wiped(int) {
+  g_wiped_when_delivered = stacks_are_clean() ? 1 : -1;
+}
+}  // namespace
+
+/* A signal raised between the operation and the end of the wipe is taken after
+ * it: a handler run before would save registers that the wipe holds. */
+TEST(PrivateStack, ASignalDuringTheWipeWaitsForIt) {
+  NEEDS_PRIVATE_STACK();
+  const Handler handler(note_whether_wiped, 0);
+  g_wiped_when_delivered = 0;
+  g_raise_at_yield = 1;
+  ASSERT_EQ(keygen(), GSEC_OK);
+  EXPECT_EQ(g_wiped_when_delivered, 1) << "raised as the fiber switched away";
+
+  /* As the program's alternate stack is put back, before either wipe. */
+  const AltStack app(128 * 1024);
+  g_wiped_when_delivered = 0;
+  g_raise_at_alt = app.mem.data();
+  ASSERT_EQ(keygen(), GSEC_OK);
+  g_raise_at_alt = nullptr;
+  EXPECT_EQ(g_wiped_when_delivered, 1) << "raised before the wipes";
+}
+
+#if defined(GSEC_VECTORS)
+namespace {
+bool vectors_are_zero() {
+  for (const unsigned char byte : g_vectors) {
+    if (byte != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+/* What the operation and the wipe left in the registers is gone before
+ * anything could save it: before the switch back, and before the mask that
+ * holds signals off is lifted. */
+TEST(PrivateStack, TheRegistersAreClearedBeforeAnythingCanSaveThem) {
+  NEEDS_PRIVATE_STACK();
+  unsigned char scalar[GSEC_ECDSA_P256_LEN];
+  unsigned char pub[GSEC_ECDSA_P256_PUBLIC_LEN];
+
+  /* The control: the reading sees what is there. */
+  fill_vectors();
+  read_vectors();
+  ASSERT_FALSE(vectors_are_zero());
+
+  std::memset(g_vectors, 0x5a, sizeof g_vectors);
+  g_in_call = fill_vectors;
+  g_read_at_yield = 1;
+  ASSERT_EQ(gsec_ecdsa_p256_keygen(scalar, pub), GSEC_OK);
+  EXPECT_TRUE(vectors_are_zero()) << "as the fiber switched away";
+
+  std::memset(g_vectors, 0x5a, sizeof g_vectors);
+  g_in_call = fill_vectors;
+  g_read_at_restore = 1;
+  ASSERT_EQ(gsec_ecdsa_p256_keygen(scalar, pub), GSEC_OK);
+  EXPECT_TRUE(vectors_are_zero()) << "as the signal mask was restored";
+}
+#endif
+#endif /* GSEC_INTERPOSE */
+
+#if defined(__linux__) && !defined(GSEC_UNDER_ASAN) && !defined(GSEC_UNDER_TSAN)
+/* A handler that ends its thread in the middle of a call leaves a fiber that
+ * cutil will not destroy. The library unmaps its stacks all the same, and puts
+ * the program's alternate stack back. */
+namespace {
+pthread_key_t g_after_key;
+unsigned char g_exit_alt[64 * 1024];
+int g_alt_was_back = 0;
+void after_the_library(void *) {
+  stack_t now;
+  g_alt_was_back += sigaltstack(nullptr, &now) == 0 &&
+      now.ss_sp == static_cast<void *>(g_exit_alt);
+}
+void exit_the_thread(int) {
+  pthread_exit(nullptr);
+}
+void * end_in_a_call(void * with_alt) {
+  if (with_alt != nullptr) {
+    stack_t mine;
+    std::memset(&mine, 0, sizeof mine);
+    mine.ss_sp = g_exit_alt;
+    mine.ss_size = sizeof g_exit_alt;
+    sigaltstack(&mine, nullptr);
+  }
+  /* Its key is older than this one, so its destructor runs first. */
+  if (gsec_private_stack_prepare() != GSEC_OK ||
+      pthread_setspecific(g_after_key, with_alt) != 0) {
+    return nullptr;
+  }
+  unsigned char scalar[GSEC_ECDSA_P256_LEN];
+  unsigned char pub[GSEC_ECDSA_P256_PUBLIC_LEN];
+  g_in_call = raise_usr1;
+  (void)gsec_ecdsa_p256_keygen(scalar, pub);
+  return &g_alt_was_back; /* Not reached. */
+}
+}  // namespace
+
+TEST(PrivateStack, AThreadEndedByAHandlerDuringACallFreesItsStacks) {
+  /* The slow tools' runs skip it for another reason too: qemu-user cannot
+   * unwind pthread_exit out of a signal handler on any thread, and crashes
+   * (i386) or hangs (s390x). */
+  if (std::getenv("GSEC_TEST_SLOW_TOOL") != nullptr) {
+    GTEST_SKIP() << "cutil's record of the fiber stays allocated";
+  }
+  NEEDS_PRIVATE_STACK();
+  ASSERT_EQ(pthread_key_create(&g_after_key, after_the_library), 0);
+  for (const bool with_alt : {false, true}) {
+    SCOPED_TRACE(with_alt);
+    const Handler handler(exit_the_thread, with_alt ? SA_ONSTACK : 0);
+    const auto one = [with_alt] {
+      pthread_t t;
+      void * how = &g_exit_alt;
+      ASSERT_EQ(pthread_create(&t, nullptr, end_in_a_call,
+                    with_alt ? static_cast<void *>(g_exit_alt) : nullptr),
+          0);
+      ASSERT_EQ(pthread_join(t, &how), 0);
+      ASSERT_EQ(how, nullptr) << "the handler did not end the thread";
+    };
+    for (int i = 0; i < 8; i++) {
+      one();
+    }
+    g_alt_was_back = 0;
+    const size_t before = mappings();
+    for (int i = 0; i < 200; i++) {
+      one();
+    }
+    /* Each stack left behind would add at least two. */
+    EXPECT_LT(mappings(), before + 100);
+    if (with_alt) {
+      EXPECT_EQ(g_alt_was_back, 200);
+    }
+    EXPECT_TRUE(signs_correctly());
+  }
+  pthread_key_delete(g_after_key);
+}
+#endif
+
+#if defined(__linux__) && !defined(GSEC_UNDER_TSAN)
+/* What the library's destructor does, and the one-way switch: each in a child,
+ * since neither can be undone. */
+namespace {
+/* The exit status of fn run in a child, or -1. */
+int in_a_child(int (*fn)()) {
+  const pid_t child = fork();
+  if (child == 0) {
+    _exit(fn());
+  }
+  int status = 0;
+  if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) {
+    return -1;
+  }
+  return WEXITSTATUS(status);
+}
+
+volatile sig_atomic_t g_during_free = 0;
+void sign_while_freeing(int) {
+  const unsigned char * stack;
+  const unsigned char * alt;
+  size_t stack_size;
+  size_t alt_size;
+  const unsigned long before = private_stack_runs();
+  const bool had = private_stack_ranges(&stack, &stack_size, &alt, &alt_size);
+  g_during_free =
+      !had && signs_correctly() && private_stack_runs() == before ? 1 : -1;
+}
+
+pthread_barrier_t g_barrier;
+}  // namespace
+
+TEST(PrivateStack, AHandlerWhileTheStacksAreFreedDoesNotUseThem) {
+  NEEDS_PRIVATE_STACK();
+  ASSERT_TRUE(signs_correctly());
+  EXPECT_EQ(in_a_child([]() -> int {
+    const Handler handler(sign_while_freeing, 0);
+    g_in_destroy = raise_usr1;
+    private_stack_close();
+    return g_during_free == 1 ? 0 : 1;
+  }), 0);
+}
+
+TEST(PrivateStack, AfterTheDestructorNoStackIsMadeOrFreed) {
+  NEEDS_PRIVATE_STACK();
+  EXPECT_EQ(in_a_child([]() -> int {
+    pthread_t t;
+    pthread_barrier_init(&g_barrier, nullptr, 2);
+    if (pthread_create(&t, nullptr, [](void *) -> void * {
+          (void)signs_correctly();
+          pthread_barrier_wait(&g_barrier);
+          pthread_barrier_wait(&g_barrier);
+          return nullptr;
+        }, nullptr) != 0) {
+      return 2;
+    }
+    pthread_barrier_wait(&g_barrier);
+    private_stack_close();
+    g_fibers_made = 0;
+    g_fibers_destroyed = 0;
+    pthread_barrier_wait(&g_barrier);
+    pthread_join(t, nullptr);
+    if (g_fibers_destroyed != 0) {
+      return 3; /* A destructor of the unloaded library ran. */
+    }
+    const unsigned long before = private_stack_runs();
+    if (gsec_private_stack_prepare() == GSEC_OK || !signs_correctly() ||
+        private_stack_runs() != before) {
+      return 4;
+    }
+    return g_fibers_made == 0 ? 0 : 5;
+  }), 0);
+}
+
+TEST(PrivateStack, DisabledCallsStayOnTheCallersStack) {
+  EXPECT_EQ(in_a_child([]() -> int {
+    if (gsec_private_stack_disable() != GSEC_OK) {
+      return 2;
+    }
+    g_fibers_made = 0;
+    const unsigned long before = private_stack_runs();
+    if (!signs_correctly() || private_stack_runs() != before) {
+      return 3;
+    }
+    if (gsec_private_stack_prepare() != GSEC_ERR_UNSUPPORTED) {
+      return 4;
+    }
+    /* The program's alternate stack is the one a handler gets. */
+    const AltStack app(64 * 1024);
+    const Handler handler(deep_handler, SA_ONSTACK);
+    g_in_call = raise_usr1;
+    if (keygen() != GSEC_OK || !app.holds_mark()) {
+      return 5;
+    }
+    return g_fibers_made == 0 ? 0 : 6;
+  }), 0);
+  /* The parent's are as they were. */
+  EXPECT_EQ(gsec_private_stack_prepare(), GSEC_OK);
+}
+#endif
+
 #else /* !GSEC_PRIVATE_STACK */
 
 /* Windows, macOS and processors without cutil fibers. */
@@ -953,6 +1446,8 @@ TEST(PrivateStack, NothingIsLeftOnTheStack) {
   EXPECT_EQ(gsec_private_stack_prepare(), GSEC_ERR_UNSUPPORTED);
   EXPECT_EQ(gsec_ecdsa_p256_keygen(scalar, pub), GSEC_OK);
   EXPECT_EQ(private_stack_runs(), 0u);
+  EXPECT_EQ(gsec_private_stack_disable(), GSEC_OK);
+  EXPECT_EQ(gsec_ecdsa_p256_keygen(scalar, pub), GSEC_OK);
 }
 
 #endif

@@ -47,6 +47,7 @@ FOUNDATION = {
     "gsec_allocator_default",
     "gsec_limits_default",
     "gsec_poison",
+    "gsec_private_stack_disable",
     "gsec_private_stack_prepare",
     "gsec_registers_clear",
     "gsec_result_string",

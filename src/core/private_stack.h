@@ -90,14 +90,16 @@ GSEC_Result private_stack_prepare(void);
  * on a stack of their own, and the tests of this file have to see it work. */
 
 /** While set, every thread runs operations on the caller's stack. */
-void private_stack_set_off(int off);
+void private_stack_set_off(int value);
+/** What the library's destructor does: free the calling thread's stacks and
+ *  make no more. */
+void private_stack_close(void);
 /** How many operations the calling thread has run on its private stack. */
 unsigned long private_stack_runs(void);
-/** The lowest byte of the calling thread's private stack, and of the
- *  substitute alternate signal stack (or NULL), with their sizes. Between
- *  calls every byte of either is zero, but for the frames at the very top of
- *  the private stack that switched away from it. Returns 0 when the thread has
- *  no private stack. */
+/** The lowest byte of the calling thread's private stack and how much above it
+ *  is wiped, and the same of the substitute alternate signal stack, or NULL.
+ *  Between calls every byte of either range is zero. The stack is NULL until a
+ *  call has run on it. Returns 0 when the thread has no private stack. */
 int private_stack_ranges(const unsigned char ** stack, size_t * stack_size,
     const unsigned char ** alt, size_t * alt_size);
 

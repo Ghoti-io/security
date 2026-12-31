@@ -151,14 +151,39 @@ GSEC_API GSEC_Result gsec_registers_clear(void);
  * safe in a signal handler. A program that signs in one calls this first, on
  * each thread that may run the handler.
  *
- * A function that the operation calls back, such as an allocator of the
- * program's, and a signal handler run during the operation, run on the private
- * stack. None of them may leave it by `longjmp` or by throwing.
+ * A signal handler run during the operation runs on the private stack, or on
+ * the library's stand-in for the thread's alternate signal stack, and so does a
+ * `malloc` of the program's if the library calls it there. Neither may leave by
+ * `longjmp`, by throwing or by `pthread_exit`, and a `malloc` that yields a
+ * cutil fiber is resumed at once.
  *
  * @return ::GSEC_OK, ::GSEC_ERR_OOM when the stack cannot be allocated, or
- *   ::GSEC_ERR_UNSUPPORTED where there are no private stacks.
+ *   ::GSEC_ERR_UNSUPPORTED where there are no private stacks or they have been
+ *   disabled.
  */
 GSEC_API GSEC_Result gsec_private_stack_prepare(void);
+
+/**
+ * Run every later private-key call of the process on the caller's stack, with
+ * the fixed clears it has where there are no private stacks.
+ *
+ * For a program that cannot have a library switch stacks under it: one with a
+ * collector or a profiler that expects every thread's stack pointer to lie in
+ * the stack the thread was made with, one under a system call filter that does
+ * not allow `sigaltstack`, `rt_sigprocmask` or `mmap` in a signing thread, or
+ * one with its own reasons. It gives up what the private stacks are for: what a
+ * signal handler run during a call saves is then cleared only as far down as
+ * the fixed clear reaches, and not at all on an alternate signal stack.
+ *
+ * It lasts as long as the process, and applies to every thread and to every
+ * user of the library in it: there is no way to turn the stacks back on. Call
+ * it before the first private-key call. A call already running finishes on its
+ * private stack, and a stack already made is freed when its thread ends. It
+ * makes no system call and is safe in a signal handler.
+ *
+ * @return ::GSEC_OK, also where there are no private stacks to disable.
+ */
+GSEC_API GSEC_Result gsec_private_stack_disable(void);
 
 #ifdef __cplusplus
 }

@@ -41,7 +41,6 @@
 #include <valgrind/memcheck.h>
 #endif
 
-#include "../core/private_stack.h"
 #include "../core/registers.h"
 
 GSEC_OUT_OF_LINE static GSEC_Result equal_body(
@@ -101,10 +100,6 @@ GSEC_Result gsec_wipe(void * p, size_t n) {
   VALGRIND_MAKE_MEM_DEFINED(p, n);
 #endif
   return GSEC_OK;
-}
-
-GSEC_Result gsec_private_stack_prepare(void) {
-  return private_stack_prepare();
 }
 
 GSEC_Result gsec_registers_clear(void) {

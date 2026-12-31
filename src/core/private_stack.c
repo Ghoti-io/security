@@ -45,6 +45,12 @@
  *   are wiped, across the yield. The wipe reads what it is about to zero, and
  *   a handler run then would save it again.
  *
+ * A thread that ends inside a call, by pthread_exit from a signal handler, is
+ * unwound back to its own stack without the fiber ever switching. cutil still
+ * counts it as running and will not destroy it, so the thread's destructor
+ * wipes and unmaps the stacks itself; the small block cutil keeps for the
+ * fiber stays allocated.
+ *
  * GSEC_PLANT_NO_PRIVATE_WIPE leaves the private stack as the operation did,
  * and GSEC_PLANT_NO_ALT_STACK leaves the application's alternate stack in
  * place, each for check-private-stack to see the test fail.
@@ -56,6 +62,8 @@
 #endif
 
 #include "private_stack.h"
+
+#include <ghoti.io/security/secret.h>
 
 #if GSEC_PRIVATE_STACK
 
@@ -83,14 +91,18 @@
 /* What the library's alternate signal stack is, when the application's is no
  * larger. */
 #define ALT_BYTES ((size_t)65536)
-/* The unused frame between the loop and the operation, which holds the whole
- * frame of the wipe that follows: that one must not lie where the
- * operation's frames were. */
+/* The unused frame between the loop and the operation. The frames the fiber
+ * is suspended in while it is wiped lie in it, above the wiped part, and
+ * everything the operation writes lies below it, inside that part. */
 #define GAP_BYTES 2048u
 /* How far under the loop's frame address the wipe stops: above it are the
  * frames the suspended fiber resumes in, and below it, still within the gap,
  * nothing that the operation wrote. */
 #define WIPE_MARGIN 1024u
+/* The top of a signal stack, which the kernel writes to before any handler
+ * runs on it. Far more than the distance from the top to the first byte of a
+ * signal frame that is not zero. */
+#define ALT_TOP_BYTES ((size_t)16384)
 
 typedef struct {
   GCU_Fiber * fiber;
@@ -120,6 +132,7 @@ static pthread_once_t slot_once = PTHREAD_ONCE_INIT;
 static int slot_key_made;
 static int closed; /* The library is being unloaded, or the process ending. */
 static int switched_off; /* private_stack_set_off. */
+static int disabled;     /* gsec_private_stack_disable, for good. */
 
 static size_t page_size(void) {
   long page = sysconf(_SC_PAGESIZE);
@@ -209,14 +222,35 @@ GSEC_OUT_OF_LINE __attribute__((no_sanitize_address)) static void wipe_used(
   }
 }
 
-/* The operation, in frames that start below a gap. Its registers are cleared
- * before anything else happens on this stack. */
+/* Wipe the library's alternate stack, if a signal was taken on it. The kernel
+ * starts at the top, so a top that is all zero says that nothing has run there
+ * since the last wipe, and the rest, which is as large as the program's stack,
+ * need not be read. */
+__attribute__((no_sanitize_address)) static void wipe_alt(Slot * s) {
+  size_t top = s->alt_size < ALT_TOP_BYTES ? s->alt_size : ALT_TOP_BYTES;
+  const volatile wipe_word * p =
+      (const volatile wipe_word *)(void *)(s->alt + s->alt_size - top);
+  uint64_t any = 0;
+  size_t i;
+
+#if defined(PRIVATE_STACK_MEMCHECK)
+  (void)VALGRIND_MAKE_MEM_DEFINED(s->alt + s->alt_size - top, top);
+#endif
+  for (i = 0; i < top / sizeof *p; i++) {
+    any |= p[i];
+  }
+  if (any != 0) {
+    wipe_used(s->alt, s->alt + s->alt_size);
+  }
+}
+
+/* The operation, in frames that start below a gap. */
 GSEC_OUT_OF_LINE static void run_operation(Slot * s) {
   volatile unsigned char gap[GAP_BYTES];
 
   gap[0] = 0;
   gap[GAP_BYTES - 1] = 0;
-  s->result = registers_clear_then(s->fn(s->args));
+  s->result = s->fn(s->args);
   /* Read after the call, so that the gap is still a frame during it. */
   (void)gap[0];
 }
@@ -243,9 +277,10 @@ GSEC_OUT_OF_LINE static void serve(Slot * s) {
   s->blocked = pthread_sigmask(SIG_BLOCK, &all, &s->before) == 0;
   if (s->swap_alt) {
     (void)sigaltstack(&s->app_alt, NULL);
-    wipe_used(s->alt, s->alt + s->alt_size);
+    wipe_alt(s);
   }
-  /* The wipe loaded what it zeroed, and the yield saves registers. */
+  /* The operation and the wipe left secrets in the registers, and switching
+   * away may save them on the caller's stack. */
   (void)registers_clear_then(GSEC_OK);
 }
 
@@ -280,17 +315,66 @@ static void slot_loop(void * arg) {
   }
 }
 
+/* A fiber that cutil counts as running, and that the thread has left for good:
+ * its stacks are wiped and unmapped here. Nothing can be done from one of them
+ * (musl runs a thread's destructors where pthread_exit was called). */
+static void slot_abandon(Slot * s) {
+  uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+  size_t page = page_size();
+  stack_t now;
+  sigset_t all;
+  sigset_t before;
+
+  if (s->low == NULL || sigaltstack(NULL, &now) != 0 ||
+      (now.ss_flags & SS_ONSTACK) != 0 ||
+      (here >= (uintptr_t)s->low && here < (uintptr_t)s->low + STACK_BYTES)) {
+    return;
+  }
+  (void)sigfillset(&all);
+  (void)pthread_sigmask(SIG_BLOCK, &all, &before);
+  if (s->alt != NULL) {
+    if ((now.ss_flags & SS_DISABLE) == 0 && now.ss_sp == (void *)s->alt) {
+      (void)sigaltstack(&s->app_alt, NULL);
+    }
+    wipe_alt(s);
+    unmap_alt(s);
+  }
+  wipe_used(s->low, s->low + STACK_BYTES);
+  (void)munmap(s->low - page, STACK_BYTES + page);
+  (void)registers_clear_then(GSEC_OK);
+  (void)pthread_sigmask(SIG_SETMASK, &before, NULL);
+  free(s);
+}
+
 static void slot_free(Slot * s) {
   if (gcu_fiber_destroy(s->fiber) != GCU_FIBER_OK) {
-    return; /* Still running: it cannot be taken from under itself. */
+    slot_abandon(s);
+    return;
   }
   unmap_alt(s);
   free(s);
 }
 
-static void slot_at_thread_exit(void * p) {
+/* The slot is taken from the thread before it is freed, and a handler run
+ * meanwhile that calls in stays where it is. */
+static void thread_slot_drop(void) {
+  sig_atomic_t was = thread_busy;
+  Slot * s;
+
+  thread_busy = 1;
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  s = thread_slot;
   thread_slot = NULL;
-  slot_free((Slot *)p);
+  if (s != NULL) {
+    slot_free(s);
+  }
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  thread_busy = was;
+}
+
+static void slot_at_thread_exit(void * p) {
+  thread_slot = (Slot *)p;
+  thread_slot_drop();
 }
 
 static void make_key(void) {
@@ -328,16 +412,14 @@ static Slot * slot_get(void) {
 /* A thread that outlives the library must not be handed to a destructor that
  * is no longer mapped. The stacks of other threads are left mapped, all of
  * them wiped. */
-__attribute__((destructor)) static void private_stack_close(void) {
-  __atomic_store_n(&closed, 1, __ATOMIC_RELAXED);
-  if (slot_key_made) {
-    if (thread_slot != NULL && !thread_busy) {
-      slot_free(thread_slot);
-      thread_slot = NULL;
-    }
-    (void)pthread_key_delete(slot_key);
-    slot_key_made = 0;
+__attribute__((destructor)) void private_stack_close(void) {
+  if (__atomic_exchange_n(&closed, 1, __ATOMIC_RELAXED) || !slot_key_made) {
+    return;
   }
+  if (!thread_busy) {
+    thread_slot_drop();
+  }
+  (void)pthread_key_delete(slot_key);
 }
 
 /* The slot ready for a call, or NULL: the caller then stays on its stack. */
@@ -361,8 +443,13 @@ static Slot * slot_ready(void) {
   return s;
 }
 
+static int off(void) {
+  return __atomic_load_n(&disabled, __ATOMIC_RELAXED) ||
+      __atomic_load_n(&switched_off, __ATOMIC_RELAXED);
+}
+
 int private_stack_in_place(void) {
-  return __atomic_load_n(&switched_off, __ATOMIC_RELAXED) || thread_busy;
+  return off() || thread_busy;
 }
 
 GSEC_Result private_stack_run(private_stack_fn fn, void * args) {
@@ -407,7 +494,7 @@ GSEC_Result private_stack_prepare(void) {
   Slot * s;
   GSEC_Result result = GSEC_OK;
 
-  if (__atomic_load_n(&switched_off, __ATOMIC_RELAXED)) {
+  if (off()) {
     return GSEC_ERR_UNSUPPORTED;
   }
   if (thread_busy) {
@@ -432,8 +519,12 @@ GSEC_Result private_stack_prepare(void) {
   return result;
 }
 
-void private_stack_set_off(int off) {
-  __atomic_store_n(&switched_off, off, __ATOMIC_RELAXED);
+void private_stack_set_off(int value) {
+  __atomic_store_n(&switched_off, value, __ATOMIC_RELAXED);
+}
+
+static void disable(void) {
+  __atomic_store_n(&disabled, 1, __ATOMIC_RELAXED);
 }
 
 unsigned long private_stack_runs(void) {
@@ -444,11 +535,11 @@ int private_stack_ranges(const unsigned char ** stack, size_t * stack_size,
     const unsigned char ** alt, size_t * alt_size) {
   const Slot * s = thread_slot;
 
-  if (s == NULL || s->low == NULL) {
+  if (s == NULL) {
     return 0;
   }
   *stack = s->low;
-  *stack_size = STACK_BYTES;
+  *stack_size = s->low != NULL ? (size_t)(s->end - s->low) : 0;
   *alt = s->alt;
   *alt_size = s->alt_size;
   return 1;
@@ -468,8 +559,11 @@ GSEC_Result private_stack_prepare(void) {
   return GSEC_ERR_UNSUPPORTED;
 }
 
-void private_stack_set_off(int off) {
-  (void)off;
+void private_stack_set_off(int value) {
+  (void)value;
+}
+
+static void disable(void) {
 }
 
 unsigned long private_stack_runs(void) {
@@ -486,3 +580,16 @@ int private_stack_ranges(const unsigned char ** stack, size_t * stack_size,
 }
 
 #endif
+
+/* The public functions are here, and not with the rest of
+ * ghoti.io/security/secret.h, so that a program linked with the archive that
+ * calls none of this takes in neither this file nor cutil's fibers. */
+
+GSEC_Result gsec_private_stack_prepare(void) {
+  return private_stack_prepare();
+}
+
+GSEC_Result gsec_private_stack_disable(void) {
+  disable();
+  return GSEC_OK;
+}

@@ -237,9 +237,12 @@ There is a small program for each algorithm in [`examples/`](examples).
   little-endian PowerPC), and on neither Windows nor macOS. Each thread gets one
   of 128 KiB, which is zeroed after every call, signal frames included.
   `gsec_private_stack_prepare()` makes it in advance, which you must do before
-  signing in a signal handler. Do not `longjmp` or throw out of a handler that
-  interrupts a call. A call that cannot allocate one still works, on your
-  stack, so keep the figures above.
+  signing in a signal handler. Do not `longjmp`, throw or `pthread_exit` out of
+  a handler that interrupts a call. A call that cannot allocate one still works,
+  on your stack, so keep the figures above.
+  `gsec_private_stack_disable()` turns the stacks off for good, for a program
+  that cannot have a library switch stacks: a signal-driven collector, a
+  system call filter. `documentation/design.md` says which programs need it.
 - **So do the others, though less.** Each call that handles a secret clears the
   stack it used before it returns: about 14 KB for scrypt and Argon2, 13 KB for
   RSA encryption, 8 KB for bcrypt, 6 KB for HMAC, HKDF, PBKDF2 and AES, 4 KB
