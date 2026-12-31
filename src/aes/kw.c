@@ -121,6 +121,14 @@ static void unwrap_rounds(const GSEC_Aes * ctx, unsigned char a[SEMI],
   gsec_wipe(block, sizeof block);
 }
 
+/* RFC 5649 carries the length in 32 bits. A 32-bit size_t cannot exceed it,
+ * and a compiler is entitled to refuse the comparison there. */
+#if SIZE_MAX > UINT32_MAX
+#define TOO_LONG_FOR_MLI(len) ((len) > UINT32_MAX)
+#else
+#define TOO_LONG_FOR_MLI(len) 0
+#endif
+
 GSEC_OUT_OF_LINE static GSEC_Result kw_wrap_body(const void * kek,
     size_t kek_len, const void * in, size_t in_len, void * out,
     size_t out_len) {
@@ -200,7 +208,7 @@ GSEC_OUT_OF_LINE static GSEC_Result kwp_wrap_body(const void * kek,
   GSEC_Result result;
 
   if (kek == NULL || in == NULL || out == NULL || in_len == 0 ||
-      (uint64_t)in_len > UINT64_C(0xffffffff) || in_len > SIZE_MAX - 15u ||
+      TOO_LONG_FOR_MLI(in_len) || in_len > SIZE_MAX - 15u ||
       out_len != GSEC_AES_KWP_WRAPPED_LEN(in_len)) {
     return GSEC_ERR_INVALID;
   }
@@ -251,7 +259,7 @@ GSEC_OUT_OF_LINE static GSEC_Result kwp_unwrap_body(const void * kek,
     return result;
   }
   if (in_len < 2u * SEMI || in_len % SEMI != 0 ||
-      (uint64_t)(in_len - SEMI) > UINT64_C(0x100000000)) {
+      TOO_LONG_FOR_MLI(in_len - SEMI - 1u)) {
     result = GSEC_ERR_MISMATCH;
   } else if (out_cap < in_len - SEMI) {
     result = GSEC_ERR_LIMIT;
