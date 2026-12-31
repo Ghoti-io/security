@@ -77,7 +77,8 @@ GSEC_API GSEC_Result gsec_ecdsa_brainpoolp384r1_public(
  *   bytes. Must not overlap @p out.
  * @param out Receives the public key, exactly
  *   ::GSEC_ECDSA_BRAINPOOLP384R1_PUBLIC_LEN
- *   bytes. Both are wiped on failure.
+ *   bytes. Both are wiped on failure,
+ *   except after a null argument, when the other buffer is left as it was.
  * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, ::GSEC_ERR_IO
  *   when the kernel generator failed, or ::GSEC_ERR_INTERNAL.
  */

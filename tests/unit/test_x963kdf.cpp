@@ -64,6 +64,19 @@ TEST(X963Kdf, TheContract) {
 #endif
 }
 
+/* Block 65537 is the first whose counter has a third byte, past the CAVP
+ * vectors' lengths. */
+TEST(X963Kdf, TheCounterIsFourBytes) {
+  const unsigned char z[4] = {1, 2, 3, 4};
+  const unsigned char input[8] = {1, 2, 3, 4, 0x00, 0x01, 0x00, 0x01};
+  Bytes out(size_t{65537} * 20);
+  Bytes want(20);
+  ASSERT_EQ(gsec_x963kdf(GSEC_X963KDF_SHA1, z, sizeof z, nullptr, 0,
+      out.data(), out.size()), GSEC_OK);
+  ASSERT_EQ(gsec_sha1(input, sizeof input, want.data()), GSEC_OK);
+  EXPECT_EQ(Bytes(out.end() - 20, out.end()), want);
+}
+
 } /* namespace */
 
 int main(int argc, char ** argv) {

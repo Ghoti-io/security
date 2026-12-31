@@ -60,8 +60,9 @@ GSEC_API GSEC_Result gsec_x448_public(const void * scalar, void * out);
  *
  * @param scalar Receives the scalar, exactly ::GSEC_X448_LEN bytes. Must not
  *   overlap @p out.
- * @param out Receives the public key, exactly ::GSEC_X448_LEN bytes. Both
- *   are wiped on failure.
+ * @param out Receives the public key, exactly ::GSEC_X448_LEN bytes.
+ *   Both are wiped on failure, except after a null argument, when the other
+ *   buffer is left as it was.
  * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, or
  *   ::GSEC_ERR_IO when the kernel generator failed.
  */

@@ -64,8 +64,9 @@ GSEC_API GSEC_Result gsec_ed448_public(const void * seed, void * out);
  *
  * @param seed Receives the seed, exactly ::GSEC_ED448_LEN bytes. Must not
  *   overlap @p out.
- * @param out Receives the public key, exactly ::GSEC_ED448_LEN bytes. Both
- *   are wiped on failure.
+ * @param out Receives the public key, exactly ::GSEC_ED448_LEN bytes.
+ *   Both are wiped on failure, except after a null argument, when the other
+ *   buffer is left as it was.
  * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, or
  *   ::GSEC_ERR_IO when the kernel generator failed.
  */
@@ -94,6 +95,13 @@ GSEC_API GSEC_Result gsec_ed448_sign(
  * @return ::GSEC_OK; ::GSEC_ERR_MISMATCH when the signature is well formed
  *   and does not verify; ::GSEC_ERR_INVALID for a null argument and for bytes
  *   that are not a well-formed encoding.
+ *
+ *   A public key that is the identity point, or another point of small order,
+ *   is well formed and is not refused: RFC 8032's cofactorless equation then
+ *   accepts a signature anyone can write, for example R the identity and S
+ *   zero under the identity key, for every message. A caller that takes keys
+ *   from a party it does not trust to hold a private key has to reject such
+ *   keys itself.
  */
 GSEC_API GSEC_Result gsec_ed448_verify(const void * public_key,
     const void * data, size_t n, const void * sig);

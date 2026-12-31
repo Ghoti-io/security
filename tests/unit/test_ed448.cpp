@@ -11,6 +11,7 @@
 
 #include "../vec_reader.h"
 
+#include <algorithm>
 #include <cstring>
 
 using gsectest::Bytes;
@@ -114,6 +115,25 @@ TEST(Ed448, BadCalls) {
   bad[56] = 0;
   EXPECT_EQ(gsec_ed448_verify(bad.data(), "a", 1, sig.data()),
       GSEC_ERR_INVALID);
+
+  /* Each refusal of the decoder on its own, beside a signature that would
+   * otherwise reach the equation: R is the identity and S is zero. */
+  Bytes forged(GSEC_ED448_SIG_LEN, 0);
+  forged[0] = 1;
+  /* y = p + 1, which reduced is the identity's y. */
+  bad.assign(GSEC_ED448_LEN, 0);
+  std::fill(bad.begin() + 28, bad.begin() + 56, 0xff);
+  EXPECT_EQ(gsec_ed448_verify(bad.data(), "a", 1, forged.data()),
+      GSEC_ERR_INVALID);
+  /* y = 2, below p and on no point of the curve. */
+  bad.assign(GSEC_ED448_LEN, 0);
+  bad[0] = 2;
+  EXPECT_EQ(gsec_ed448_verify(bad.data(), "a", 1, forged.data()),
+      GSEC_ERR_INVALID);
+  /* The identity itself is a point, and this signature verifies under it. */
+  bad.assign(GSEC_ED448_LEN, 0);
+  bad[0] = 1;
+  EXPECT_EQ(gsec_ed448_verify(bad.data(), "a", 1, forged.data()), GSEC_OK);
   bad = pub;
   bad[56] |= 1;
   EXPECT_EQ(gsec_ed448_verify(bad.data(), "a", 1, sig.data()),

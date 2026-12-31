@@ -100,9 +100,9 @@ GSEC_API GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk);
 /**
  * @brief Make the key pair a 64-byte seed stands for (FIPS 203 algorithm 16).
  *
- * For a private key that is kept as its seed, the form RFC 9936 gives in a
- * certificate library's private-key structures. FIPS 203 section 3.3 allows
- * the seed to be stored and expanded again; it is as secret as the
+ * For a private key that is kept as its seed, the seed form RFC 9935 gives an
+ * ML-KEM private key. FIPS 203 section 3.3 allows the seed to be stored and
+ * expanded again; it is as secret as the
  * decapsulation key, and a new one must come from a cryptographic generator.
  * To generate a new pair, call gsec_mlkem768_keygen().
  *

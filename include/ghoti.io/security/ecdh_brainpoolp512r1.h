@@ -73,7 +73,8 @@ GSEC_API GSEC_Result gsec_ecdh_brainpoolp512r1_public(
  *   overlap @p out.
  * @param out Receives the public key, exactly
  *   ::GSEC_BRAINPOOLP512R1_PUBLIC_LEN bytes.
- *   Both are wiped on failure.
+ *   Both are wiped on failure,
+ *   except after a null argument, when the other buffer is left as it was.
  * @return ::GSEC_OK, ::GSEC_ERR_INVALID for a null argument, ::GSEC_ERR_IO
  *   when the kernel generator failed, or ::GSEC_ERR_INTERNAL.
  */
