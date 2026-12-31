@@ -39,6 +39,7 @@
 #include <ghoti.io/security/aes_cbc.h>
 #include <ghoti.io/security/aes_ctr.h>
 #include <ghoti.io/security/aes_gcm.h>
+#include <ghoti.io/security/aes_kw.h>
 #include <ghoti.io/security/chacha20_poly1305.h>
 #include <ghoti.io/security/hkdf.h>
 #include <ghoti.io/security/pbkdf2.h>
@@ -64,6 +65,7 @@
 #include <ghoti.io/security/ecdh_p521.h>
 #include <ghoti.io/security/ed25519.h>
 #include <ghoti.io/security/x25519.h>
+#include <ghoti.io/security/x963kdf.h>
 #include <ghoti.io/security/mldsa.h>
 #include <ghoti.io/security/mlkem1024.h>
 #include <ghoti.io/security/mlkem512.h>
@@ -1910,6 +1912,85 @@ GSEC_Result gsec_selftest(void) {
     if (result == GSEC_OK) {
       result = gsec_equal(back, pt, sizeof pt);
     }
+    gsec_wipe(back, sizeof back);
+    if (result != GSEC_OK) {
+      return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;
+    }
+  }
+  /* AES-KW (RFC 3394 4.1), AES-KWP (RFC 5649 section 6, second example)
+   * and the X9.63 KDF (CAVP, SHA-256, COUNT 0). */
+  {
+    static const unsigned char kek[16] = {
+      0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+      0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+    };
+    static const unsigned char pt[16] = {
+      0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+      0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff
+    };
+    static const unsigned char ct[24] = {
+      0x1f, 0xa6, 0x8b, 0x0a, 0x81, 0x12, 0xb4, 0x47,
+      0xae, 0xf3, 0x4b, 0xd8, 0xfb, 0x5a, 0x7b, 0x82,
+      0x9d, 0x3e, 0x86, 0x23, 0x71, 0xd2, 0xcf, 0xe5
+    };
+    static const unsigned char kekp[24] = {
+      0x58, 0x40, 0xdf, 0x6e, 0x29, 0xb0, 0x2a, 0xf1,
+      0xab, 0x49, 0x3b, 0x70, 0x5b, 0xf1, 0x6e, 0xa1,
+      0xae, 0x83, 0x38, 0xf4, 0xdc, 0xc1, 0x76, 0xa8
+    };
+    static const unsigned char ptp[7] = {
+      0x46, 0x6f, 0x72, 0x50, 0x61, 0x73, 0x69
+    };
+    static const unsigned char ctp[16] = {
+      0xaf, 0xbe, 0xb0, 0xf0, 0x7d, 0xfb, 0xf5, 0x41,
+      0x92, 0x00, 0xf2, 0xcc, 0xb5, 0x0b, 0xb2, 0x4f
+    };
+    static const unsigned char zed[24] = {
+      0x96, 0xc0, 0x56, 0x19, 0xd5, 0x6c, 0x32, 0x8a,
+      0xb9, 0x5f, 0xe8, 0x4b, 0x18, 0x26, 0x4b, 0x08,
+      0x72, 0x5b, 0x85, 0xe3, 0x3f, 0xd3, 0x4f, 0x08
+    };
+    static const unsigned char okm[16] = {
+      0x44, 0x30, 0x24, 0xc3, 0xda, 0xe6, 0x6b, 0x95,
+      0xe6, 0xf5, 0x67, 0x06, 0x01, 0x55, 0x8f, 0x71
+    };
+    unsigned char got[24];
+    unsigned char back[16];
+    size_t back_len = 0;
+
+    result = gsec_aes_kw_wrap(kek, sizeof kek, pt, sizeof pt, got, 24);
+    if (result == GSEC_OK) {
+      result = gsec_equal(got, ct, sizeof ct);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_aes_kw_unwrap(kek, sizeof kek, ct, sizeof ct, back, 16);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_equal(back, pt, sizeof pt);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_aes_kwp_wrap(
+          kekp, sizeof kekp, ptp, sizeof ptp, got, 16);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_equal(got, ctp, sizeof ctp);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_aes_kwp_unwrap(
+          kekp, sizeof kekp, ctp, sizeof ctp, back, 8, &back_len);
+    }
+    if (result == GSEC_OK) {
+      result = back_len == sizeof ptp ? gsec_equal(back, ptp, sizeof ptp)
+                                      : GSEC_ERR_INTERNAL;
+    }
+    if (result == GSEC_OK) {
+      result = gsec_x963kdf(GSEC_X963KDF_SHA256, zed, sizeof zed, NULL, 0,
+          got, sizeof okm);
+    }
+    if (result == GSEC_OK) {
+      result = gsec_equal(got, okm, sizeof okm);
+    }
+    gsec_wipe(got, sizeof got);
     gsec_wipe(back, sizeof back);
     if (result != GSEC_OK) {
       return result == GSEC_ERR_MISMATCH ? GSEC_ERR_INTERNAL : result;

@@ -1,0 +1,13 @@
+# AES-KWP known answers: RFC 5649 section 6.
+# make check-oracle recomputes each with the pinned OpenSSL.
+primitive aes_kwp
+
+case rfc5649-20
+kek 5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8
+pt c37b7e6492584340bed12207808941155068f738
+ct 138bdeaa9b8fa7fc61f97742e72248ee5ae6ae5360d1ae6a5f54f373fa543b6a
+
+case rfc5649-7
+kek 5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8
+pt 466f7250617369
+ct afbeb0f07dfbf5419200f2ccb50bb24f

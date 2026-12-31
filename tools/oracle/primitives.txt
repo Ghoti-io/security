@@ -35,6 +35,7 @@ shake256	implemented	openssl	tests/data/vectors/shake256.vec
 sha1	implemented	openssl	tests/data/vectors/sha1.vec
 hmac	implemented	openssl	tests/data/vectors/hmac.vec
 hkdf	implemented	openssl	tests/data/vectors/hkdf.vec
+x963kdf	implemented	openssl	tests/data/vectors/x963kdf.vec
 pbkdf2	implemented	openssl	tests/data/vectors/pbkdf2.vec
 aes_encrypt	implemented	openssl	tests/data/vectors/aes.vec
 aes_decrypt	implemented	openssl	tests/data/vectors/aes.vec
@@ -66,6 +67,8 @@ slhdsa	implemented	nist	tests/data/vectors/slhdsa.vec
 
 # Not now. x448 stays excluded so the foundation check still has a plant.
 aes_cbc	implemented	openssl	tests/data/vectors/aes_cbc.vec
+aes_kw	implemented	wycheproof	tests/data/vectors/aes_kw.vec
+aes_kwp	implemented	wycheproof	tests/data/vectors/aes_kwp.vec
 des	implemented	openssl	tests/data/vectors/des.vec
 rc2	implemented	rfc	tests/data/vectors/rc2.vec
 rc4	implemented	openssl	tests/data/vectors/rc4.vec

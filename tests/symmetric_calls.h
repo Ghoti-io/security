@@ -77,6 +77,7 @@ struct SymmetricState {
   unsigned char tag[64];
   unsigned char mac[2][64];
   unsigned char salt[64];
+  size_t n_out = 0;
   char phc[512];
   size_t phc_len = 0;
   size_t len = 0;
@@ -329,6 +330,12 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
           nullptr); });
   }
 
+  for (uint32_t id : {GSEC_X963KDF_SHA1, GSEC_X963KDF_SHA224,
+           GSEC_X963KDF_SHA256, GSEC_X963KDF_SHA384, GSEC_X963KDF_SHA512}) {
+    add("x963kdf " + std::to_string(id), load, [p, id]() {
+      return gsec_x963kdf(id, p->key, 32, p->salt, 16, p->out, 200); });
+  }
+
   add("chacha20 seal", load, [p]() {
     return gsec_chacha20_poly1305_encrypt(p->key, p->salt, p->salt, 12, p->in,
         200, p->out, p->tag); });
@@ -504,6 +511,32 @@ inline std::vector<SymmetricCall> symmetric_calls(SymmetricState & s) {
       add("aes ctr" + n, use, [p, key_len]() {
         return gsec_aes_ctr(p->key, key_len, p->salt, GSEC_AES_CTR_BE, p->in,
             p->out, 200); });
+      add("aes kw wrap" + n, use, [p, key_len]() {
+        return gsec_aes_kw_wrap(p->key, key_len, p->in, 64, p->out, 72); });
+      auto kw = [p, use, key_len](int w) {
+        use(w);
+        gsec_aes_kw_wrap(p->key, key_len, p->secret[w], 64, p->in, 72);
+      };
+      add("aes kw unwrap" + n, kw, [p, key_len]() {
+        return gsec_aes_kw_unwrap(p->key, key_len, p->in, 72, p->out, 64); });
+      add("aes kw unwrap damaged" + n, [p, kw](int w) {
+        kw(w);
+        p->in[0] ^= 1;
+      }, [p, key_len]() {
+        return gsec_aes_kw_unwrap(p->key, key_len, p->in, 72, p->out, 64); },
+          Expect::refused);
+      for (size_t len : {size_t{7}, size_t{61}}) {
+        const std::string m = n + " " + std::to_string(len);
+        const size_t wl = GSEC_AES_KWP_WRAPPED_LEN(len);
+        add("aes kwp wrap" + m, use, [p, key_len, len, wl]() {
+          return gsec_aes_kwp_wrap(p->key, key_len, p->in, len, p->out, wl); });
+        add("aes kwp unwrap" + m, [p, use, key_len, len, wl](int w) {
+          use(w);
+          gsec_aes_kwp_wrap(p->key, key_len, p->secret[w], len, p->in, wl);
+        }, [p, key_len, wl]() {
+          return gsec_aes_kwp_unwrap(p->key, key_len, p->in, wl, p->out, 64,
+              &p->n_out); });
+      }
       add("aes gcm init" + n, use, [p, key_len]() {
         return gsec_aes_gcm_init(&p->gcm, p->key, key_len); });
       auto gcm = [p, use, key_len](int w) {

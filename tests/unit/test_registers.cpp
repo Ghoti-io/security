@@ -292,6 +292,15 @@ void macs_and_kdfs(void) {
   NULLS(gsec_hkdf_expand);
   NULLS(gsec_hkdf);
 
+  for (uint32_t h : {GSEC_X963KDF_SHA1, GSEC_X963KDF_SHA224,
+           GSEC_X963KDF_SHA256, GSEC_X963KDF_SHA384, GSEC_X963KDF_SHA512}) {
+    CALL(gsec_x963kdf, h, b.key.data(), 32, b.msg.data(), 16, b.out.data(),
+        100);
+  }
+  REFUSE(gsec_x963kdf, 0, b.key.data(), 32, b.msg.data(), 16, b.out.data(),
+      100);
+  NULLS(gsec_x963kdf);
+
   CALL(gsec_pbkdf2, GSEC_HMAC_SHA256, b.key.data(), 32, b.msg.data(), 16, 3,
       b.out.data(), 80, &limits);
   REFUSE(gsec_pbkdf2, GSEC_HMAC_SHA256, b.key.data(), 32, b.msg.data(), 16, 0,
@@ -356,6 +365,30 @@ void aes(void) {
     CALL(gsec_aes_cbc_decrypt, b.key.data(), klen, b.iv.data(), b.msg.data(),
         160, b.out.data());
   }
+  {
+    std::vector<unsigned char> w(64), u(64);
+    size_t n = 0;
+    for (size_t klen : {16u, 24u, 32u}) {
+      CALL(gsec_aes_kw_wrap, b.key.data(), klen, b.msg.data(), 32, w.data(),
+          40);
+      CALL(gsec_aes_kw_unwrap, b.key.data(), klen, w.data(), 40, u.data(), 32);
+      REFUSE(gsec_aes_kw_unwrap, b.key.data(), klen, b.msg.data(), 40,
+          u.data(), 32);
+      for (size_t len : {5u, 29u}) {
+        const size_t wl = GSEC_AES_KWP_WRAPPED_LEN(len);
+        CALL(gsec_aes_kwp_wrap, b.key.data(), klen, b.msg.data(), len,
+            w.data(), wl);
+        CALL(gsec_aes_kwp_unwrap, b.key.data(), klen, w.data(), wl, u.data(),
+            u.size(), &n);
+        REFUSE(gsec_aes_kwp_unwrap, b.key.data(), klen, b.msg.data(), wl,
+            u.data(), u.size(), &n);
+      }
+    }
+  }
+  NULLS(gsec_aes_kw_wrap);
+  NULLS(gsec_aes_kw_unwrap);
+  NULLS(gsec_aes_kwp_wrap);
+  NULLS(gsec_aes_kwp_unwrap);
   CALL(gsec_aes_cbc_encrypt, b.key.data(), 32, b.iv.data(), b.msg.data(), 0,
       b.out.data());
   REFUSE(gsec_aes_cbc_encrypt, b.key.data(), 32, b.iv.data(), b.msg.data(), 15,

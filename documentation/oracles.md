@@ -155,7 +155,10 @@ compared the same way: `examples/hmac.c` (`GSEC_HMAC_BIN`) against
 `openssl dgst -mac HMAC`, over every hash it takes, and against the
 Wycheproof HMAC files; `tests/unit/test_hmac.cpp` also runs NIST's ACVP sets
 for HMAC over SHA-224 and SHA-3 (`hmac_acvp.vec`). HKDF uses `examples/hkdf.c` (`GSEC_HKDF_BIN`)
-against `openssl kdf HKDF`. PBKDF2 uses `examples/pbkdf2.c`
+against `openssl kdf HKDF`. The X9.63 KDF uses `examples/x963kdf.c`
+(`GSEC_X963KDF_BIN`) against `openssl kdf X963KDF`, and AES key wrap uses
+`examples/aes_kw.c` (`GSEC_AES_KW_BIN`) against the two Wycheproof files,
+because the pinned command line does not run the wrap modes. PBKDF2 uses `examples/pbkdf2.c`
 (`GSEC_PBKDF2_BIN`) against `openssl kdf PBKDF2`. Argon2 uses
 `examples/argon2.c` against `openssl kdf ARGON2D`, `ARGON2I`, and
 `ARGON2ID`, including the secret and the associated data from RFC 9106,
@@ -236,7 +239,7 @@ hand-edited expected digest would not have.
 
 The parser rejects a truncated hex string, an odd number of digits, an
 uppercase digit, a boolean expectation, and a length that does not match
-the bytes. `equal`, the hashes, `hmac`, `hkdf`, `pbkdf2`, `aes`,
+the bytes. `equal`, the hashes, `hmac`, `hkdf`, `pbkdf2`, `x963kdf`, `aes_kw`, `aes`,
 `aes_ctr`, `aes_cbc`, `des`, `rc2`, `rc4`, `scrypt`, `bcrypt`, `argon2`, `aes_gcm`, `chacha20_poly1305`, `x25519`, `ed25519`,
 `ecdh_p256`, `ecdh_p384`, `ecdh_p521`, `ecdsa_p256`, `ecdsa_p384`, `ecdsa_p521`, `ecdh_p521_acvp`, `ecdsa_p521_acvp`, `rsa_pkcs1`, `rsa_pss`, `rsa_private`,
 `rsa_crt`, `rsa_oaep`, `rsa_keygen_acvp`, `rsaes_pkcs1`, `mlkem512`, `mlkem768`, `mlkem1024`, `mldsa44`, `mldsa65`, `mldsa87` and `slhdsa` each

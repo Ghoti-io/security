@@ -75,6 +75,8 @@ every one of them.
 | Hash data | [`sha224.h`](include/ghoti.io/security/sha224.h), [`sha256.h`](include/ghoti.io/security/sha256.h), [`sha384.h`](include/ghoti.io/security/sha384.h), [`sha512.h`](include/ghoti.io/security/sha512.h), [`sha512_256.h`](include/ghoti.io/security/sha512_256.h), [`sha3.h`](include/ghoti.io/security/sha3.h), [`shake.h`](include/ghoti.io/security/shake.h) |
 | Prove a message came from someone who shares my key | [`hmac.h`](include/ghoti.io/security/hmac.h) |
 | Turn one strong secret into several keys | [`hkdf.h`](include/ghoti.io/security/hkdf.h) |
+| Wrap a key under another key (CMS, key stores) | [`aes_kw.h`](include/ghoti.io/security/aes_kw.h) |
+| Derive a key from an ECDH secret where a format names ANSI X9.63 | [`x963kdf.h`](include/ghoti.io/security/x963kdf.h) |
 | Turn a password into a key | [`pbkdf2.h`](include/ghoti.io/security/pbkdf2.h) |
 | Sign a message, or check a signature | [`ed25519.h`](include/ghoti.io/security/ed25519.h), [`ecdsa_p256.h`](include/ghoti.io/security/ecdsa_p256.h), [`ecdsa_p384.h`](include/ghoti.io/security/ecdsa_p384.h), [`ecdsa_p521.h`](include/ghoti.io/security/ecdsa_p521.h), [`rsa.h`](include/ghoti.io/security/rsa.h) (PSS) |
 | Sign or verify a digest made elsewhere | [`rsa.h`](include/ghoti.io/security/rsa.h) (`..._sign_digest`, `..._verify_digest`), the `..._digest` calls of the ECDSA headers |

@@ -64,6 +64,11 @@
 #define GSEC_Sha512 GHOTIIO_SECURITY(GSEC_Sha512)
 #define GSEC_Sha512_256 GHOTIIO_SECURITY(GSEC_Sha512_256)
 
+#define gsec_aes_kw_wrap GHOTIIO_SECURITY(gsec_aes_kw_wrap)
+#define gsec_aes_kw_unwrap GHOTIIO_SECURITY(gsec_aes_kw_unwrap)
+#define gsec_aes_kwp_wrap GHOTIIO_SECURITY(gsec_aes_kwp_wrap)
+#define gsec_aes_kwp_unwrap GHOTIIO_SECURITY(gsec_aes_kwp_unwrap)
+#define gsec_x963kdf GHOTIIO_SECURITY(gsec_x963kdf)
 #define gsec_aes_decrypt GHOTIIO_SECURITY(gsec_aes_decrypt)
 #define gsec_aes_decrypt_block GHOTIIO_SECURITY(gsec_aes_decrypt_block)
 #define gsec_aes_encrypt GHOTIIO_SECURITY(gsec_aes_encrypt)

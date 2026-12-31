@@ -21,6 +21,8 @@
 #include <ghoti.io/security/aes_cbc.h>
 #include <ghoti.io/security/aes_ctr.h>
 #include <ghoti.io/security/aes_gcm.h>
+#include <ghoti.io/security/aes_kw.h>
+#include <ghoti.io/security/x963kdf.h>
 #include <ghoti.io/security/chacha20_poly1305.h>
 #include <ghoti.io/security/ecdsa_p256.h>
 #include <ghoti.io/security/ecdsa_p384.h>
@@ -58,6 +60,79 @@
 #include "../../src/sha3/sha3.h"
 
 #define SECRET_LEN 8u
+
+/* Key wrap and the X9.63 KDF. The key encryption key, the key being wrapped
+ * and the shared secret are poisoned. A wrapped key is public, so it is
+ * unpoisoned before it is unwrapped, and then damaged. */
+static int cms_cases(void) {
+  static const size_t key_lens[3] = {16, 24, 32};
+  unsigned char kek[32];
+  unsigned char data[40];
+  unsigned char wrapped[48];
+  unsigned char out[200];
+  size_t n = 0;
+  size_t k;
+  size_t len;
+
+  for (k = 0; k < 3u; k++) {
+    memset(kek, 0x3c, sizeof kek);
+    memset(data, 0x5a, sizeof data);
+    gsec_poison(kek, sizeof kek);
+    gsec_poison(data, sizeof data);
+    if (gsec_aes_kw_wrap(kek, key_lens[k], data, 32, wrapped, 40) !=
+        GSEC_OK) {
+      return 62;
+    }
+    gsec_unpoison(wrapped, sizeof wrapped);
+    if (gsec_aes_kw_unwrap(kek, key_lens[k], wrapped, 40, out, 32) !=
+        GSEC_OK) {
+      return 63;
+    }
+    wrapped[3] ^= 1;
+    if (gsec_aes_kw_unwrap(kek, key_lens[k], wrapped, 40, out, 32) !=
+        GSEC_ERR_MISMATCH) {
+      return 64;
+    }
+    /* One block, and the general form. */
+    for (len = 5; len <= 29; len += 24) {
+      size_t w = GSEC_AES_KWP_WRAPPED_LEN(len);
+
+      if (gsec_aes_kwp_wrap(kek, key_lens[k], data, len, wrapped, w) !=
+          GSEC_OK) {
+        return 65;
+      }
+      gsec_unpoison(wrapped, sizeof wrapped);
+      if (gsec_aes_kwp_unwrap(kek, key_lens[k], wrapped, w, out, sizeof out,
+          &n) != GSEC_OK || n != len) {
+        return 66;
+      }
+      wrapped[0] ^= 1;
+      if (gsec_aes_kwp_unwrap(kek, key_lens[k], wrapped, w, out, sizeof out,
+          &n) != GSEC_ERR_MISMATCH) {
+        return 67;
+      }
+    }
+    gsec_wipe(out, sizeof out);
+  }
+  {
+    static const uint32_t hashes[5] = {GSEC_X963KDF_SHA1,
+        GSEC_X963KDF_SHA224, GSEC_X963KDF_SHA256, GSEC_X963KDF_SHA384,
+        GSEC_X963KDF_SHA512};
+
+    for (k = 0; k < 5u; k++) {
+      memset(data, 0x5a, sizeof data);
+      gsec_poison(data, sizeof data);
+      if (gsec_x963kdf(hashes[k], data, sizeof data, kek, 0, out,
+          sizeof out) != GSEC_OK) {
+        return 68;
+      }
+      gsec_wipe(out, sizeof out);
+    }
+  }
+  gsec_wipe(kek, sizeof kek);
+  gsec_wipe(data, sizeof data);
+  return 0;
+}
 
 /* Every AES call, on whichever implementation is forced. */
 static int aes_cases(unsigned char * secret) {
@@ -1341,6 +1416,9 @@ int main(void) {
       gsec_wipe(okm, sizeof okm);
     }
     gsec_wipe(key, sizeof key);
+  }
+  if (cms_cases() != 0) {
+    return 60;
   }
   if (rsa_keygen_cases() != 0) {
     return 43;

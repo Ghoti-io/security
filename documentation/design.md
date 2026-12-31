@@ -601,8 +601,10 @@ a compiler it cannot find. It builds; it runs nothing.
 | `gsec_shake128`, `gsec_shake256` | FIPS 202. The caller chooses the output length. `squeeze` takes bytes and keeps the context, which then takes no more input; `final` takes bytes and wipes it. CMS uses 32 and 64 bytes (RFC 8702). |
 | `gsec_hmac`, `gsec_hmac_verify` | HMAC over SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, or SHA3-224 to SHA3-512 (the block is then the sponge's rate); HKDF and PBKDF2 take the same nine. There is no HMAC over SHAKE, which none specifies. A key longer than the block is hashed first. Verify returns `GSEC_ERR_MISMATCH` when a tag of the digest length differs, and `GSEC_ERR_INVALID` when the length is wrong. |
 | `gsec_hkdf` | HKDF: extract, then expand. A salt of length zero is HashLen zero bytes. An output longer than 255 digests is `GSEC_ERR_LIMIT`. |
+| `gsec_x963kdf` | The ANSI X9.63 KDF (SEC 1 section 3.6.1) over SHA-1 or a SHA-2, which RFC 5753 names for the ECDH recipients of CMS. The shared secret is the ECDH output; the shared information is the caller's bytes. |
 | `gsec_pbkdf2` | PBKDF2. Zero iterations are `GSEC_ERR_INVALID`. A different function from `gsec_hkdf`. |
 | `gsec_aes_encrypt`, `gsec_aes_decrypt` | One AES block at 128, 192, or 256 bits. The schedule from encrypt init serves both directions. A key byte is not a table index. |
+| `gsec_aes_kw_wrap`, `gsec_aes_kw_unwrap`, `gsec_aes_kwp_wrap`, `gsec_aes_kwp_unwrap` | AES key wrap (RFC 3394) and with padding (RFC 5649). The integrity value, and for KWP the length and the padding, are checked together with arithmetic and answered once, `GSEC_ERR_MISMATCH` with the output wiped. A wrapped length that no wrapped key has is the same answer. |
 | `gsec_aes_ctr` | That block cipher in CTR. `GSEC_AES_CTR_BE` is the NIST counter. `GSEC_AES_CTR_LE` is the WinZip counter. |
 | `gsec_aes_gcm_init`, `gsec_aes_gcm_seal`, `gsec_aes_gcm_open`, `gsec_aes_gcm_wipe` | AES-GCM under a prepared key, for more than one message. Opening computes the tag over the ciphertext and compares it before it decrypts; a mismatch wipes the plaintext buffer. Nonce reuse under one key destroys authentication. |
 | `gsec_aes_gcm_encrypt`, `gsec_aes_gcm_decrypt` | The same, with the key expanded and wiped for one message. |
@@ -1403,6 +1405,7 @@ an RSA key, and a client certificate whose key is RSA, need phase 9.
 | 19 | ML-DSA-44, -65 and -87 are implemented | X.509 (RFC 9881) and TLS 1.3 signatures. FIPS 204 pure ML-DSA, hedged and deterministic, the signing and verification paths' secrets in constant time apart from the standard's rejection loop |
 | 20 | SLH-DSA is implemented, all twelve parameter sets | X.509 (RFC 9909) and TLS 1.3 signatures that rest on a hash function alone. FIPS 205 pure and pre-hash, hedged and deterministic, secrets in constant time |
 | 21 | P-521 ECDH and ECDSA are implemented | CNSA 1.0 and existing private PKIs name the curve. The same operations and rules as P-384, with SHA-512 for a message and 66-byte numbers |
+| 22 | AES key wrap, with and without padding, and the X9.63 KDF are implemented | What CMS EnvelopedData needs beside what was here: the key encryption of its ECDH and pre-shared key recipients |
 
 Nonces are the caller's. The GCM and ChaCha20-Poly1305 declarations say what a repeated nonce
 does. ECDSA signing uses RFC 6979 so the nonce is a

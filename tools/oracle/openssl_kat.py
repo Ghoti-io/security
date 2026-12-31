@@ -122,7 +122,7 @@ HASH_NAME = {
 COVERED = (
     "sha224", "sha256", "sha3_224", "sha3_256", "sha3_384", "sha3_512",
     "shake128", "shake256", "sha384", "sha512", "sha512_256", "sha1", "md5",
-    "hmac", "hkdf", "pbkdf2",
+    "hmac", "hkdf", "pbkdf2", "x963kdf", "aes_kw", "aes_kwp",
     "aes_encrypt", "aes_decrypt", "aes_ctr", "aes_cbc", "aes_gcm",
     "chacha20_poly1305", "des", "rc2", "rc4",
     "x25519", "ed25519", "ecdh_p256", "ecdh_p384", "ecdh_p521",
@@ -139,6 +139,92 @@ SEEN = set()
 
 def saw(*idents):
     SEEN.update(idents)
+
+
+# AES key wrap. The pinned image's OpenSSL command line does not stream the
+# wrap modes, so the judge is Wycheproof: its two files run both ways through
+# the library. A "valid" case unwraps to its message and the message wraps to
+# its ciphertext; every other case is refused. "acceptable" in these files is
+# the 8-byte key of RFC 3394, which KW does not define (SP 800-38F wants two
+# blocks), so it is refused too.
+KW_FILES = (
+    ("aes_wrap_test.json", "kw", 36, 129),
+    ("aes_kwp_test.json", "kwp", 77, 177),
+)
+
+
+def diff_aes_kw():
+    saw("aes_kw", "aes_kwp")
+    binary = os.environ.get("GSEC_AES_KW_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_AES_KW_BIN is not set\n")
+        return 1
+    for name, mode, least_valid, least_refused in KW_FILES:
+        if check_wycheproof_file("/opt/wycheproof/testvectors_v1/" + name,
+                "testvectors_v1/" + name):
+            return 1
+        data = load_wycheproof(name)
+        if data is None:
+            return 1
+        valid = 0
+        refused = 0
+        for group in data["testGroups"]:
+            for case in group["tests"]:
+                proc = subprocess.run([binary, mode + "-unwrap", case["key"],
+                    case["ct"] or "-"], capture_output=True, text=True)
+                if case["result"] != "valid":
+                    if proc.returncode != 1 or proc.stdout.strip():
+                        sys.stderr.write("%s tc %s was accepted\n" % (
+                            name, case["tcId"]))
+                        return 1
+                    refused += 1
+                    continue
+                back = subprocess.run([binary, mode + "-wrap", case["key"],
+                    case["msg"] or "-"], capture_output=True, text=True)
+                if proc.returncode != 0 or back.returncode != 0 \
+                        or proc.stdout.strip() != case["msg"] \
+                        or back.stdout.strip() != case["ct"]:
+                    sys.stderr.write("%s tc %s differs\n" % (
+                        name, case["tcId"]))
+                    return 1
+                valid += 1
+        if valid < least_valid or refused < least_refused:
+            sys.stderr.write("%s ran %s valid and %s refused\n" % (
+                name, valid, refused))
+            return 1
+        print("%s %s valid, %s refused" % (name, valid, refused))
+    return diff_x963kdf()
+
+
+def diff_x963kdf():
+    saw("x963kdf")
+    binary = os.environ.get("GSEC_X963KDF_BIN", "")
+    if not binary:
+        sys.stderr.write("GSEC_X963KDF_BIN is not set\n")
+        return 1
+    z = "1c7d7b5f0597b03d06a018466ed1a93e30ed4b04dc64ccdd"
+    info = "75eef81aa3041e33b80971203d2c0c52"
+    for alg, digest in (("sha1", "SHA1"), ("sha224", "SHA224"),
+            ("sha256", "SHA256"), ("sha384", "SHA384"), ("sha512", "SHA512")):
+        for info_hex, n in (("", 16), (info, 200)):
+            command = ["openssl", "kdf", "-keylen", str(n), "-kdfopt",
+                "digest:" + digest, "-kdfopt", "hexkey:" + z]
+            if info_hex:
+                command.extend(["-kdfopt", "hexinfo:" + info_hex])
+            command.append("X963KDF")
+            ref = subprocess.run(oracle_env.command("openssl", command),
+                capture_output=True, text=True)
+            want = colon_hex(ref.stdout)
+            got = subprocess.run([binary, alg, z, info_hex or "-", str(n)],
+                capture_output=True, text=True)
+            if ref.returncode != 0 or got.returncode != 0 \
+                    or len(want) != 2 * n \
+                    or not compare.hex_equal(got.stdout.strip(), want):
+                sys.stderr.write("x963kdf %s is %s, openssl says %s\n" % (
+                    alg, got.stdout.strip(), want))
+                return 1
+            print("x963kdf %s %s" % (alg, want))
+    return finish()
 
 
 def finish():
@@ -3827,7 +3913,7 @@ def diff_slhdsa():
                 % sizes[0])
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    return finish()
+    return diff_aes_kw()
 
 if __name__ == "__main__":
     sys.exit(main())

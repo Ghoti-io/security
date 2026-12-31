@@ -43,6 +43,7 @@
 #include <ghoti.io/security/aes_cbc.h>
 #include <ghoti.io/security/aes_ctr.h>
 #include <ghoti.io/security/aes_gcm.h>
+#include <ghoti.io/security/aes_kw.h>
 #include <ghoti.io/security/chacha20_poly1305.h>
 #include <ghoti.io/security/allocator.h>
 #include <ghoti.io/security/hkdf.h>
@@ -82,5 +83,6 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/sha512_256.h>
 #include <ghoti.io/security/x25519.h>
+#include <ghoti.io/security/x963kdf.h>
 
 #endif /* GHOTI_IO_GSEC_SECURITY_H */
