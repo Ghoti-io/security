@@ -232,14 +232,23 @@ There is a small program for each algorithm in [`examples/`](examples).
   only ML-DSA fits a thread with an 8 KB stack, and only just. 32-bit Arm
   needs more: 15 KB for P-256, P-384 and P-521, 12 KB for ML-KEM, and in
   Thumb-1 code 18 KB for P-384 and 36 KB for P-521.
+- **Private-key calls run on a stack of the library's own** on Linux and the
+  other ELF systems where cutil has fibers (not 32-bit Arm, RISC-V or
+  little-endian PowerPC), and on neither Windows nor macOS. Each thread gets one
+  of 128 KiB, which is zeroed after every call, signal frames included.
+  `gsec_private_stack_prepare()` makes it in advance, which you must do before
+  signing in a signal handler. Do not `longjmp` or throw out of a handler that
+  interrupts a call. A call that cannot allocate one still works, on your
+  stack, so keep the figures above.
 - **So do the others, though less.** Each call that handles a secret clears the
   stack it used before it returns: about 14 KB for scrypt and Argon2, 13 KB for
   RSA encryption, 8 KB for bcrypt, 6 KB for HMAC, HKDF, PBKDF2 and AES, 4 KB
   for the hashes, 4 KB for ChaCha20-Poly1305, and 3 KB for DES, RC2 and RC4.
 - **Registers are cleared when a call that handles a secret returns,** by GCC
   and Clang builds for x86, Arm, RISC-V, PowerPC, s390x and 64-bit SPARC. MSVC
-  builds and other targets clear none. A signal, debugger or core dump while
-  the call is running still sees them;
+  builds and other targets clear none. A debugger or core dump while the call
+  is running still sees them, and so does a signal, whose copy a private stack
+  wipes afterwards;
   [the design document](documentation/design.md) says what else is not covered.
 - **Linking the static archive? Bind at load time.** Use `-Wl,-z,now`, or run
   with `LD_BIND_NOW=1`. With lazy binding, the dynamic loader can copy

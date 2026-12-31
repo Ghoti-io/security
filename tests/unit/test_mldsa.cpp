@@ -38,6 +38,7 @@ extern "C" {
 
 #if !defined(GSEC_TEST_ASAN)
 #include "stack_scan.h"
+#include "private_stack_off.h"
 #endif
 
 using gsectest::Bytes;
@@ -1084,6 +1085,7 @@ void one_call(void * arg) {
  * rho'' of a deterministic signature, the packed s1 and s2, and the first
  * polynomials of s1 and of the mask y as they are held in memory. */
 TEST(Mldsa, NoSecretIsLeftOnTheStack) {
+  const gsectest::PrivateStackOff off;
   for (const Set & s : kSets) {
     SCOPED_TRACE(s.name);
     Key key(s, 19);

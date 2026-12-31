@@ -48,6 +48,7 @@
 #include <ghoti.io/security/secret.h>
 
 #include "../core/mask.h"
+#include "../core/private_stack.h"
 #include "../core/registers.h"
 #include "bn.h"
 #include "rsa_key.h"
@@ -619,7 +620,10 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_keygen_body(size_t bits,
       e, e_len, key);
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_keygen_body, size_t, bits, const void *, e, size_t,
+    e_len, GSEC_RsaPrivateKey **, key)
+
 GSEC_Result gsec_rsa_keygen(size_t bits, const void * e, size_t e_len,
     GSEC_RsaPrivateKey ** key) {
-  return registers_clear_then(rsa_keygen_body(bits, e, e_len, key));
+  return registers_clear_then(rsa_keygen_body_private(bits, e, e_len, key));
 }

@@ -36,6 +36,7 @@
 #if defined(__linux__) || defined(_WIN32)
 
 #include "stack_scan.h"
+#include "private_stack_off.h"
 #include "symmetric_calls.h"
 #include "../vec_reader.h"
 
@@ -469,6 +470,7 @@ void symmetric(gsectest::ScanStack & stack) {
     if (!probing()) {                                                         \
       GTEST_SKIP() << "check-burn-depth runs this against a probe build";     \
     }                                                                         \
+    const gsectest::PrivateStackOff off;                                      \
     gsectest::ScanStack stack(kStack);                                        \
     body;                                                                     \
   }

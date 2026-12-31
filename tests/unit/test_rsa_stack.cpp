@@ -56,6 +56,7 @@ extern "C" {
 }
 
 #include "stack_scan.h"
+#include "private_stack_off.h"
 #include "../keygen_source.h"
 #include "../vec_reader.h"
 
@@ -107,15 +108,17 @@ constexpr size_t kStack = 256 * 1024;
  * 1 KiB. On SPARC V9
  * registers_clear_then zeroes the register windows from the public function
  * down, 5,456 bytes, after the clear, and each frame it takes there has a
- * frame pointer in it, which is not zero. */
+ * frame pointer in it, which is not zero. A frame more for each public
+ * function, which chooses the stack its body runs on; the PSS calls that draw
+ * their salt are one public call inside another. */
 #if defined(__sparc__) && defined(__arch64__)
-constexpr size_t kAbove = 6656;
+constexpr size_t kAbove = 7168;
 #elif defined(__s390x__)
-constexpr size_t kAbove = 1792;
+constexpr size_t kAbove = 2304;
 #elif defined(__powerpc64__) || defined(_WIN64)
-constexpr size_t kAbove = 1536;
+constexpr size_t kAbove = 2048;
 #else
-constexpr size_t kAbove = 1024;
+constexpr size_t kAbove = 1536;
 #endif
 #if defined(__sparc__) && defined(__arch64__)
 /* The clear zeroes the register windows last, in frames below its bytes, 5,456
@@ -597,6 +600,7 @@ void check_generation(gsectest::ScanStack & stack) {
  * primes of two widths. */
 TEST(RsaStack, NoSecretIsLeftOnTheStack) {
   gsectest::ScanStack stack(kStack);
+  const gsectest::PrivateStackOff off;
   check(stack, "balanced-2048");
   check(stack, "p-shorter");
   check_generation(stack);

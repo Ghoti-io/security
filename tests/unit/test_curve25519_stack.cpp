@@ -57,6 +57,7 @@
 #if !defined(GSEC_UNDER_ASAN)
 
 #include "stack_scan.h"
+#include "private_stack_off.h"
 
 namespace {
 
@@ -135,6 +136,7 @@ Bytes clamped(Bytes k) {
 
 TEST(Curve25519Stack, NoSecretIsLeftOnTheStack) {
   gsectest::ScanStack stack(kStack);
+  const gsectest::PrivateStackOff off;
 
   /* The control: a scan that cannot find what was left proves nothing. */
   const Bytes d = hex(

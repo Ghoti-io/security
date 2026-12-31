@@ -52,6 +52,7 @@ extern "C" {
 
 #if !defined(GSEC_TEST_ASAN)
 #include "stack_scan.h"
+#include "private_stack_off.h"
 #endif
 
 using gsectest::Bytes;
@@ -996,6 +997,7 @@ Bytes keyed_state(const Bytes & sk_prf, uint8_t pad) {
  * WOTS+ secret of the last key pair of the top tree, which key generation,
  * signing and gsec_slhdsa_public all compute, and the last FORS secret. */
 TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
+  const gsectest::PrivateStackOff off;
   for (const Set & s : kSets) {
     SCOPED_TRACE(s.name);
     if (skip_signing(s)) {
@@ -1087,6 +1089,7 @@ TEST(Slhdsa, NoSecretIsLeftOnTheStack) {
  * frames. No secret is known to be left there for the clear to remove, so what
  * is looked for is the clear itself: that many zero bytes in a row. */
 TEST(Slhdsa, ASecretCallClearsTheStackBelowIt) {
+  const gsectest::PrivateStackOff off;
   for (const Set & s : kSets) {
     SCOPED_TRACE(s.name);
     if (skip_signing(s)) {

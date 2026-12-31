@@ -126,6 +126,40 @@ GSEC_API void gsec_unpoison(void * p, size_t n);
  */
 GSEC_API GSEC_Result gsec_registers_clear(void);
 
+/**
+ * @brief Allocate the calling thread's private stack now.
+ *
+ * Where the platform allows it, every function of this library that uses a
+ * private or secret key (ECDSA, Ed25519, ECDH and X25519 with their key
+ * generation and public keys, the RSA private-key operations, key generation
+ * and private key objects, ML-KEM key generation and decapsulation, ML-DSA and
+ * SLH-DSA key generation, signing and public keys) runs on a stack that the
+ * library owns, one for each thread, and zeroes what it wrote there before it
+ * returns. That includes what a signal handler run during the call left, a
+ * copy of every register among it. Verification and encryption to a public key
+ * stay on the caller's stack.
+ *
+ * A thread's stack is made by its first such call and freed when the thread
+ * ends. This makes it ahead of time, so that the first call is not slower than
+ * the rest and so that a program can learn whether it has one: a call that
+ * cannot allocate it does not fail, but runs on the caller's stack and clears
+ * a fixed depth of it, as every call does where there is no private stack
+ * (Windows, macOS, and processors for which cutil has no fibers). The library's
+ * design document says what each of the two covers.
+ *
+ * Allocating takes memory from the C library and from the system, so it is not
+ * safe in a signal handler. A program that signs in one calls this first, on
+ * each thread that may run the handler.
+ *
+ * A function that the operation calls back, such as an allocator of the
+ * program's, and a signal handler run during the operation, run on the private
+ * stack. None of them may leave it by `longjmp` or by throwing.
+ *
+ * @return ::GSEC_OK, ::GSEC_ERR_OOM when the stack cannot be allocated, or
+ *   ::GSEC_ERR_UNSUPPORTED where there are no private stacks.
+ */
+GSEC_API GSEC_Result gsec_private_stack_prepare(void);
+
 #ifdef __cplusplus
 }
 #endif

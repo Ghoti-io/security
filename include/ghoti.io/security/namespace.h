@@ -202,6 +202,7 @@
 #define gsec_md5_update GHOTIIO_SECURITY(gsec_md5_update)
 #define gsec_pbkdf2 GHOTIIO_SECURITY(gsec_pbkdf2)
 #define gsec_poison GHOTIIO_SECURITY(gsec_poison)
+#define gsec_private_stack_prepare GHOTIIO_SECURITY(gsec_private_stack_prepare)
 #define gsec_registers_clear GHOTIIO_SECURITY(gsec_registers_clear)
 #define gsec_random_bytes GHOTIIO_SECURITY(gsec_random_bytes)
 #define gsec_random_open GHOTIIO_SECURITY(gsec_random_open)

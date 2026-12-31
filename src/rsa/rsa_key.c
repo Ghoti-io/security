@@ -41,6 +41,7 @@
 #include <ghoti.io/security/rsa.h>
 #include <ghoti.io/security/secret.h>
 
+#include "../core/private_stack.h"
 #include "../core/registers.h"
 #include "bn.h"
 #include "rsa_key.h"
@@ -394,9 +395,12 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_new_body(
   return rsa_private_key_new_internal(gsec_allocator_default(), parts, key);
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_key_new_body, const GSEC_RsaPrivateParts *,
+    parts, GSEC_RsaPrivateKey **, key)
+
 GSEC_Result gsec_rsa_private_key_new(
     const GSEC_RsaPrivateParts * parts, GSEC_RsaPrivateKey ** key) {
-  return registers_clear_then(rsa_private_key_new_body(parts, key));
+  return registers_clear_then(rsa_private_key_new_body_private(parts, key));
 }
 
 void gsec_rsa_private_key_free(GSEC_RsaPrivateKey * key) {
@@ -483,8 +487,11 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_export_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_key_export_body, const GSEC_RsaPrivateKey *,
+    key, void *, buf, size_t, buf_len, GSEC_RsaPrivateParts *, parts)
+
 GSEC_Result gsec_rsa_private_key_export(const GSEC_RsaPrivateKey * key,
     void * buf, size_t buf_len, GSEC_RsaPrivateParts * parts) {
   return registers_clear_then(
-      rsa_private_key_export_body(key, buf, buf_len, parts));
+      rsa_private_key_export_body_private(key, buf, buf_len, parts));
 }

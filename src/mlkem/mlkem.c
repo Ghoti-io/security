@@ -51,6 +51,7 @@
 #include "../core/burn_probe.h"
 #include "../core/mask.h"
 #include "../core/overlap.h"
+#include "../core/private_stack.h"
 #include "../core/registers.h"
 #include "../sha3/sha3.h"
 #include "mlkem.h"
@@ -779,8 +780,10 @@ GSEC_OUT_OF_LINE static GSEC_Result mlkem512_keygen_body(void * ek, void * dk) {
   return mlkem_keygen(&mlkem512_params, ek, dk);
 }
 
+GSEC_ON_PRIVATE_STACK(mlkem512_keygen_body, void *, ek, void *, dk)
+
 GSEC_Result gsec_mlkem512_keygen(void * ek, void * dk) {
-  return registers_clear_then(mlkem512_keygen_body(ek, dk));
+  return registers_clear_then(mlkem512_keygen_body_private(ek, dk));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem512_encaps_body(
@@ -798,17 +801,23 @@ GSEC_OUT_OF_LINE static GSEC_Result mlkem512_decaps_body(
   return mlkem_decaps(&mlkem512_params, dk, dk_len, ct, ct_len, ss);
 }
 
+GSEC_ON_PRIVATE_STACK(mlkem512_decaps_body, const void *, dk, size_t, dk_len,
+    const void *, ct, size_t, ct_len, void *, ss)
+
 GSEC_Result gsec_mlkem512_decaps(
     const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
-  return registers_clear_then(mlkem512_decaps_body(dk, dk_len, ct, ct_len, ss));
+  return registers_clear_then(
+      mlkem512_decaps_body_private(dk, dk_len, ct, ct_len, ss));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem768_keygen_body(void * ek, void * dk) {
   return mlkem_keygen(&mlkem768_params, ek, dk);
 }
 
+GSEC_ON_PRIVATE_STACK(mlkem768_keygen_body, void *, ek, void *, dk)
+
 GSEC_Result gsec_mlkem768_keygen(void * ek, void * dk) {
-  return registers_clear_then(mlkem768_keygen_body(ek, dk));
+  return registers_clear_then(mlkem768_keygen_body_private(ek, dk));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem768_encaps_body(
@@ -826,9 +835,13 @@ GSEC_OUT_OF_LINE static GSEC_Result mlkem768_decaps_body(
   return mlkem_decaps(&mlkem768_params, dk, dk_len, ct, ct_len, ss);
 }
 
+GSEC_ON_PRIVATE_STACK(mlkem768_decaps_body, const void *, dk, size_t, dk_len,
+    const void *, ct, size_t, ct_len, void *, ss)
+
 GSEC_Result gsec_mlkem768_decaps(
     const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
-  return registers_clear_then(mlkem768_decaps_body(dk, dk_len, ct, ct_len, ss));
+  return registers_clear_then(
+      mlkem768_decaps_body_private(dk, dk_len, ct, ct_len, ss));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_keygen_body(
@@ -836,8 +849,10 @@ GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_keygen_body(
   return mlkem_keygen(&mlkem1024_params, ek, dk);
 }
 
+GSEC_ON_PRIVATE_STACK(mlkem1024_keygen_body, void *, ek, void *, dk)
+
 GSEC_Result gsec_mlkem1024_keygen(void * ek, void * dk) {
-  return registers_clear_then(mlkem1024_keygen_body(ek, dk));
+  return registers_clear_then(mlkem1024_keygen_body_private(ek, dk));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_encaps_body(
@@ -855,8 +870,11 @@ GSEC_OUT_OF_LINE static GSEC_Result mlkem1024_decaps_body(
   return mlkem_decaps(&mlkem1024_params, dk, dk_len, ct, ct_len, ss);
 }
 
+GSEC_ON_PRIVATE_STACK(mlkem1024_decaps_body, const void *, dk, size_t, dk_len,
+    const void *, ct, size_t, ct_len, void *, ss)
+
 GSEC_Result gsec_mlkem1024_decaps(
     const void * dk, size_t dk_len, const void * ct, size_t ct_len, void * ss) {
   return registers_clear_then(
-      mlkem1024_decaps_body(dk, dk_len, ct, ct_len, ss));
+      mlkem1024_decaps_body_private(dk, dk_len, ct, ct_len, ss));
 }

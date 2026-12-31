@@ -32,6 +32,7 @@
 #include <ghoti.io/security/x25519.h>
 
 #include "../core/burn_probe.h"
+#include "../core/private_stack.h"
 #include "../core/registers.h"
 #include "../curve25519/fe25519.h"
 #include "../ec/burn.h"
@@ -156,8 +157,11 @@ GSEC_OUT_OF_LINE static GSEC_Result x25519_api_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(
+    x25519_api_body, const void *, scalar, const void *, point, void *, out)
+
 GSEC_Result gsec_x25519(const void * scalar, const void * point, void * out) {
-  return registers_clear_then(x25519_api_body(scalar, point, out));
+  return registers_clear_then(x25519_api_body_private(scalar, point, out));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result x25519_public_body(
@@ -167,8 +171,10 @@ GSEC_OUT_OF_LINE static GSEC_Result x25519_public_body(
   return gsec_x25519(scalar, base, out);
 }
 
+GSEC_ON_PRIVATE_STACK(x25519_public_body, const void *, scalar, void *, out)
+
 GSEC_Result gsec_x25519_public(const void * scalar, void * out) {
-  return registers_clear_then(x25519_public_body(scalar, out));
+  return registers_clear_then(x25519_public_body_private(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -202,6 +208,8 @@ GSEC_OUT_OF_LINE static GSEC_Result x25519_keygen_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(x25519_keygen_body, void *, scalar, void *, out)
+
 GSEC_Result gsec_x25519_keygen(void * scalar, void * out) {
-  return registers_clear_then(x25519_keygen_body(scalar, out));
+  return registers_clear_then(x25519_keygen_body_private(scalar, out));
 }

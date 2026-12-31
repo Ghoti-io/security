@@ -22,7 +22,7 @@ NO_SECRET = {
         "gsec_sha512_init", "gsec_sha512_256_init", "gsec_md5_init",
         "gsec_allocator_default", "gsec_limits_default",
         "gsec_result_string", "gsec_version_string", "gsec_version_number",
-        "gsec_random_open",
+        "gsec_random_open", "gsec_private_stack_prepare",
     ],
     "writes zeros and reads nothing": [
         "gsec_wipe", "gsec_aes_encrypt_wipe", "gsec_aes_ctr_wipe",

@@ -76,6 +76,7 @@ extern "C" {
 #if !defined(GSEC_UNDER_ASAN)
 
 #include "stack_scan.h"
+#include "private_stack_off.h"
 
 namespace {
 
@@ -431,6 +432,7 @@ void check_p521(gsectest::ScanStack & stack) {
 /* One test, which is what check-stack-levels counts. */
 TEST(EcStack, NoSecretIsLeftOnTheStack) {
   gsectest::ScanStack stack(kStack);
+  const gsectest::PrivateStackOff off;
   check_p256(stack);
   check_p384(stack);
   check_p521(stack);

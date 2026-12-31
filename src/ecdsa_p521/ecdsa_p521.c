@@ -35,9 +35,10 @@
 #include <ghoti.io/security/secret.h>
 #include <ghoti.io/security/sha512.h>
 
-#include "../core/unwrapped.h"
 #include "../core/burn_probe.h"
+#include "../core/private_stack.h"
 #include "../core/registers.h"
+#include "../core/unwrapped.h"
 #include "../ec/burn.h"
 #include "../ecdsa/rfc6979.h"
 #include "../p521/p521_point.h"
@@ -107,8 +108,10 @@ GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p521_public_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(ecdsa_p521_public_body, const void *, scalar, void *, out)
+
 GSEC_Result gsec_ecdsa_p521_public(const void * scalar, void * out) {
-  return registers_clear_then(ecdsa_p521_public_body(scalar, out));
+  return registers_clear_then(ecdsa_p521_public_body_private(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -155,8 +158,10 @@ GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p521_keygen_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(ecdsa_p521_keygen_body, void *, scalar, void *, out)
+
 GSEC_Result gsec_ecdsa_p521_keygen(void * scalar, void * out) {
-  return registers_clear_then(ecdsa_p521_keygen_body(scalar, out));
+  return registers_clear_then(ecdsa_p521_keygen_body_private(scalar, out));
 }
 
 GSEC_OUT_OF_LINE
@@ -268,10 +273,13 @@ GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p521_sign_digest_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(ecdsa_p521_sign_digest_body, const void *, scalar,
+    uint32_t, hash, const void *, digest, size_t, digest_len, void *, sig)
+
 GSEC_Result gsec_ecdsa_p521_sign_digest(const void * scalar, uint32_t hash,
     const void * digest, size_t digest_len, void * sig) {
-  return registers_clear_then(
-      ecdsa_p521_sign_digest_body(scalar, hash, digest, digest_len, sig));
+  return registers_clear_then(ecdsa_p521_sign_digest_body_private(
+      scalar, hash, digest, digest_len, sig));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p521_sign_body(
@@ -293,9 +301,13 @@ GSEC_OUT_OF_LINE static GSEC_Result ecdsa_p521_sign_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(ecdsa_p521_sign_body, const void *, scalar, const void *,
+    msg, size_t, msg_len, void *, sig)
+
 GSEC_Result gsec_ecdsa_p521_sign(
     const void * scalar, const void * msg, size_t msg_len, void * sig) {
-  return registers_clear_then(ecdsa_p521_sign_body(scalar, msg, msg_len, sig));
+  return registers_clear_then(
+      ecdsa_p521_sign_body_private(scalar, msg, msg_len, sig));
 }
 
 /* Everything here is public. */

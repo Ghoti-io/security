@@ -239,6 +239,8 @@ ifeq ($(OS_NAME), Linux)
 # lazy binding, which is a write target in a process that holds keys.
 HARDEN_LDFLAGS := -Wl,-z,relro,-z,now
 LDFLAGS += $(HARDEN_LDFLAGS)
+# The private stacks (src/core/private_stack.c) are freed by a thread key.
+LDFLAGS += -pthread
 endif
 ifdef PREFIX
 LDFLAGS += -Wl,-rpath,$(LIB_INSTALL_PATH)/$(SUITE)
@@ -285,7 +287,8 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harden \
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
-	check-registers check-registers-asm check-stack-clear
+	check-registers check-registers-asm check-stack-clear \
+	check-private-stack
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -1092,7 +1095,7 @@ need_gate_compilers = [ -n "$(strip $(GATE_COMPILERS))" ] || { \
 STACK_LEVELS := O0 O1 O3 Og Os
 STACK_SCAN_FILTER := *LeftOnTheStack*
 STACK_SCAN_TESTS := testMlkem testMldsa testSlhdsa testEc_stack testRsa_stack testCurve25519_stack \
-	testSymmetric_stack
+	testSymmetric_stack testPrivate_stack
 
 check-stack-levels: ## Run the stack-residue scans with each compiler at -O0, -O1, -O3, -Og and -Os
 ifeq ($(OS_NAME), Linux)
@@ -1208,6 +1211,31 @@ check-burn-depth-cross: ## Fail when a clear is too shallow on any target the li
 STACK_FAMILIES := 'hash:sha|md5' 'mac:hmac|hkdf|pbkdf2' 'aes:aes' \
 	'chacha:chacha20' 'cipher:des|rc2|rc4' 'kdf:argon2|scrypt' \
 	'bcrypt:bcrypt'
+
+check-private-stack: ## Fail if the private stack tests pass a library that does not wipe one
+ifeq ($(OS_NAME), Linux)
+	@$(call need_gate_compilers,check-private-stack)
+	@for cc in $(GATE_COMPILERS); do \
+	$(call need_compiler,check-private-stack,$$cc); \
+	case $$cc in *clang*) cxx=clang++;; *) cxx='$(CXX)';; esac; \
+	for plant in NO_PRIVATE_WIPE:NothingIsLeftOnTheStack NO_ALT_STACK:AHandlerOnAnAlternateStackLeavesTheProgramsStackAlone; do \
+		name=$${plant%%:*}; test=PrivateStack.$${plant#*:}; \
+		dir=./build/$(BUILD)-planted-$$name-$$(basename $$cc); \
+		$(MAKE) --no-print-directory BUILD_DIR=$$dir CC=$$cc CXX=$$cxx \
+			EXTRA_CFLAGS=-DGSEC_PLANT_$$name TEST_GATES= \
+			$$dir/apps/testPrivate_stack$(EXE_EXTENSION) > /dev/null || exit 1; \
+		if LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$dir/apps/testPrivate_stack$(EXE_EXTENSION) \
+			--gtest_filter=$$test > $$dir/planted.log 2>&1; then \
+			printf 'check-private-stack: %s passed a library built by %s with GSEC_PLANT_%s\n' $$test $$cc $$name >&2; exit 1; \
+		fi; \
+		grep -q "\[  FAILED  \] $$test" $$dir/planted.log \
+			|| { cat $$dir/planted.log; printf 'check-private-stack: %s did not fail by its own assertion with %s\n' $$test $$cc >&2; exit 1; }; \
+		printf 'check-private-stack: %s fails with GSEC_PLANT_%s, built by %s\n' $$test $$name $$cc; \
+	done; \
+	done
+else
+	@printf 'check-private-stack: skipped (Linux only)\n'
+endif
 
 check-stack-clear: ## Fail if the symmetric stack scan passes a library that clears nothing
 ifeq ($(OS_NAME), Linux)

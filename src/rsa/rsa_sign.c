@@ -38,6 +38,7 @@
 #include <ghoti.io/security/sha384.h>
 #include <ghoti.io/security/sha512.h>
 
+#include "../core/private_stack.h"
 #include "../core/registers.h"
 #include "bn.h"
 #include "rsa_key.h"
@@ -462,10 +463,15 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_pkcs1_v15_sign_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_pkcs1_v15_sign_body, uint32_t, hash,
+    const void *, n, size_t, n_len, const void *, e, size_t, e_len,
+    const void *, d, size_t, d_len, const void *, msg, size_t, msg_len, int,
+    hashed, void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_rsa_private_pkcs1_v15_sign(uint32_t hash, const void * n,
     size_t n_len, const void * e, size_t e_len, const void * d, size_t d_len,
     const void * msg, size_t msg_len, void * sig, size_t sig_len) {
-  return registers_clear_then(rsa_private_pkcs1_v15_sign_body(
+  return registers_clear_then(rsa_private_pkcs1_v15_sign_body_private(
       hash, n, n_len, e, e_len, d, d_len, msg, msg_len, 0, sig, sig_len));
 }
 
@@ -473,8 +479,8 @@ GSEC_Result gsec_rsa_private_pkcs1_v15_sign_digest(uint32_t hash,
     const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
     size_t d_len, const void * digest, size_t digest_len, void * sig,
     size_t sig_len) {
-  return registers_clear_then(rsa_private_pkcs1_v15_sign_body(hash, n, n_len,
-      e, e_len, d, d_len, digest, digest_len, 1, sig, sig_len));
+  return registers_clear_then(rsa_private_pkcs1_v15_sign_body_private(
+      hash, n, n_len, e, e_len, d, d_len, digest, digest_len, 1, sig, sig_len));
 }
 
 RSA_BODY static GSEC_Result one_shot_pss_sign(uint32_t hash, uint32_t mgf_hash,
@@ -512,22 +518,27 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_pss_sign_body(uint32_t hash,
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_pss_sign_body, uint32_t, hash, uint32_t,
+    mgf_hash, const void *, n, size_t, n_len, const void *, e, size_t, e_len,
+    const void *, d, size_t, d_len, const void *, msg, size_t, msg_len, int,
+    hashed, void *, sig, size_t, sig_len, const void *, salt, size_t, salt_len)
+
 GSEC_Result gsec_rsa_private_pss_sign(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
     size_t d_len, const void * msg, size_t msg_len, void * sig, size_t sig_len,
     const void * salt, size_t salt_len) {
-  return registers_clear_then(rsa_private_pss_sign_body(hash, mgf_hash, n,
-      n_len, e, e_len, d, d_len, msg, msg_len, 0, sig, sig_len, salt,
-      salt_len));
+  return registers_clear_then(
+      rsa_private_pss_sign_body_private(hash, mgf_hash, n, n_len, e, e_len, d,
+          d_len, msg, msg_len, 0, sig, sig_len, salt, salt_len));
 }
 
 GSEC_Result gsec_rsa_private_pss_sign_digest(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
     size_t d_len, const void * digest, size_t digest_len, void * sig,
     size_t sig_len, const void * salt, size_t salt_len) {
-  return registers_clear_then(rsa_private_pss_sign_body(hash, mgf_hash, n,
-      n_len, e, e_len, d, d_len, digest, digest_len, 1, sig, sig_len, salt,
-      salt_len));
+  return registers_clear_then(
+      rsa_private_pss_sign_body_private(hash, mgf_hash, n, n_len, e, e_len, d,
+          d_len, digest, digest_len, 1, sig, sig_len, salt, salt_len));
 }
 
 /* The checks of a signing call that has a key object. */
@@ -573,17 +584,21 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_pkcs1_v15_sign_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_key_pkcs1_v15_sign_body,
+    const GSEC_RsaPrivateKey *, key, uint32_t, hash, const void *, msg, size_t,
+    msg_len, int, hashed, void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign(const GSEC_RsaPrivateKey * key,
     uint32_t hash, const void * msg, size_t msg_len, void * sig,
     size_t sig_len) {
-  return registers_clear_then(rsa_private_key_pkcs1_v15_sign_body(
+  return registers_clear_then(rsa_private_key_pkcs1_v15_sign_body_private(
       key, hash, msg, msg_len, 0, sig, sig_len));
 }
 
 GSEC_Result gsec_rsa_private_key_pkcs1_v15_sign_digest(
     const GSEC_RsaPrivateKey * key, uint32_t hash, const void * digest,
     size_t digest_len, void * sig, size_t sig_len) {
-  return registers_clear_then(rsa_private_key_pkcs1_v15_sign_body(
+  return registers_clear_then(rsa_private_key_pkcs1_v15_sign_body_private(
       key, hash, digest, digest_len, 1, sig, sig_len));
 }
 
@@ -613,18 +628,23 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_pss_sign_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_key_pss_sign_body, const GSEC_RsaPrivateKey *,
+    key, uint32_t, hash, uint32_t, mgf_hash, const void *, msg, size_t, msg_len,
+    int, hashed, void *, sig, size_t, sig_len, const void *, salt, size_t,
+    salt_len)
+
 GSEC_Result gsec_rsa_private_key_pss_sign(const GSEC_RsaPrivateKey * key,
     uint32_t hash, uint32_t mgf_hash, const void * msg, size_t msg_len,
     void * sig, size_t sig_len, const void * salt, size_t salt_len) {
-  return registers_clear_then(rsa_private_key_pss_sign_body(key, hash,
-      mgf_hash, msg, msg_len, 0, sig, sig_len, salt, salt_len));
+  return registers_clear_then(rsa_private_key_pss_sign_body_private(
+      key, hash, mgf_hash, msg, msg_len, 0, sig, sig_len, salt, salt_len));
 }
 
 GSEC_Result gsec_rsa_private_key_pss_sign_digest(
     const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
     const void * digest, size_t digest_len, void * sig, size_t sig_len,
     const void * salt, size_t salt_len) {
-  return registers_clear_then(rsa_private_key_pss_sign_body(key, hash,
+  return registers_clear_then(rsa_private_key_pss_sign_body_private(key, hash,
       mgf_hash, digest, digest_len, 1, sig, sig_len, salt, salt_len));
 }
 
@@ -661,20 +681,26 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_pss_sign_random_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_pss_sign_random_body, uint32_t, hash,
+    uint32_t, mgf_hash, const void *, n, size_t, n_len, const void *, e, size_t,
+    e_len, const void *, d, size_t, d_len, const void *, msg, size_t, msg_len,
+    int, hashed, void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_rsa_private_pss_sign_random(uint32_t hash, uint32_t mgf_hash,
     const void * n, size_t n_len, const void * e, size_t e_len, const void * d,
     size_t d_len, const void * msg, size_t msg_len, void * sig,
     size_t sig_len) {
-  return registers_clear_then(rsa_private_pss_sign_random_body(hash, mgf_hash,
-      n, n_len, e, e_len, d, d_len, msg, msg_len, 0, sig, sig_len));
+  return registers_clear_then(rsa_private_pss_sign_random_body_private(hash,
+      mgf_hash, n, n_len, e, e_len, d, d_len, msg, msg_len, 0, sig, sig_len));
 }
 
 GSEC_Result gsec_rsa_private_pss_sign_digest_random(uint32_t hash,
     uint32_t mgf_hash, const void * n, size_t n_len, const void * e,
     size_t e_len, const void * d, size_t d_len, const void * digest,
     size_t digest_len, void * sig, size_t sig_len) {
-  return registers_clear_then(rsa_private_pss_sign_random_body(hash, mgf_hash,
-      n, n_len, e, e_len, d, d_len, digest, digest_len, 1, sig, sig_len));
+  return registers_clear_then(
+      rsa_private_pss_sign_random_body_private(hash, mgf_hash, n, n_len, e,
+          e_len, d, d_len, digest, digest_len, 1, sig, sig_len));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_pss_sign_random_body(
@@ -696,16 +722,21 @@ GSEC_OUT_OF_LINE static GSEC_Result rsa_private_key_pss_sign_random_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(rsa_private_key_pss_sign_random_body,
+    const GSEC_RsaPrivateKey *, key, uint32_t, hash, uint32_t, mgf_hash,
+    const void *, msg, size_t, msg_len, int, hashed, void *, sig, size_t,
+    sig_len)
+
 GSEC_Result gsec_rsa_private_key_pss_sign_random(const GSEC_RsaPrivateKey * key,
     uint32_t hash, uint32_t mgf_hash, const void * msg, size_t msg_len,
     void * sig, size_t sig_len) {
-  return registers_clear_then(rsa_private_key_pss_sign_random_body(
+  return registers_clear_then(rsa_private_key_pss_sign_random_body_private(
       key, hash, mgf_hash, msg, msg_len, 0, sig, sig_len));
 }
 
 GSEC_Result gsec_rsa_private_key_pss_sign_digest_random(
     const GSEC_RsaPrivateKey * key, uint32_t hash, uint32_t mgf_hash,
     const void * digest, size_t digest_len, void * sig, size_t sig_len) {
-  return registers_clear_then(rsa_private_key_pss_sign_random_body(
+  return registers_clear_then(rsa_private_key_pss_sign_random_body_private(
       key, hash, mgf_hash, digest, digest_len, 1, sig, sig_len));
 }

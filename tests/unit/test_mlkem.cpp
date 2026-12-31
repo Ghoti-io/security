@@ -40,6 +40,7 @@ extern "C" {
 
 #if !defined(GSEC_TEST_ASAN)
 #include "stack_scan.h"
+#include "private_stack_off.h"
 #endif
 
 using gsectest::Bytes;
@@ -1266,6 +1267,7 @@ void scan_set(const Set & ps) {
 }  /* namespace */
 
 TEST(MlkemStack, NoSecretIsLeftOnTheStack) {
+  const gsectest::PrivateStackOff off;
   for (const Set & ps : kSets) {
     scan_set(ps);
     ASSERT_FALSE(HasFatalFailure());

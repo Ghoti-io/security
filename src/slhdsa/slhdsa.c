@@ -49,10 +49,11 @@
 #include <ghoti.io/security/sha512.h>
 #include <ghoti.io/security/slhdsa.h>
 
-#include "../core/unwrapped.h"
 #include "../core/burn_probe.h"
 #include "../core/overlap.h"
+#include "../core/private_stack.h"
 #include "../core/registers.h"
+#include "../core/unwrapped.h"
 #include "../sha3/sha3.h"
 #include "slhdsa.h"
 
@@ -649,9 +650,13 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_keygen_body(
   return keygen(set, NULL, 0, 0, pk, pk_len, sk, sk_len);
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_keygen_body, uint32_t, set, void *, pk, size_t,
+    pk_len, void *, sk, size_t, sk_len)
+
 GSEC_Result gsec_slhdsa_keygen(
     uint32_t set, void * pk, size_t pk_len, void * sk, size_t sk_len) {
-  return registers_clear_then(slhdsa_keygen_body(set, pk, pk_len, sk, sk_len));
+  return registers_clear_then(
+      slhdsa_keygen_body_private(set, pk, pk_len, sk, sk_len));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result slhdsa_keygen_from_seed_body(uint32_t set,
@@ -660,9 +665,13 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_keygen_from_seed_body(uint32_t set,
   return keygen(set, seed, seed_len, 1, pk, pk_len, sk, sk_len);
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_keygen_from_seed_body, uint32_t, set, const void *,
+    seed, size_t, seed_len, void *, pk, size_t, pk_len, void *, sk, size_t,
+    sk_len)
+
 GSEC_Result gsec_slhdsa_keygen_from_seed(uint32_t set, const void * seed,
     size_t seed_len, void * pk, size_t pk_len, void * sk, size_t sk_len) {
-  return registers_clear_then(slhdsa_keygen_from_seed_body(
+  return registers_clear_then(slhdsa_keygen_from_seed_body_private(
       set, seed, seed_len, pk, pk_len, sk, sk_len));
 }
 
@@ -710,9 +719,13 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_public_body(
   return result;
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_public_body, uint32_t, set, const void *, sk,
+    size_t, sk_len, void *, pk, size_t, pk_len)
+
 GSEC_Result gsec_slhdsa_public(
     uint32_t set, const void * sk, size_t sk_len, void * pk, size_t pk_len) {
-  return registers_clear_then(slhdsa_public_body(set, sk, sk_len, pk, pk_len));
+  return registers_clear_then(
+      slhdsa_public_body_private(set, sk, sk_len, pk, pk_len));
 }
 
 /* The DER of each pre-hash function's object identifier (algorithm 23), tag
@@ -869,11 +882,15 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_sign_body(uint32_t set,
   return sign(set, 0, 0, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len, 1);
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_sign_body, uint32_t, set, const void *, sk, size_t,
+    sk_len, const void *, data, size_t, n, const void *, ctx, size_t, ctx_len,
+    void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_slhdsa_sign(uint32_t set, const void * sk, size_t sk_len,
     const void * data, size_t n, const void * ctx, size_t ctx_len, void * sig,
     size_t sig_len) {
-  return registers_clear_then(
-      slhdsa_sign_body(set, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len));
+  return registers_clear_then(slhdsa_sign_body_private(
+      set, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len));
 }
 
 GSEC_OUT_OF_LINE static GSEC_Result slhdsa_sign_deterministic_body(uint32_t set,
@@ -882,10 +899,14 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_sign_deterministic_body(uint32_t set,
   return sign(set, 0, 0, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len, 0);
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_sign_deterministic_body, uint32_t, set,
+    const void *, sk, size_t, sk_len, const void *, data, size_t, n,
+    const void *, ctx, size_t, ctx_len, void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_slhdsa_sign_deterministic(uint32_t set, const void * sk,
     size_t sk_len, const void * data, size_t n, const void * ctx,
     size_t ctx_len, void * sig, size_t sig_len) {
-  return registers_clear_then(slhdsa_sign_deterministic_body(
+  return registers_clear_then(slhdsa_sign_deterministic_body_private(
       set, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len));
 }
 
@@ -902,10 +923,14 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_sign_prehash_body(uint32_t set,
       sig_len, 1);
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_sign_prehash_body, uint32_t, set, uint32_t,
+    prehash, const void *, sk, size_t, sk_len, const void *, data, size_t, n,
+    const void *, ctx, size_t, ctx_len, void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_slhdsa_sign_prehash(uint32_t set, uint32_t prehash,
     const void * sk, size_t sk_len, const void * data, size_t n,
     const void * ctx, size_t ctx_len, void * sig, size_t sig_len) {
-  return registers_clear_then(slhdsa_sign_prehash_body(
+  return registers_clear_then(slhdsa_sign_prehash_body_private(
       set, prehash, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len));
 }
 
@@ -917,10 +942,14 @@ GSEC_OUT_OF_LINE static GSEC_Result slhdsa_sign_prehash_deterministic_body(
       sig_len, 0);
 }
 
+GSEC_ON_PRIVATE_STACK(slhdsa_sign_prehash_deterministic_body, uint32_t, set,
+    uint32_t, prehash, const void *, sk, size_t, sk_len, const void *, data,
+    size_t, n, const void *, ctx, size_t, ctx_len, void *, sig, size_t, sig_len)
+
 GSEC_Result gsec_slhdsa_sign_prehash_deterministic(uint32_t set,
     uint32_t prehash, const void * sk, size_t sk_len, const void * data,
     size_t n, const void * ctx, size_t ctx_len, void * sig, size_t sig_len) {
-  return registers_clear_then(slhdsa_sign_prehash_deterministic_body(
+  return registers_clear_then(slhdsa_sign_prehash_deterministic_body_private(
       set, prehash, sk, sk_len, data, n, ctx, ctx_len, sig, sig_len));
 }
 
