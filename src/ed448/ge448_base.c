@@ -66,6 +66,14 @@ static void add_affine(ge448 * o, const ge448 * p, const ge448_affine * q) {
   fe448_mul(&t, &p->z, &g);
   fe448_mul(&o->y, &t, &h);
   fe448_mul(&o->z, &f, &g);
+  gsec_wipe(&b, sizeof b);
+  gsec_wipe(&c, sizeof c);
+  gsec_wipe(&d, sizeof d);
+  gsec_wipe(&e, sizeof e);
+  gsec_wipe(&f, sizeof f);
+  gsec_wipe(&g, sizeof g);
+  gsec_wipe(&h, sizeof h);
+  gsec_wipe(&t, sizeof t);
 }
 
 /* The signed digit of window i: its magnitude, and in *negative its sign.
