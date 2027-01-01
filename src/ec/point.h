@@ -58,9 +58,7 @@
 
 #include <string.h>
 
-/* Brainpool's curves have no table of multiples of G: a file that defines
- * EC_GENERATOR, the generator as a point, multiplies it as any other point.
- * EC_LINKAGE is empty unless a file wants its copies to be static. */
+/* Empty unless a file wants its copies to be static. */
 #ifndef EC_LINKAGE
 #define EC_LINKAGE
 #endif
@@ -147,7 +145,6 @@ static void point_add(EC_POINT * o, const EC_POINT * p, const EC_POINT * q) {
   gsec_wipe(&z3, sizeof z3);
 }
 
-#ifndef EC_GENERATOR
 /* Algorithm 5: q is affine, and so is not the identity. o may be p. */
 static void point_add_affine(EC_POINT * o, const EC_POINT * p,
     const EC_AFFINE * q) {
@@ -208,8 +205,6 @@ static void point_add_affine(EC_POINT * o, const EC_POINT * p,
   gsec_wipe(&y3, sizeof y3);
   gsec_wipe(&z3, sizeof z3);
 }
-
-#endif /* EC_GENERATOR */
 
 /* Algorithm 6. o may be p. */
 static void point_double(EC_POINT * o, const EC_POINT * p) {
@@ -347,12 +342,6 @@ EC_LINKAGE void EC(scalarmult_proj)(
   gsec_wipe(&t, sizeof t);
 }
 
-#ifdef EC_GENERATOR
-EC_LINKAGE void EC(scalarmult_base_proj)(EC_POINT * out,
-    const unsigned char scalar[EC_BYTES]) {
-  EC(scalarmult_proj)(out, scalar, &EC_GENERATOR);
-}
-#else
 EC_LINKAGE void EC(scalarmult_base_proj)(EC_POINT * out,
     const unsigned char scalar[EC_BYTES]) {
   EC_POINT r;
@@ -383,7 +372,6 @@ EC_LINKAGE void EC(scalarmult_base_proj)(EC_POINT * out,
   gsec_wipe(&sum, sizeof sum);
   gsec_wipe(&t, sizeof t);
 }
-#endif /* EC_GENERATOR */
 
 /* y^2 = x^3 - 3 x + b. Public. */
 static int on_curve(const EC_FE * x, const EC_FE * y) {

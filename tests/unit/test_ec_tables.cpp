@@ -21,11 +21,11 @@
 /**
  * @file
  *
- * The tables of multiples of G in p256_table.c, p384_table.c and
- * p521_table.c, computed
- * again by the multiplication of an arbitrary point, which does not read
- * them. tools/gen-ec-tables.py --check holds the files to their generator;
- * this holds the generator's arithmetic to the library's.
+ * The tables of multiples of G, those of P-256, P-384, P-521 and the
+ * Brainpool curves, computed again by the multiplication of an arbitrary
+ * point, which does not read them. tools/gen-ec-tables.py --check holds the
+ * files to their generator; this holds the generator's arithmetic to the
+ * library's.
  */
 
 extern "C" {
@@ -34,11 +34,85 @@ extern "C" {
 #include "../../src/p521/p521_point.h"
 }
 
+#include "bp_points.h"
+
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <vector>
 
 namespace {
+
+/* Every entry of one curve's table, and the comb against the multiplication
+ * of an arbitrary point on scalars at the edges of its recoding. */
+#define BP_TABLE_TESTS(bits, windows)                                          \
+  TEST(EcTables, BrainpoolP##bits##r1EveryEntry) {                             \
+    using namespace bp##bits;                                                  \
+    point base{BP##bits##_COMB[0][0].x, BP##bits##_COMB[0][0].y, {}};          \
+    fe_set_u32(&base.z, 1);                                                    \
+    for (unsigned i = 0; i < windows; i++) {                                   \
+      for (unsigned j = 0; j <= 16; j++) {                                     \
+        /* j = 16 is 32 times the base, the next window's base. */             \
+        unsigned char scalar[bits / 8] = {0};                                  \
+        scalar[bits / 8 - 1] = static_cast<unsigned char>(j < 16 ? j + 1 : 32);\
+        point p;                                                               \
+        scalarmult_proj(&p, scalar, &base);                                    \
+        fe x;                                                                  \
+        fe y;                                                                  \
+        ASSERT_TRUE(point_affine(&x, &y, &p));                                 \
+        if (j == 16) {                                                         \
+          base = point{x, y, {}};                                              \
+          fe_set_u32(&base.z, 1);                                              \
+          continue;                                                            \
+        }                                                                      \
+        ASSERT_EQ(std::memcmp(&x, &BP##bits##_COMB[i][j].x, sizeof x), 0)      \
+            << i << " " << j;                                                  \
+        ASSERT_EQ(std::memcmp(&y, &BP##bits##_COMB[i][j].y, sizeof y), 0)      \
+            << i << " " << j;                                                  \
+      }                                                                        \
+    }                                                                          \
+  }                                                                            \
+  TEST(EcTables, BrainpoolP##bits##r1EdgeScalars) {                            \
+    using namespace bp##bits;                                                  \
+    point g{BP##bits##_COMB[0][0].x, BP##bits##_COMB[0][0].y, {}};             \
+    fe_set_u32(&g.z, 1);                                                       \
+    for (const auto & scalar : EdgeScalars(bits / 8)) {                        \
+      point comb;                                                              \
+      point any;                                                               \
+      scalarmult_base_proj(&comb, scalar.data());                              \
+      scalarmult_proj(&any, scalar.data(), &g);                                \
+      fe cx, cy, ax, ay;                                                       \
+      const int c = point_affine(&cx, &cy, &comb);                             \
+      ASSERT_EQ(c, point_affine(&ax, &ay, &any));                              \
+      ASSERT_EQ(std::memcmp(&cx, &ax, sizeof cx), 0);                          \
+      ASSERT_EQ(std::memcmp(&cy, &ay, sizeof cy), 0);                          \
+    }                                                                          \
+  }
+
+/* Zero, all ones, each single bit, a byte repeated over every alignment of the
+ * five-bit windows, and runs that carry from window to window. */
+std::vector<std::vector<unsigned char>> EdgeScalars(size_t n) {
+  std::vector<std::vector<unsigned char>> out;
+  for (unsigned byte : {0x00, 0xff, 0x01, 0x80, 0x55, 0xaa, 0x10, 0x21, 0x84,
+           0x7f, 0xfe, 0x0f, 0xf0}) {
+    out.emplace_back(n, static_cast<unsigned char>(byte));
+  }
+  for (size_t bit = 0; bit < 8 * n; bit++) {
+    std::vector<unsigned char> one(n, 0);
+    one[n - 1 - bit / 8] = static_cast<unsigned char>(1u << (bit % 8));
+    out.push_back(one);
+  }
+  for (unsigned low = 1; low <= 33; low++) {
+    std::vector<unsigned char> small(n, 0);
+    small[n - 1] = static_cast<unsigned char>(low);
+    out.push_back(small);
+  }
+  return out;
+}
+
+BP_TABLE_TESTS(256, 52)
+BP_TABLE_TESTS(384, 77)
+BP_TABLE_TESTS(512, 103)
 
 TEST(EcTables, P256EveryEntry) {
   /* G is the first entry. Its place on the curve and its multiples by the

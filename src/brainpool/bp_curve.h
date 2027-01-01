@@ -29,6 +29,7 @@
  *   BP_N            limbs in a number
  *   BP_LEN          bytes in a number; the order has 8 BP_LEN bits
  *   BP(name)        an internal name of this curve
+ *   BP_COMB         the curve's table of multiples of G (bp_table.h)
  *   ECDSA(name)     the name of a public ECDSA function, which is called here
  *   BP_UPPER(name)  a public constant
  *   BP_HASH, BP_HASH_BODY, BP_DIGEST_LEN   the hash ::sign and ::verify use
@@ -39,9 +40,9 @@
  * src/ec/point.h's, the complete formulas P-256 uses. An isomorphism keeps the
  * group, so scalars, private keys and signatures are those of the named curve.
  *
- * The field and the scalars are src/ec/mont.h. There is no table of multiples
- * of G: it is multiplied as any point is, so signing and key generation cost
- * about what an ECDH does.
+ * The field and the scalars are src/ec/mont.h. G has a table of its multiples,
+ * read as P-256's is: signed windows of five bits, every entry of a window
+ * read for every digit, and no doubling.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -55,6 +56,7 @@
 #include "../core/unwrapped.h"
 #include "../ec/burn.h"
 #include "../ecdsa/rfc6979.h"
+#include "bp_table.h"
 
 #include <string.h>
 
@@ -69,10 +71,6 @@
 
 typedef struct {
   uint64_t v[BP_N];
-} BP(fe);
-
-typedef struct {
-  uint64_t v[BP_N];
 } BP(sc);
 
 typedef struct {
@@ -80,11 +78,6 @@ typedef struct {
   BP(fe) y;
   BP(fe) z;
 } BP(point);
-
-typedef struct {
-  BP(fe) x;
-  BP(fe) y;
-} BP(affine);
 
 #define FE(name) BP(fe_ ## name)
 
@@ -148,8 +141,6 @@ static const BP(fe) BP(z2) = {BP_Z2_LIMBS};
 static const BP(fe) BP(z3) = {BP_Z3_LIMBS};
 static const BP(fe) BP(zi2) = {BP_ZI2_LIMBS};
 static const BP(fe) BP(zi3) = {BP_ZI3_LIMBS};
-/* The generator, on the twist. */
-static const BP(point) BP(g) = {{BP_GX_LIMBS}, {BP_GY_LIMBS}, {BP_ONE_LIMBS}};
 
 #define EC(name) BP(name)
 #define EF(name) FE(name)
@@ -162,7 +153,6 @@ static const BP(point) BP(g) = {{BP_GX_LIMBS}, {BP_GY_LIMBS}, {BP_ONE_LIMBS}};
 #define EC_B BP(b)
 #define EC_WINDOW 5u
 #define EC_TABLE 16u
-#define EC_GENERATOR BP(g)
 #define EC_LINKAGE static
 
 #include "../ec/point.h"

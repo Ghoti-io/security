@@ -82,25 +82,4 @@ static const uint64_t BP_HALF[8] = {
    UINT64_C(0xeb4a6a934f645fac), UINT64_C(0x9db3cdc7e895e198), \
    UINT64_C(0xad2b2429f5e48956), UINT64_C(0x99abf72257795592)}
 
-/* the generator's x on the twisted curve, in Montgomery form. */
-#define BP_GX_LIMBS \
-  {UINT64_C(0x8ed65743b232b5a4), UINT64_C(0x9fd730c8ac58271e), \
-   UINT64_C(0xf5adb86a61bb0d99), UINT64_C(0x8126e25003786475), \
-   UINT64_C(0x758b15caa8c6172d), UINT64_C(0x13eae9f0e7829cf3), \
-   UINT64_C(0x028a7e0e9f782221), UINT64_C(0x8a904453bd3f1d32)}
-
-/* and its y, in Montgomery form. */
-#define BP_GY_LIMBS \
-  {UINT64_C(0x4875ebddf44bb245), UINT64_C(0x930ea0fb27af00ed), \
-   UINT64_C(0x8f1a9fc4e730f651), UINT64_C(0xe6fca4c6734b44dc), \
-   UINT64_C(0x145cbeafda79a289), UINT64_C(0xf9aa9b5a975fd7a8), \
-   UINT64_C(0x58b1657517f8d745), UINT64_C(0x76a0a40a6dc5f1ef)}
-
-/* one, in Montgomery form. */
-#define BP_ONE_LIMBS \
-  {UINT64_C(0xd7559fa9a7c5b70d), UINT64_C(0xd77e00d0d27d397a), \
-   UINT64_C(0x51325ed5195c7f19), UINT64_C(0x82b264ff643997bd), \
-   UINT64_C(0x299c63358fccf78e), UINT64_C(0x34cf724c4c362df1), \
-   UINT64_C(0xc02b1951cc3603f8), UINT64_C(0x5522624724163b74)}
-
 #endif

@@ -35,6 +35,7 @@
 #define BP_N 8u
 #define BP_LEN 64u
 #define BP(name) bp512_ ## name
+#define BP_COMB BP512_COMB
 #define ECDSA(name) gsec_ecdsa_brainpoolp512r1_ ## name
 #define BP_HASH GSEC_HMAC_SHA512
 #define BP_HASH_BODY sha512_body

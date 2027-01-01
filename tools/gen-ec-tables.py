@@ -8,12 +8,15 @@
 # Ghoti.io Security is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3 as
 # published by the Free Software Foundation.
-"""Write src/p256/p256_table.c, src/p384/p384_table.c and
-src/p521/p521_table.c: multiples of G.
+"""Write src/p256/p256_table.c, src/p384/p384_table.c, src/p521/p521_table.c
+and src/brainpool/bp256_table.c, bp384_table.c and bp512_table.c: multiples
+of G.
 
 The points are affine, in the field's own form: the Montgomery form of
-src/ec/mont.h for P-256 and P-384, and the integer itself for P-521. The group law
-is the one of tools/gen-ec-vectors.py, over Python's integers. `--check` only
+src/ec/mont.h for P-256, P-384 and Brainpool, and the integer itself for
+P-521. The group law is the one of tools/gen-ec-vectors.py, over Python's
+integers, and for Brainpool the one of tools/gen-brainpool.py, whose numbers
+from RFC 5639 are used; the Brainpool points are on the twist. `--check` only
 compares, and is what the build runs.
 """
 
@@ -66,6 +69,62 @@ def point(c, pt):
     return "{%s,\n     %s}" % (element(c, pt[0]), element(c, pt[1]))
 
 
+gb_spec = importlib.util.spec_from_file_location(
+    "gen_brainpool", ROOT / "tools" / "gen-brainpool.py")
+gb = importlib.util.module_from_spec(gb_spec)
+gb_spec.loader.exec_module(gb)
+
+
+class Twist:
+    """brainpoolP<bits>t1 and the generator of brainpoolP<bits>r1 moved to
+    it, in the shape of an ec.Curve."""
+
+    def __init__(self, bits):
+        r1 = {k: int(v, 16)
+              for k, v in gb.CURVES["brainpoolP%dr1" % bits].items()}
+        t1 = {k: int(v, 16)
+              for k, v in gb.CURVES["brainpoolP%dt1" % bits].items()}
+        self.p, self.n, self.len = r1["p"], r1["q"], bits // 8
+        z = t1["Z"]
+        self.g = (r1["x"] * z ** 2 % self.p, r1["y"] * z ** 3 % self.p)
+        assert (self.g[1] ** 2 - self.g[0] ** 3 + 3 * self.g[0]
+                - t1["B"]) % self.p == 0
+
+    def add(self, one, two):
+        return gb.add(self.p, self.p - 3, one, two)
+
+
+def generate_brainpool(bits):
+    c = Twist(bits)
+    windows = (bits + WINDOW) // WINDOW
+    out = [LICENSE, """
+/**
+ * @file
+ *
+ * Written by tools/gen-ec-tables.py. Do not edit.
+ *
+ * BP%d_COMB[i][j] is (j + 1) 2^(%d i) G, G the generator of brainpoolP%dr1
+ * moved to its twist brainpoolP%dt1. All are public, and in Montgomery form.
+ */
+
+#include "bp_table.h"
+""" % (bits, WINDOW, bits, bits)]
+    out.append("\nconst bp%d_affine BP%d_COMB[%d][%d] = {" %
+               (bits, bits, windows, 2**(WINDOW - 1)))
+    base = c.g
+    for _ in range(windows):
+        at = None
+        out.append("\n  {")
+        for _ in range(2**(WINDOW - 1)):
+            at = c.add(at, base)
+            out.append("\n    " + point(c, at) + ",")
+        out.append("\n  },")
+        for _ in range(WINDOW):
+            base = c.add(base, base)
+    out.append("\n};\n")
+    return "".join(out)
+
+
 def generate(name):
     c = ec.Curve(ec.CURVES[name])
     bits = c.n.bit_length()
@@ -111,11 +170,15 @@ def generate(name):
 
 def main():
     status = 0
-    for name in ec.CURVES:
-        target = ROOT / "src" / name / ("%s_table.c" % name)
-        text = generate(name)
+    targets = [(ROOT / "src" / name / ("%s_table.c" % name),
+                lambda name=name: generate(name)) for name in ec.CURVES]
+    targets += [(ROOT / "src" / "brainpool" / ("bp%d_table.c" % bits),
+                 lambda bits=bits: generate_brainpool(bits))
+                for bits in (256, 384, 512)]
+    for target, make in targets:
+        text = make()
         if "--check" in sys.argv[1:]:
-            if target.read_text() != text:
+            if not target.is_file() or target.read_text() != text:
                 print("gen-ec-tables: %s is not what the generator writes" %
                       target.relative_to(ROOT), file=sys.stderr)
                 status = 1

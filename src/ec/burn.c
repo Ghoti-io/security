@@ -64,8 +64,8 @@
 #endif
 
 /* The Brainpool curves. One figure for the three: the 512-bit one has eight
- * limbs, between P-384 and P-521, and it multiplies G as it does any point,
- * with the table of multiples on the stack. */
+ * limbs, between P-384 and P-521, and its ECDH builds its table of multiples
+ * on the stack. */
 #if defined(__thumb__) && !defined(__thumb2__)
 #define BRAINPOOL_BURN_BYTES 35840u
 #elif defined(__arm__)

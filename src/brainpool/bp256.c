@@ -35,6 +35,7 @@
 #define BP_N 4u
 #define BP_LEN 32u
 #define BP(name) bp256_ ## name
+#define BP_COMB BP256_COMB
 #define ECDSA(name) gsec_ecdsa_brainpoolp256r1_ ## name
 #define BP_HASH GSEC_HMAC_SHA256
 #define BP_HASH_BODY sha256_body

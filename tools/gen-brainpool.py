@@ -217,9 +217,6 @@ def header(bits):
         ("BP_Z3", "Z^3", z ** 3 % p),
         ("BP_ZI2", "Z^-2", zinv ** 2 % p),
         ("BP_ZI3", "Z^-3", zinv ** 3 % p),
-        ("BP_GX", "the generator's x on the twisted curve", gt[0]),
-        ("BP_GY", "and its y", gt[1]),
-        ("BP_ONE", "one", 1),
     )
     for name, what, value in values:
         out += ["/* %s, in Montgomery form. */" % what,
