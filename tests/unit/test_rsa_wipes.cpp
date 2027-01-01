@@ -110,7 +110,9 @@ TEST(RsaWipes, ImplicitRejectionWipesWhatItDerives) {
   GSEC_RsaPrivateKey * key = nullptr;
   ASSERT_EQ(gsec_rsa_private_key_new(&parts, &key), GSEC_OK);
 
-  Bytes message(32);
+  /* Longer than one block of the PRF, so that the block's own wipe cannot be
+   * taken for the substitute's. */
+  Bytes message(48);
   for (size_t i = 0; i < message.size(); i++) {
     message[i] = static_cast<unsigned char>(0x41 + i * 7);
   }
@@ -127,18 +129,19 @@ TEST(RsaWipes, ImplicitRejectionWipesWhatItDerives) {
   ASSERT_EQ(gsec_sha256(wide.data(), wide.size(), hash.data()), GSEC_OK);
   ASSERT_EQ(gsec_hmac(GSEC_HMAC_SHA256, hash.data(), hash.size(),
       cipher.data(), cipher.size(), kdk.data()), GSEC_OK);
-  Bytes alternative;
-  for (unsigned i = 0; alternative.size() < k; i++) {
+  Bytes stand_in;
+  for (unsigned i = 0; stand_in.size() < message.size(); i++) {
     const Bytes in = {static_cast<unsigned char>(i >> 8),
-        static_cast<unsigned char>(i), 'm', 'e', 's', 's', 'a', 'g', 'e',
-        static_cast<unsigned char>((k * 8) >> 8),
-        static_cast<unsigned char>(k * 8)};
+        static_cast<unsigned char>(i), 'f', 'i', 'x', 'e', 'd', ' ', 'l', 'e',
+        'n', 'g', 't', 'h',
+        static_cast<unsigned char>((message.size() * 8) >> 8),
+        static_cast<unsigned char>(message.size() * 8)};
     Bytes block(32);
     ASSERT_EQ(gsec_hmac(GSEC_HMAC_SHA256, kdk.data(), kdk.size(), in.data(),
         in.size(), block.data()), GSEC_OK);
-    alternative.insert(alternative.end(), block.begin(), block.end());
+    stand_in.insert(stand_in.end(), block.begin(), block.end());
   }
-  alternative.resize(k);
+  stand_in.resize(message.size());
 
   for (const bool one_shot : {true, false}) {
     SCOPED_TRACE(one_shot ? "one-shot" : "key object");
@@ -157,7 +160,7 @@ TEST(RsaWipes, ImplicitRejectionWipesWhatItDerives) {
     EXPECT_TRUE(wiped(wide)) << "d";
     EXPECT_TRUE(wiped(hash)) << "the hash of d";
     EXPECT_TRUE(wiped(kdk)) << "the key derivation key";
-    EXPECT_TRUE(wiped(alternative)) << "the alternative message";
+    EXPECT_TRUE(wiped(stand_in)) << "the substitute";
     EXPECT_TRUE(wiped_encoded(k, message)) << "the encoded message";
     if (one_shot) {
       EXPECT_TRUE(wiped_exponent(d)) << "the exponent";

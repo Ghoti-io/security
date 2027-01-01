@@ -320,32 +320,44 @@ TEST(RsaCrypt, TheFixedLengthFormKeepsOrReplaces) {
   EXPECT_EQ(out, kept(48));
 }
 
-/* The alternative message of draft-irtf-cfrg-rsa-guidance section 7, written
- * again here from its text: k bytes made from d and the ciphertext. */
-std::vector<unsigned char> alternative(const std::vector<unsigned char> & d,
+/* The key derivation key of draft-irtf-cfrg-rsa-guidance section 7, and its
+ * PRF, written again here from their text. */
+std::vector<unsigned char> derivation_key(const std::vector<unsigned char> & d,
     const std::vector<unsigned char> & cipher) {
   const size_t k = cipher.size();
   std::vector<unsigned char> wide(k, 0);
   std::copy(d.end() - std::min(d.size(), k), d.end(),
       wide.end() - std::min(d.size(), k));
   unsigned char hash[32];
-  unsigned char kdk[32];
+  std::vector<unsigned char> kdk(32);
   EXPECT_EQ(gsec_sha256(wide.data(), wide.size(), hash), GSEC_OK);
   EXPECT_EQ(gsec_hmac(GSEC_HMAC_SHA256, hash, sizeof hash, cipher.data(),
-      cipher.size(), kdk), GSEC_OK);
+      cipher.size(), kdk.data()), GSEC_OK);
+  return kdk;
+}
+
+std::vector<unsigned char> prf(const std::vector<unsigned char> & kdk,
+    const std::string & label, size_t n) {
   std::vector<unsigned char> out;
-  for (unsigned i = 0; out.size() < k; i++) {
+  for (unsigned i = 0; out.size() < n; i++) {
     std::vector<unsigned char> in = {static_cast<unsigned char>(i >> 8),
-        static_cast<unsigned char>(i), 'm', 'e', 's', 's', 'a', 'g', 'e',
-        static_cast<unsigned char>((k * 8) >> 8),
-        static_cast<unsigned char>(k * 8)};
+        static_cast<unsigned char>(i)};
+    in.insert(in.end(), label.begin(), label.end());
+    in.push_back(static_cast<unsigned char>((n * 8) >> 8));
+    in.push_back(static_cast<unsigned char>(n * 8));
     unsigned char block[32];
-    EXPECT_EQ(gsec_hmac(GSEC_HMAC_SHA256, kdk, sizeof kdk, in.data(),
+    EXPECT_EQ(gsec_hmac(GSEC_HMAC_SHA256, kdk.data(), kdk.size(), in.data(),
         in.size(), block), GSEC_OK);
     out.insert(out.end(), block, block + sizeof block);
   }
-  out.resize(k);
+  out.resize(n);
   return out;
+}
+
+/* What implicit rejection of a known length gives for a bad padding. */
+std::vector<unsigned char> substitute(const std::vector<unsigned char> & d,
+    const std::vector<unsigned char> & cipher, size_t n) {
+  return prf(derivation_key(d, cipher), "fixed length", n);
 }
 
 std::vector<unsigned char> tail(const std::vector<unsigned char> & all,
@@ -386,20 +398,17 @@ TEST(RsaCrypt, ImplicitRejectionGivesTheMessageOrTheSubstitute) {
         same.begin() + at + secret.size()), secret);
   }
   /* A good padding around another length gets the substitute. */
-  const auto am = alternative(d, ct);
   for (size_t len : {1u, 16u, 31u, 33u, 64u, 117u}) {
     SCOPED_TRACE(len);
-    EXPECT_EQ(run(ct, len), tail(am, len));
+    EXPECT_EQ(run(ct, len), substitute(d, ct, len));
   }
 
   for (const Implicit & item : kImplicit) {
     SCOPED_TRACE(item.name);
     const auto cipher = unhex(item.cipher);
     const auto want = unhex(item.message);
-    const auto other = alternative(d, cipher);
-    /* At the length OpenSSL answers with, the bytes are OpenSSL's, whether
-     * they are the message or the substitute. */
-    if (!want.empty()) {
+    /* A good message is OpenSSL's. */
+    if (item.good && !want.empty()) {
       EXPECT_EQ(run(cipher, want.size()), want);
     }
     for (size_t len : {1u, 16u, 32u, 117u}) {
@@ -408,7 +417,7 @@ TEST(RsaCrypt, ImplicitRejectionGivesTheMessageOrTheSubstitute) {
         continue;
       }
       const auto got = run(cipher, len);
-      EXPECT_EQ(got, tail(other, len));
+      EXPECT_EQ(got, substitute(d, cipher, len));
       EXPECT_EQ(run(cipher, len), got);
       /* In place. */
       auto same = cipher;
@@ -419,6 +428,22 @@ TEST(RsaCrypt, ImplicitRejectionGivesTheMessageOrTheSubstitute) {
       EXPECT_EQ(same, got);
     }
   }
+  /* Substitutes at two lengths are not parts of each other, and none is part
+   * of what the variable-length form takes its substitute from. */
+  const auto bad = unhex(kImplicit[0].cipher);
+  const auto variable = prf(derivation_key(d, bad), "message", bad.size());
+  const size_t lengths[] = {5, 8, 16, 24, 32, 48, 117};
+  for (size_t i = 0; i < sizeof lengths / sizeof lengths[0]; i++) {
+    const auto one = run(bad, lengths[i]);
+    EXPECT_NE(one, tail(variable, lengths[i]));
+    for (size_t j = i + 1; j < sizeof lengths / sizeof lengths[0]; j++) {
+      const auto two = run(bad, lengths[j]);
+      EXPECT_NE(one, tail(two, lengths[i])) << lengths[i] << " " << lengths[j];
+      EXPECT_NE(one, std::vector<unsigned char>(two.begin(),
+          two.begin() + lengths[i])) << lengths[i] << " " << lengths[j];
+    }
+  }
+
   /* Another ciphertext, another substitute. */
   auto first = ct;
   first[100] ^= 1u;

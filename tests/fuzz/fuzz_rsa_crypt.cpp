@@ -84,8 +84,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
             std::memcmp(again, msg, msg_len) != 0)) {
       __builtin_trap();
     }
-    /* Implicit rejection answers whenever the variable form does, the same
-     * way twice, and with that form's bytes where the lengths meet. */
+    /* Implicit rejection answers whenever the variable form does, and the
+     * same way twice. */
     if (result == GSEC_OK) {
       unsigned char one[16];
       unsigned char two[16];
@@ -94,8 +94,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
               sizeof kD, ct, sizeof ct, one, sizeof one) != GSEC_OK ||
           gsec_rsa_pkcs1_v15_decrypt_implicit(kN, sizeof kN, kE, sizeof kE, kD,
               sizeof kD, ct, sizeof ct, two, sizeof two) != GSEC_OK ||
-          std::memcmp(one, two, sizeof one) != 0 ||
-          (msg_len == sizeof one && std::memcmp(one, msg, msg_len) != 0)) {
+          std::memcmp(one, two, sizeof one) != 0) {
+        __builtin_trap();
+      }
+      /* Where the fixed form takes the message, so does this one. It took it
+       * when two different fillings came out alike. */
+      unsigned char kept[16];
+
+      std::memset(two, 0xa5, sizeof two);
+      std::memset(kept, 0x5a, sizeof kept);
+      if (gsec_rsa_pkcs1_v15_decrypt_fixed(kN, sizeof kN, kE, sizeof kE, kD,
+              sizeof kD, ct, sizeof ct, two, sizeof two) == GSEC_OK &&
+          gsec_rsa_pkcs1_v15_decrypt_fixed(kN, sizeof kN, kE, sizeof kE, kD,
+              sizeof kD, ct, sizeof ct, kept, sizeof kept) == GSEC_OK &&
+          std::memcmp(two, kept, sizeof two) == 0 &&
+          std::memcmp(one, two, sizeof one) != 0) {
         __builtin_trap();
       }
     }

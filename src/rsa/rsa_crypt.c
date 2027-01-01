@@ -567,10 +567,11 @@ static GSEC_Result decrypt_fixed(const rsa_private * priv,
   return result;
 }
 
-/* The message of exactly msg_len bytes, or the last msg_len bytes of the
- * message a bad padding stands for. Those are what decrypt_pkcs1 gives when the
- * length it draws is msg_len, so the two agree wherever they can. Both are made
- * and both are read whatever the padding is. */
+/* The message of exactly msg_len bytes, or a substitute for it: msg_len bytes
+ * of the same PRF under the same key, under a label of its own. The PRF takes
+ * the number of bytes it is to give, so substitutes at two lengths are
+ * unrelated to each other and to decrypt_pkcs1's message. Both are made and
+ * both are read whatever the padding is. */
 static GSEC_Result decrypt_implicit(const rsa_private * priv,
     const void * cipher, void * msg, size_t msg_len) {
   unsigned char em[GSEC_RSA_MODULUS_MAX];
@@ -592,7 +593,7 @@ static GSEC_Result decrypt_implicit(const rsa_private * priv,
   /* Both read the ciphertext before msg, which may be it, is written. */
   result = rejection_key(kdk, k, priv->d, (const unsigned char *)cipher);
   if (result == GSEC_OK) {
-    result = expand(other, k, kdk, "message", 7);
+    result = expand(other, msg_len, kdk, "fixed length", 12);
   }
   if (result == GSEC_OK) {
     result = open_pkcs1(em, &ok, &start, priv, cipher);
@@ -603,7 +604,7 @@ static GSEC_Result decrypt_implicit(const rsa_private * priv,
     for (i = 0; i < msg_len; i++) {
       size_t at = k - msg_len + i;
 
-      out[i] = (unsigned char)((secret[at] & mask) | (stand_in[at] & ~mask));
+      out[i] = (unsigned char)((secret[at] & mask) | (stand_in[i] & ~mask));
     }
   } else {
     gsec_wipe(msg, msg_len);

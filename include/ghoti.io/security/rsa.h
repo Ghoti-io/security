@@ -522,23 +522,17 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n,
  * result says which happened. A caller finds out the way it finds out that a
  * real key is wrong: what it was used for does not verify.
  *
- * The substitute is made as the IRTF's draft-irtf-cfrg-rsa-guidance makes its
- * alternative message: the last @p msg_len bytes of the string derived from
- * the SHA-256 of @p d and the ciphertext. So wherever
- * ::gsec_rsa_pkcs1_v15_decrypt gives a message of @p msg_len bytes for a
- * ciphertext, this gives the same bytes. It depends on the value of @p d, so
- * two private exponents that are both right for one public key, one reduced
- * modulo lambda(n) and one modulo phi(n), give different substitutes. Keep
- * using the @p d the key was stored with.
- *
- * With a bad padding, the results at two lengths are not independent: the
- * shorter substitute is the last bytes of the longer one, and
- * ::gsec_rsa_pkcs1_v15_decrypt gives a tail of the same string. A real message
- * has no such relation to a substitute. So whoever can have one ciphertext
- * decrypted at two lengths under one key, and compare the bytes, learns that
- * the padding was good. Let nothing that reveals a result's bytes, or relates
- * two results, reach the sender of the ciphertext, and that includes what the
- * variable-length decryption of it gives.
+ * The substitute is derived from the SHA-256 of @p d and the ciphertext, by the
+ * key derivation and PRF of the IRTF's draft-irtf-cfrg-rsa-guidance, under a
+ * label of its own, and its length goes into the PRF. So substitutes for one
+ * ciphertext at two lengths are unrelated to each other, and to what
+ * ::gsec_rsa_pkcs1_v15_decrypt gives for it: a caller who lets the sender
+ * choose the length, as CMS does by choosing the content algorithm, need not
+ * hide how two results relate. It is not the draft's alternative message, so
+ * another implementation's substitute differs. It depends on the value of
+ * @p d, so two private exponents that are both right for one public key, one
+ * reduced modulo lambda(n) and one modulo phi(n), give different substitutes.
+ * Keep using the @p d the key was stored with.
  *
  * ::gsec_rsa_pkcs1_v15_decrypt_fixed differs in that the caller supplies the
  * substitute, which TLS 1.2 requires.
