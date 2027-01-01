@@ -83,7 +83,8 @@
 #define BRAINPOOL_BURN_BYTES 14336u
 #endif
 
-/* X448 and Ed448: seven limbs, and for Ed448 a table of sixteen points. */
+/* X448 and Ed448: seven limbs, and for Ed448 verification a table of sixteen
+ * points. */
 #if defined(__thumb__) && !defined(__thumb2__)
 #define CURVE448_BURN_BYTES 35840u
 #elif defined(__arm__)

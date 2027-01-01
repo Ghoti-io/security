@@ -61,16 +61,4 @@ static const gsec_mont CURVE448_L = {
     0xffff6755ffffffffu, 0xffffffffffffffffu, 0xffffffffffffffffu, \
     0xffffffffffffffffu}
 
-/* the base point's x, in Montgomery form. */
-#define CURVE448_BX_LIMBS \
-    {0x6d35bf93b17aa383u, 0x65fab7bc2914f8feu, 0x7e9b28e44cd37ab7u, \
-    0x9be886a7f2ed152au, 0xc7295e6eb444d6fbu, 0x6ef0905d88b9ee96u, \
-    0x420685f0ea8836d1u}
-
-/* and its y, in Montgomery form. */
-#define CURVE448_BY_LIMBS \
-    {0x04ac119c79a99632u, 0x5486da8e9ac23c21u, 0xa98abb416ef259fcu, \
-    0x012232506ee00948u, 0xe6acaf94714fa9ddu, 0xf7687a33ab50a1f0u, \
-    0xd81f4fba18417765u}
-
 #endif /* GHOTI_IO_GSEC_ED448_CURVE448_PARAMS_H */

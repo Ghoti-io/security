@@ -32,12 +32,9 @@
 #include <ghoti.io/security/macros.h>
 
 #include "curve448_params.h"
+#include "ge448_base.h"
 
 #include <string.h>
-
-typedef struct {
-  uint64_t v[CURVE448_N];
-} fe448;
 
 /** n of up to 56 little-endian bytes as limbs. */
 GSEC_INLINE void curve448_load(
@@ -98,7 +95,7 @@ GSEC_INLINE void fe448_one(fe448 * o) {
 }
 
 /* z^(p - 2), so 0 gives 0. */
-static void fe448_inv(fe448 * o, const fe448 * z) {
+GSEC_INLINE void fe448_inv(fe448 * o, const fe448 * z) {
   uint64_t e[CURVE448_N];
 
   memcpy(e, CURVE448_P.m, sizeof e);

@@ -80,6 +80,9 @@
 extern "C" {
 #include "../../src/ecdsa/rfc6979.h"
 }
+extern "C" {
+#include "../../src/ed448/ge448_base.h"
+}
 #include "../../src/ed448/ge448.h"
 
 #if defined(__linux__)
@@ -442,13 +445,24 @@ void check_x448(gsectest::ScanStack & stack) {
   Bytes clamped = d;
   clamped[0] &= 252;
   clamped[55] |= 128;
-  static const unsigned char base[56] = {5};
-
   Needles key;
   add_number(key, "scalar", d.data(), d.size());
   add_number(key, "clamped scalar", clamped.data(), clamped.size());
+  /* A public key is made on edwards448 and carried over as y^2 / x^2. */
   Needles making = key;
-  add_ladder(making, clamped, base);
+  {
+    ge448 p;
+    curve448_scalarmult_base(&p, clamped.data());
+    add_element(making, "point X", p.x);
+    add_element(making, "point Y", p.y);
+    add_element(making, "point Z", p.z);
+    fe448 inverse;
+    fe448 u;
+    fe448_inv(&inverse, &p.x);
+    add_element(making, "1/X", inverse);
+    fe448_mul(&u, &p.y, &inverse);
+    add_element(making, "y / x", u);
+  }
   Call call = {run_x448_public, d.data(), nullptr, {0}, {0},
       GSEC_ERR_INTERNAL};
   scan(stack, "x448 public", call, making);
@@ -488,10 +502,8 @@ GSEC_Result run_ed448_ph_sign(Call * c) {
 /* The projective point scalar B, and the inverse that encodes it. */
 void add_ed_point(Needles & out, const std::string & what,
     const unsigned char scalar[56]) {
-  ge448 base;
   ge448 p;
-  ge_base(&base);
-  ge_scalarmult(&p, scalar, &base);
+  curve448_scalarmult_base(&p, scalar);
   add_element(out, what + " X", p.x);
   add_element(out, what + " Y", p.y);
   add_element(out, what + " Z", p.z);
@@ -580,10 +592,8 @@ void check_ed448(gsectest::ScanStack & stack) {
     Call sign = {form.run, seed.data(), nullptr, {0}, {0}, GSEC_ERR_INTERNAL};
     stack.run(one_call, &sign);
     ASSERT_EQ(sign.result, GSEC_OK);
-    ge448 base;
     ge448 p;
-    ge_base(&base);
-    ge_scalarmult(&p, rb, &base);
+    curve448_scalarmult_base(&p, rb);
     /* R's low bytes are y: the nonce looked for is the one that signed. */
     fe448 inverse, y;
     fe448_inv(&inverse, &p.z);

@@ -195,6 +195,44 @@ TEST(X448, Vectors) {
   EXPECT_GE(refused, 1u);
 }
 
+/* A public key is made from edwards448's table and a shared secret by the
+ * ladder: the two agree on the point u = 5. */
+TEST(X448, PublicIsTheLadderOnTheBasePoint) {
+  std::vector<uint8_t> five(GSEC_X448_LEN, 0);
+  five[0] = 5;
+  std::vector<std::vector<uint8_t>> scalars;
+  for (unsigned byte : {0x00, 0xff, 0x01, 0x80, 0x55, 0xaa, 0x21, 0x84, 0x7f}) {
+    scalars.emplace_back(GSEC_X448_LEN, static_cast<uint8_t>(byte));
+  }
+  for (unsigned bit = 0; bit < 448; bit++) {
+    std::vector<uint8_t> one(GSEC_X448_LEN, 0);
+    one[bit / 8] = static_cast<uint8_t>(1u << (bit % 8));
+    scalars.push_back(one);
+  }
+  for (const auto & scalar : scalars) {
+    std::vector<uint8_t> table(GSEC_X448_LEN);
+    std::vector<uint8_t> ladder(GSEC_X448_LEN);
+    ASSERT_EQ(gsec_x448_public(scalar.data(), table.data()), GSEC_OK);
+    ASSERT_EQ(gsec_x448(scalar.data(), five.data(), ladder.data()), GSEC_OK);
+    ASSERT_EQ(table, ladder);
+  }
+
+  /* Four times the order of u = 5 is a scalar clamping leaves alone, and it
+   * gives the identity: zero from both, which the shared secret refuses. */
+  const std::vector<uint8_t> four_l = {
+      0xcc, 0x13, 0x61, 0xad, 0x4a, 0x0a, 0xe3, 0x8d, 0x54, 0x3d, 0x16, 0x37,
+      0xca, 0x09, 0xb3, 0x85, 0x40, 0xda, 0x58, 0xbb, 0x26, 0x6d, 0x3b, 0x11,
+      0xa7, 0x8f, 0x28, 0xf3, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+  std::vector<uint8_t> table(GSEC_X448_LEN, 0xa5);
+  std::vector<uint8_t> ladder(GSEC_X448_LEN, 0xa5);
+  ASSERT_EQ(gsec_x448_public(four_l.data(), table.data()), GSEC_OK);
+  EXPECT_EQ(table, std::vector<uint8_t>(GSEC_X448_LEN, 0));
+  EXPECT_EQ(gsec_x448(four_l.data(), five.data(), ladder.data()),
+      GSEC_ERR_INVALID);
+}
+
 TEST(X448, KeysAndBadCalls) {
   Bytes a(GSEC_X448_LEN);
   Bytes a_pub(GSEC_X448_LEN);

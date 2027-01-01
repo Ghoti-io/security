@@ -21,8 +21,11 @@
 /**
  * @file
  *
- * X448 (RFC 7748). The Montgomery ladder of section 5, over fe448.h, with a
- * swap made by a mask. Nothing branches on the scalar.
+ * X448 (RFC 7748). The shared secret is the Montgomery ladder of section 5,
+ * over fe448.h, with a swap made by a mask. A public key is the base point
+ * multiplied on edwards448, from its table (../ed448/ge448_base.c), and
+ * carried to curve448 by the 4-isogeny of section 4.2, u = y^2 / x^2, which
+ * takes edwards448's base point to u = 5. Nothing branches on the scalar.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -119,7 +122,29 @@ static void ladder(unsigned char out[56], const unsigned char scalar[56],
   gsec_wipe(&cb, sizeof cb);
 }
 
-static const unsigned char BASE[56] = {5};
+/* The ladder's result for the point u = 5, from the table. */
+static void ladder_base(
+    unsigned char out[56], const unsigned char scalar[56]) {
+  unsigned char k[56];
+  ge448 p;
+  fe448 inverse;
+  fe448 u;
+
+  memcpy(k, scalar, sizeof k);
+  k[0] &= 252u;
+  k[55] |= 128u;
+  curve448_scalarmult_base(&p, k);
+  /* y / x is Y / X. The identity has X = 0, whose inverse is 0, so it gives
+   * u = 0, as the ladder does. */
+  fe448_inv(&inverse, &p.x);
+  fe448_mul(&u, &p.y, &inverse);
+  fe448_sqr(&u, &u);
+  fe448_to_bytes(out, &u);
+  gsec_wipe(k, sizeof k);
+  gsec_wipe(&p, sizeof p);
+  gsec_wipe(&inverse, sizeof inverse);
+  gsec_wipe(&u, sizeof u);
+}
 
 GSEC_OUT_OF_LINE
 static GSEC_Result public_body(const void * scalar, void * out) {
@@ -128,7 +153,7 @@ static GSEC_Result public_body(const void * scalar, void * out) {
   if (scalar == NULL || out == NULL) {
     return GSEC_ERR_INVALID;
   }
-  ladder(raw, (const unsigned char *)scalar, BASE);
+  ladder_base(raw, (const unsigned char *)scalar);
   memcpy(out, raw, sizeof raw);
   gsec_wipe(raw, sizeof raw);
   return GSEC_OK;

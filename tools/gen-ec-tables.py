@@ -9,14 +9,15 @@
 # it under the terms of the GNU Lesser General Public License version 3 as
 # published by the Free Software Foundation.
 """Write src/p256/p256_table.c, src/p384/p384_table.c, src/p521/p521_table.c
-and src/brainpool/bp256_table.c, bp384_table.c and bp512_table.c: multiples
-of G.
+src/brainpool/bp256_table.c, bp384_table.c and bp512_table.c and
+src/ed448/ed448_table.c: multiples of G.
 
 The points are affine, in the field's own form: the Montgomery form of
 src/ec/mont.h for P-256, P-384 and Brainpool, and the integer itself for
 P-521. The group law is the one of tools/gen-ec-vectors.py, over Python's
 integers, and for Brainpool the one of tools/gen-brainpool.py, whose numbers
-from RFC 5639 are used; the Brainpool points are on the twist. `--check` only
+from RFC 5639 are used; the Brainpool points are on the twist. edwards448's
+law and base point are those of tools/gen-curve448.py. `--check` only
 compares, and is what the build runs.
 """
 
@@ -125,6 +126,51 @@ def generate_brainpool(bits):
     return "".join(out)
 
 
+cv_spec = importlib.util.spec_from_file_location(
+    "gen_curve448", ROOT / "tools" / "gen-curve448.py")
+cv = importlib.util.module_from_spec(cv_spec)
+cv_spec.loader.exec_module(cv)
+
+
+class Edwards448:
+    p, len = cv.P, 56
+
+
+def generate_ed448():
+    c = Edwards448()
+    windows = (448 + WINDOW) // WINDOW
+    base = (cv.BX, cv.BY)
+    cv.check()
+    # X448's public key is made from this table: the 4-isogeny of RFC 7748
+    # section 4.2 must take the base point to curve448's, u = 5.
+    assert cv.BY * cv.BY * pow(cv.BX * cv.BX, -1, cv.P) % cv.P == 5
+    out = [LICENSE, """
+/**
+ * @file
+ *
+ * Written by tools/gen-ec-tables.py. Do not edit.
+ *
+ * ED448_COMB[i][j] is (j + 1) 2^(%d i) B, B the base point of edwards448. All
+ * are public, and in Montgomery form.
+ */
+
+#include "ge448_base.h"
+""" % WINDOW]
+    out.append("\nconst ge448_affine ED448_COMB[%d][%d] = {" %
+               (windows, 2**(WINDOW - 1)))
+    for _ in range(windows):
+        at = (0, 1)
+        out.append("\n  {")
+        for _ in range(2**(WINDOW - 1)):
+            at = cv.add(at, base)
+            out.append("\n    " + point(c, at) + ",")
+        out.append("\n  },")
+        for _ in range(WINDOW):
+            base = cv.add(base, base)
+    out.append("\n};\n")
+    return "".join(out)
+
+
 def generate(name):
     c = ec.Curve(ec.CURVES[name])
     bits = c.n.bit_length()
@@ -175,6 +221,7 @@ def main():
     targets += [(ROOT / "src" / "brainpool" / ("bp%d_table.c" % bits),
                  lambda bits=bits: generate_brainpool(bits))
                 for bits in (256, 384, 512)]
+    targets.append((ROOT / "src" / "ed448" / "ed448_table.c", generate_ed448))
     for target, make in targets:
         text = make()
         if "--check" in sys.argv[1:]:

@@ -21,9 +21,9 @@
 /**
  * @file
  *
- * The points of edwards448 and their arithmetic, for ed448.c and for the test
- * that looks for what a multiplication leaves on the stack, which has to
- * compute the same projective coordinates.
+ * The arithmetic of edwards448's points and the multiplication of any point,
+ * for ed448.c's verification and for the tests, which hold the base point's
+ * table to it. The base point is multiplied by ge448_base.c.
  */
 
 #ifndef GHOTI_IO_GSEC_ED448_GE448_H
@@ -37,25 +37,11 @@
 
 #include <string.h>
 
-typedef struct {
-  fe448 x;
-  fe448 y;
-  fe448 z;
-} ge448;
-
 static const fe448 ED_D = {CURVE448_D_LIMBS};
-static const fe448 ED_BX = {CURVE448_BX_LIMBS};
-static const fe448 ED_BY = {CURVE448_BY_LIMBS};
 
 static void ge_identity(ge448 * p) {
   memset(&p->x, 0, sizeof p->x);
   fe448_one(&p->y);
-  fe448_one(&p->z);
-}
-
-static void ge_base(ge448 * p) {
-  p->x = ED_BX;
-  p->y = ED_BY;
   fe448_one(&p->z);
 }
 

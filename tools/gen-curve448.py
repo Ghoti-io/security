@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Write src/ed448/curve448_params.h: the field, the group order, d and the
-base point of edwards448 (RFC 7748 section 4.2, RFC 8032 section 5.2), in the
-Montgomery form of src/ec/mont.h. It checks that the base point is on the
-curve and has the order. With --check, fail when the file is not what this
+"""Write src/ed448/curve448_params.h: the field, the group order and d of
+edwards448 (RFC 7748 section 4.2, RFC 8032 section 5.2), in the
+Montgomery form of src/ec/mont.h. It checks that the base point, which
+tools/gen-ec-tables.py makes its table from, is on the curve and has the
+order. With --check, fail when the file is not what this
 writes."""
 
 import pathlib
@@ -68,9 +69,7 @@ def render():
            "#include <ghoti.io/security/macros.h>\n\n#include \"../ec/mont.h\"\n\n#define CURVE448_N %du\n\n" % N,
            modulus("CURVE448_P", "p = 2^448 - 2^224 - 1.", P), "\n",
            modulus("CURVE448_L", "The order of the base point.", L), "\n"]
-    for name, comment, value in (("CURVE448_D", "d = -39081", D),
-                                 ("CURVE448_BX", "the base point's x", BX),
-                                 ("CURVE448_BY", "and its y", BY)):
+    for name, comment, value in (("CURVE448_D", "d = -39081", D),):
         out.append("/* %s, in Montgomery form. */\n#define %s_LIMBS \\\n    %s\n\n"
                    % (comment, name,
                       limbs(value * R % P).replace(",\n", ", \\\n")))

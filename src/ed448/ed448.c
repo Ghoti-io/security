@@ -24,10 +24,10 @@
  * Ed448 and Ed448ph (RFC 8032 section 5.2) over fe448.h and SHAKE256.
  *
  * Points are projective on x^2 + y^2 = 1 + d x^2 y^2, with the formulas of
- * section 5.2.4, which are complete because d is not a square. A scalar is
- * multiplied four bits at a time, and the table entry is chosen by reading all
- * sixteen. The base point is multiplied as any other. Scalars are reduced
- * mod the order L by src/ec/mont.h.
+ * section 5.2.4, which are complete because d is not a square. The base point
+ * is multiplied from its table (ge448_base.c). Verification multiplies the
+ * public key four bits at a time. Scalars are reduced mod the order L by
+ * src/ec/mont.h.
  */
 
 #include <ghoti.io/security/macros.h>
@@ -209,11 +209,9 @@ static GSEC_Result expand(const unsigned char seed[57], unsigned char s[56],
 }
 
 static void base_mult(unsigned char out[57], const unsigned char s[56]) {
-  ge448 base;
   ge448 p;
 
-  ge_base(&base);
-  ge_scalarmult(&p, s, &base);
+  curve448_scalarmult_base(&p, s);
   ge_encode(out, &p);
   gsec_wipe(&p, sizeof p);
 }
@@ -336,7 +334,7 @@ static GSEC_Result verify_body(const void * public_key, const void * data,
   unsigned char ph[64];
   uint64_t s[CURVE448_N];
   uint64_t k[CURVE448_N];
-  ge448 a, r, base, sb, ka;
+  ge448 a, r, sb, ka;
   fe448 zero;
   const void * m = data;
   size_t m_len = n;
@@ -370,8 +368,7 @@ static GSEC_Result verify_body(const void * public_key, const void * data,
   /* [S]B - [k]A is R, without the cofactor, as ed25519.c checks it. */
   memset(&zero, 0, sizeof zero);
   fe448_sub(&a.x, &zero, &a.x);
-  ge_base(&base);
-  ge_scalarmult(&sb, sg + 57, &base);
+  curve448_scalarmult_base(&sb, sg + 57);
   ge_scalarmult(&ka, kb, &a);
   ge_add(&sb, &sb, &ka);
   ge_encode(check, &sb);

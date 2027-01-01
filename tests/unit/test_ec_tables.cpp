@@ -21,8 +21,8 @@
 /**
  * @file
  *
- * The tables of multiples of G, those of P-256, P-384, P-521 and the
- * Brainpool curves, computed again by the multiplication of an arbitrary
+ * The tables of multiples of G, those of P-256, P-384, P-521, the Brainpool
+ * curves and edwards448, computed again by the multiplication of an arbitrary
  * point, which does not read them. tools/gen-ec-tables.py --check holds the
  * files to their generator; this holds the generator's arithmetic to the
  * library's.
@@ -35,6 +35,10 @@ extern "C" {
 }
 
 #include "bp_points.h"
+extern "C" {
+#include "../src/ed448/ge448_base.h"
+}
+#include "../src/ed448/ge448.h"
 
 #include <gtest/gtest.h>
 
@@ -108,6 +112,59 @@ std::vector<std::vector<unsigned char>> EdgeScalars(size_t n) {
     out.push_back(small);
   }
   return out;
+}
+
+/* Whether two projective points of edwards448 are the same one. */
+void ExpectSamePoint(const ge448 & a, const ge448 & b) {
+  unsigned char left[56];
+  unsigned char right[56];
+  fe448 l;
+  fe448 r;
+  for (int axis = 0; axis < 2; axis++) {
+    fe448_mul(&l, axis == 0 ? &a.x : &a.y, &b.z);
+    fe448_mul(&r, axis == 0 ? &b.x : &b.y, &a.z);
+    fe448_to_bytes(left, &l);
+    fe448_to_bytes(right, &r);
+    ASSERT_EQ(std::memcmp(left, right, sizeof left), 0) << "axis " << axis;
+  }
+}
+
+ge448 Projective(const ge448_affine & a) {
+  ge448 p;
+  p.x = a.x;
+  p.y = a.y;
+  fe448_one(&p.z);
+  return p;
+}
+
+TEST(EcTables, Ed448EveryEntry) {
+  ge448 base = Projective(ED448_COMB[0][0]);
+  for (unsigned i = 0; i < 90; i++) {
+    for (unsigned j = 0; j <= 16; j++) {
+      unsigned char scalar[56] = {0};
+      scalar[0] = static_cast<unsigned char>(j < 16 ? j + 1 : 32);
+      ge448 p;
+      ge_scalarmult(&p, scalar, &base);
+      if (j == 16) {
+        base = p;
+        break;
+      }
+      ExpectSamePoint(p, Projective(ED448_COMB[i][j]));
+      ASSERT_FALSE(HasFatalFailure()) << i << " " << j;
+    }
+  }
+}
+
+TEST(EcTables, Ed448EdgeScalars) {
+  const ge448 b = Projective(ED448_COMB[0][0]);
+  for (const auto & scalar : EdgeScalars(56)) {
+    ge448 comb;
+    ge448 any;
+    curve448_scalarmult_base(&comb, scalar.data());
+    ge_scalarmult(&any, scalar.data(), &b);
+    ExpectSamePoint(comb, any);
+    ASSERT_FALSE(HasFatalFailure());
+  }
 }
 
 BP_TABLE_TESTS(256, 52)
