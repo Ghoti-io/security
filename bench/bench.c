@@ -319,6 +319,51 @@ static void aes_rows(const size_t * sizes, size_t count) {
   aes_impl_force(AES_IMPL_AUTO);
 }
 
+static void brainpool_and_448_rows(void) {
+#define BP_ROWS(bits)                                                         \
+  do {                                                                        \
+    unsigned char priv[GSEC_BRAINPOOLP##bits##R1_LEN];                        \
+    unsigned char pub[GSEC_BRAINPOOLP##bits##R1_PUBLIC_LEN];                  \
+    unsigned char sig[GSEC_ECDSA_BRAINPOOLP##bits##R1_SIG_LEN];               \
+                                                                              \
+    RATE("ecdsa brainpoolp" #bits "r1 keygen",                                \
+        gsec_ecdsa_brainpoolp##bits##r1_keygen(priv, pub));                   \
+    need(gsec_ecdsa_brainpoolp##bits##r1_keygen(priv, pub), "keygen");        \
+    RATE("ecdsa brainpoolp" #bits "r1 sign",                                  \
+        gsec_ecdsa_brainpoolp##bits##r1_sign(priv, input, 32, sig));          \
+    need(gsec_ecdsa_brainpoolp##bits##r1_sign(priv, input, 32, sig), "sign"); \
+    RATE("ecdsa brainpoolp" #bits "r1 verify",                                \
+        gsec_ecdsa_brainpoolp##bits##r1_verify(pub, input, 32, sig));         \
+    RATE("ecdh brainpoolp" #bits "r1 shared",                                 \
+        gsec_ecdh_brainpoolp##bits##r1(priv, pub, sig));                      \
+    gsec_wipe(priv, sizeof priv);                                             \
+  } while (0)
+  BP_ROWS(256);
+  BP_ROWS(384);
+  BP_ROWS(512);
+#undef BP_ROWS
+  {
+    unsigned char seed[GSEC_ED448_LEN];
+    unsigned char pub[GSEC_ED448_LEN];
+    unsigned char sig[GSEC_ED448_SIG_LEN];
+    unsigned char scalar[GSEC_X448_LEN];
+    unsigned char point[GSEC_X448_LEN];
+    unsigned char shared[GSEC_X448_LEN];
+
+    RATE("ed448 keygen", gsec_ed448_keygen(seed, pub));
+    need(gsec_ed448_keygen(seed, pub), "ed448 keygen");
+    RATE("ed448 sign", gsec_ed448_sign(seed, input, 32, sig));
+    need(gsec_ed448_sign(seed, input, 32, sig), "ed448 sign");
+    RATE("ed448 verify", gsec_ed448_verify(pub, input, 32, sig));
+    RATE("x448 keygen", gsec_x448_keygen(scalar, point));
+    need(gsec_x448_keygen(scalar, point), "x448 keygen");
+    RATE("x448 shared", gsec_x448(scalar, point, shared));
+    gsec_wipe(seed, sizeof seed);
+    gsec_wipe(scalar, sizeof scalar);
+    gsec_wipe(shared, sizeof shared);
+  }
+}
+
 int main(int argc, char ** argv) {
   static const size_t sizes[] = { 64, 1024, 16384 };
   unsigned char pub[96];
@@ -373,6 +418,7 @@ int main(int argc, char ** argv) {
     RATE("ecdsa p521 verify",
         gsec_ecdsa_p521_verify(pub521, input, 32, sig521));
   }
+  brainpool_and_448_rows();
   {
     static unsigned char ek[GSEC_MLKEM512_EK_LEN];
     static unsigned char dk[GSEC_MLKEM512_DK_LEN];
