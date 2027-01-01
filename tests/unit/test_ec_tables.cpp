@@ -26,6 +26,9 @@
  * point, which does not read them. tools/gen-ec-tables.py --check holds the
  * files to their generator; this holds the generator's arithmetic to the
  * library's.
+ *
+ * Each curve's generator is written here from its standard, not taken from the
+ * table: a table made from another point would agree with itself.
  */
 
 extern "C" {
@@ -43,16 +46,76 @@ extern "C" {
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
+
+/* FIPS 186-4 appendix D.1.2.3: G, x then y. */
+const char * const P256_G =
+      "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+      "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+
+/* FIPS 186-4 appendix D.1.2.4: G, x then y. */
+const char * const P384_G =
+      "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a38"
+      "5502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29"
+      "f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f";
+
+/* FIPS 186-4 appendix D.1.2.5: G, x then y. */
+const char * const P521_G =
+      "00c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d"
+      "3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5"
+      "bd66011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17"
+      "273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be9476"
+      "9fd16650";
+
+/* RFC 5639 section 3.4: G of brainpoolP256r1, x then y. */
+const char * const BP256_G =
+      "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262"
+      "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997";
+
+/* RFC 5639 section 3.6: G of brainpoolP384r1, x then y. */
+const char * const BP384_G =
+      "1d1c64f068cf45ffa2a63a81b7c13f6b8847a3e77ef14fe3db7fcafe0cbd10e8"
+      "e826e03436d646aaef87b2e247d4af1e8abe1d7520f9c2a45cb1eb8e95cfd552"
+      "62b70b29feec5864e19c054ff99129280e4646217791811142820341263c5315";
+
+/* RFC 5639 section 3.7: G of brainpoolP512r1, x then y. */
+const char * const BP512_G =
+      "81aee4bdd82ed9645a21322e9c4c6a9385ed9f70b5d916c1b43b62eef4d0098e"
+      "ff3b1f78e2d0d48d50d1687b93b97d5f7c6d5047406a5e688b352209bcb9f822"
+      "7dde385d566332ecc0eabfa9cf7822fdf209f70024a57b1aa000c55b881f8111"
+      "b2dcde494a5f485e5bca4bd88a2763aed1ca2b2fa8f0540678cd1e0f3ad80892";
+
+/* RFC 8032 section 5.2: B, x then y, little-endian. */
+const char * const ED448_B =
+      "5ec00cc72ba826268e93008be1803b431165b62af71aae1264a4d3a324e36dea"
+      "67170f477065149eda36bf22a6151d22ed0ded6bc670194f14fa30f25b790898"
+      "adc8d74e2c13bdfdc4397ce61cffd33ad7c2a0051e9c78874098a36c7373ea4b"
+      "62c7c9563720768824bcb66e71463f69";
+
+std::vector<unsigned char> Bytes(const char * hex) {
+  std::vector<unsigned char> out;
+  for (const char * at = hex; at[0] != 0 && at[1] != 0; at += 2) {
+    out.push_back(static_cast<unsigned char>(
+        std::stoul(std::string(at, 2), nullptr, 16)));
+  }
+  return out;
+}
 
 /* Every entry of one curve's table, and the comb against the multiplication
  * of an arbitrary point on scalars at the edges of its recoding. */
 #define BP_TABLE_TESTS(bits, windows)                                          \
   TEST(EcTables, BrainpoolP##bits##r1EveryEntry) {                             \
     using namespace bp##bits;                                                  \
-    point base{BP##bits##_COMB[0][0].x, BP##bits##_COMB[0][0].y, {}};          \
+    const auto xy = Bytes(BP##bits##_G);                                       \
+    point base;                                                                \
+    ASSERT_TRUE(fe_from_bytes(&base.x, xy.data()));                            \
+    ASSERT_TRUE(fe_from_bytes(&base.y, xy.data() + bits / 8));                 \
+    /* Moved to the twist, where the table is. */                              \
+    fe_mul(&base.x, &base.x, &z2);                                             \
+    fe_mul(&base.y, &base.y, &z3);                                             \
     fe_set_u32(&base.z, 1);                                                    \
     for (unsigned i = 0; i < windows; i++) {                                   \
       for (unsigned j = 0; j <= 16; j++) {                                     \
@@ -78,7 +141,12 @@ namespace {
   }                                                                            \
   TEST(EcTables, BrainpoolP##bits##r1EdgeScalars) {                            \
     using namespace bp##bits;                                                  \
-    point g{BP##bits##_COMB[0][0].x, BP##bits##_COMB[0][0].y, {}};             \
+    const auto xy = Bytes(BP##bits##_G);                                       \
+    point g;                                                                   \
+    ASSERT_TRUE(fe_from_bytes(&g.x, xy.data()));                               \
+    ASSERT_TRUE(fe_from_bytes(&g.y, xy.data() + bits / 8));                    \
+    fe_mul(&g.x, &g.x, &z2);                                                   \
+    fe_mul(&g.y, &g.y, &z3);                                                   \
     fe_set_u32(&g.z, 1);                                                       \
     for (const auto & scalar : EdgeScalars(bits / 8)) {                        \
       point comb;                                                              \
@@ -137,8 +205,17 @@ ge448 Projective(const ge448_affine & a) {
   return p;
 }
 
+ge448 Ed448Base() {
+  const auto xy = Bytes(ED448_B);
+  ge448 p;
+  fe448_from_bytes(&p.x, xy.data());
+  fe448_from_bytes(&p.y, xy.data() + 56);
+  fe448_one(&p.z);
+  return p;
+}
+
 TEST(EcTables, Ed448EveryEntry) {
-  ge448 base = Projective(ED448_COMB[0][0]);
+  ge448 base = Ed448Base();
   for (unsigned i = 0; i < 90; i++) {
     for (unsigned j = 0; j <= 16; j++) {
       unsigned char scalar[56] = {0};
@@ -156,7 +233,7 @@ TEST(EcTables, Ed448EveryEntry) {
 }
 
 TEST(EcTables, Ed448EdgeScalars) {
-  const ge448 b = Projective(ED448_COMB[0][0]);
+  const ge448 b = Ed448Base();
   for (const auto & scalar : EdgeScalars(56)) {
     ge448 comb;
     ge448 any;
@@ -172,10 +249,9 @@ BP_TABLE_TESTS(384, 77)
 BP_TABLE_TESTS(512, 103)
 
 TEST(EcTables, P256EveryEntry) {
-  /* G is the first entry. Its place on the curve and its multiples by the
-   * vectors of testEcPoints are what say it is G. */
-  p256_point base{P256_COMB[0][0].x, P256_COMB[0][0].y, {}};
-  fe_p256_set_u32(&base.z, 1);
+  const auto xy = Bytes(P256_G);
+  p256_point base;
+  ASSERT_TRUE(p256_point_decode(&base, xy.data()));
   for (unsigned i = 0; i < 52; i++) {
     for (unsigned j = 0; j < 16; j++) {
       unsigned char scalar[32] = {0};
@@ -203,10 +279,9 @@ TEST(EcTables, P256EveryEntry) {
 }
 
 TEST(EcTables, P384EveryEntry) {
-  /* G is the first entry. Its place on the curve and its multiples by the
-   * vectors of testEcPoints are what say it is G. */
-  p384_point base{P384_COMB[0][0].x, P384_COMB[0][0].y, {}};
-  fe_p384_set_u32(&base.z, 1);
+  const auto xy = Bytes(P384_G);
+  p384_point base;
+  ASSERT_TRUE(p384_point_decode(&base, xy.data()));
   for (unsigned i = 0; i < 77; i++) {
     for (unsigned j = 0; j < 16; j++) {
       unsigned char scalar[48] = {0};
@@ -234,10 +309,9 @@ TEST(EcTables, P384EveryEntry) {
 }
 
 TEST(EcTables, P521EveryEntry) {
-  /* G is the first entry. Its place on the curve and its multiples by the
-   * vectors of testEcPoints are what say it is G. */
-  p521_point base{P521_COMB[0][0].x, P521_COMB[0][0].y, {}};
-  fe_p521_set_u32(&base.z, 1);
+  const auto xy = Bytes(P521_G);
+  p521_point base;
+  ASSERT_TRUE(p521_point_decode(&base, xy.data()));
   for (unsigned i = 0; i < 105; i++) {
     for (unsigned j = 0; j < 16; j++) {
       unsigned char scalar[66] = {0};
