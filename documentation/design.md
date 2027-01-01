@@ -596,7 +596,9 @@ x86, AArch64, 32-bit Arm (hard and soft float, armv5te to armv7, Arm and
 Thumb), RISC-V, s390x, SPARC V9, PowerPC (32 and 64 bit, both byte orders) and
 Windows with MinGW, with GCC and Clang, at each level and under the same
 instrumentation, and links each ELF archive into a shared object. It fails for
-a compiler it cannot find. It builds; it runs nothing.
+a compiler it cannot find. That part builds and runs nothing; the target then
+runs `make check-burn-depth-cross` over the same targets and compilers, because
+a clear that is deep enough on the host can be too shallow elsewhere.
 
 ## 2. What is implemented
 

@@ -1418,11 +1418,17 @@ check-registers-cross: $(LIBVER_GEN) ## Read the registers after a clear, on eac
 # of instrumentation. It needs a GCC cross compiler and Clang for every target;
 # one that is missing fails it, and CROSS_TARGETS and CROSS_COMPILERS are how
 # to ask for fewer.
+#
+# A build says nothing about the stack, and a clear deep enough on the host can
+# be too shallow for the same call elsewhere. So a clean build is followed by
+# check-burn-depth-cross over the same targets and compilers, which also needs
+# qemu, Wine, and cutil and gtest for each target, and takes hours.
 CROSS_TARGETS ?= all
 CROSS_COMPILERS ?= gcc clang
 CROSS_JOBS ?= 4
-check-cross-build: ## Build the whole library for every target it claims, with its own flags
+check-cross-build: ## Build for every target claimed, then check-burn-depth-cross over them
 	@python3 tools/check-cross-build.py ./build/$(BUILD)-cross '$(STATIC_TARGET)' '$(CC)' '$(CROSS_TARGETS)' '$(CROSS_COMPILERS)' '$(CROSS_JOBS)' $(if $(PREFIX),PREFIX='$(PREFIX)')
+	@$(MAKE) --no-print-directory check-burn-depth-cross
 
 # A caller who asks for -flto still gets an archive of plain machine code, and
 # the stack scans pass over it. Each compiler is asked, because each has its own
