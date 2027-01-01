@@ -88,7 +88,8 @@
 #if defined(__thumb__) && !defined(__thumb2__)
 #define CURVE448_BURN_BYTES 35840u
 #elif defined(__arm__)
-#define CURVE448_BURN_BYTES 16384u
+/* An Ed448 signature used 16.6 KB without optimization. */
+#define CURVE448_BURN_BYTES 19456u
 #elif defined(__s390x__)
 /* X448 used 27 KB under GCC -O3. */
 #define CURVE448_BURN_BYTES 29696u

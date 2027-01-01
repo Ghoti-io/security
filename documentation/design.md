@@ -157,7 +157,8 @@ and a private-key call on the NIST curves needs about 17 KB.
 
 For the elliptic curves each public private-key function, and the public key of
 a private key, ends by clearing below itself: 10,752 bytes for P-256, P-384 and
-P-521, 14,336 for the Brainpool curves, X448 and Ed448, and 8,192 for X25519
+P-521, 14,336 for the Brainpool curves, X448 and Ed448 (18,432 for the last
+two on arm64, and more on the targets below), and 8,192 for X25519
 and Ed25519 (8,448 on SPARC V9). That is more than a kilobyte over the
 most a call reaches under either compiler at `-O0` to `-O3`, `-Og` and `-Os`, on
 x86-64 and arm64; GCC at `-O0` on arm64 is by far the deepest. So a private-key
@@ -212,6 +213,13 @@ their own, and a caller needs more:
 | P-384 in Thumb-1 code | 17 KiB | 18 KB |
 | P-521 in Thumb-1 code | 35 KiB | 36 KB |
 | ML-KEM | 11 KiB | 12 KB |
+| Brainpool private-key calls | 16 KiB | 17 KB |
+| X448, Ed448 | 19 KiB | 20 KB |
+| Brainpool, X448 and Ed448 in Thumb-1 code | 35 KiB | 36 KB |
+
+The Brainpool curves, X448 and Ed448 have deeper clears elsewhere too: 34 and
+29 KiB on s390x, 35 and 26 KiB on SPARC V9, 18 KiB on big-endian 64-bit
+PowerPC, and 18 and 21 KiB on 32-bit PowerPC (Brainpool first in each pair).
 
 `make check-burn-depth-cross` holds every target's clears: for each target
 `check-cross-build` builds, both MinGW targets among them, with GCC and Clang

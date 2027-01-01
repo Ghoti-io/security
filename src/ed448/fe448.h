@@ -95,7 +95,7 @@ GSEC_INLINE void fe448_one(fe448 * o) {
 }
 
 /* z^(p - 2), so 0 gives 0. */
-GSEC_INLINE void fe448_inv(fe448 * o, const fe448 * z) {
+static inline void fe448_inv(fe448 * o, const fe448 * z) {
   uint64_t e[CURVE448_N];
 
   memcpy(e, CURVE448_P.m, sizeof e);

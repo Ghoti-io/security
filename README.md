@@ -238,8 +238,8 @@ There is a small program for each algorithm in [`examples/`](examples).
   Thumb-1 code 18 KB for P-384 and 36 KB for P-521.
   The Brainpool curves, X448 and Ed448 also need more on some targets: 19 KB
   for X448 and Ed448 on arm64, 22 KB for them on 32-bit PowerPC, up to 37 KB
-  on s390x and SPARC V9, 17 KB on 32-bit Arm and 36 KB in Thumb-1 code (the
-  two Arm figures are set from the other curves and are not yet measured).
+  on s390x and SPARC V9, 17 KB for the Brainpool curves and 20 KB for X448 and
+  Ed448 on 32-bit Arm, and 36 KB for all of them in Thumb-1 code.
 - **Private-key calls run on a stack of the library's own** on Linux and the
   other ELF systems where cutil has fibers (not 32-bit Arm, RISC-V or
   little-endian PowerPC), and on neither Windows nor macOS. Each thread gets one
