@@ -531,6 +531,15 @@ GSEC_API GSEC_Result gsec_rsa_pkcs1_v15_decrypt_fixed(const void * n,
  * modulo lambda(n) and one modulo phi(n), give different substitutes. Keep
  * using the @p d the key was stored with.
  *
+ * With a bad padding, the results at two lengths are not independent: the
+ * shorter substitute is the last bytes of the longer one, and
+ * ::gsec_rsa_pkcs1_v15_decrypt gives a tail of the same string. A real message
+ * has no such relation to a substitute. So whoever can have one ciphertext
+ * decrypted at two lengths under one key, and compare the bytes, learns that
+ * the padding was good. Let nothing that reveals a result's bytes, or relates
+ * two results, reach the sender of the ciphertext, and that includes what the
+ * variable-length decryption of it gives.
+ *
  * ::gsec_rsa_pkcs1_v15_decrypt_fixed differs in that the caller supplies the
  * substitute, which TLS 1.2 requires.
  *
@@ -716,7 +725,8 @@ GSEC_API GSEC_Result gsec_rsa_public_key_oaep_encrypt(
  * modulo phi(n). It matters although the operations of a key object do not
  * raise to it: the message ::gsec_rsa_private_key_pkcs1_v15_decrypt gives for
  * a bad padding, and the substitute of
- * ::gsec_rsa_private_key_pkcs1_v15_decrypt_implicit, are made from it. @p p and @p q are not tested for being prime.
+ * ::gsec_rsa_private_key_pkcs1_v15_decrypt_implicit, are made from it. @p p
+ * and @p q are not tested for being prime.
  * The time taken does not depend on the values, except that the lengths of the
  * primes are public and a key that fails a check is refused early.
  *

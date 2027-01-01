@@ -288,7 +288,7 @@ TEST_GATES ?= check-symbols check-aliasing check-stamps check-secret check-harde
 	check-depfiles check-analyzer check-foundation check-ec-vectors check-ec-tables check-brainpool-params check-curve448-params check-lifetime-anchors check-ct check-ct-clang check-fuzz-ub check-sbox check-mirror check-sanitizer-build \
 	check-stack-levels check-ct-O0 check-ct-portable check-ct-Os check-lto check-burn-depth \
 	check-registers check-registers-asm check-stack-clear \
-	check-private-stack check-static-wipe
+	check-private-stack check-static-wipe check-rsa-wipes
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1 --suppressions=tests/valgrind.supp
 
@@ -412,7 +412,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples bench coverage check-symbols check-stamps check-aliasing check-sanitizer-build check-stack-levels check-ct-O0 check-ct-portable
 .PHONY: check-ec-tables check-ec-vectors check-brainpool-params check-curve448-params check-lifetime-anchors check-container-lifetime check-secret check-foundation check-ct check-ct-clang check-fuzz-ub check-harden check-depfiles
-.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-burn-depth-cross check-ct-Os check-registers check-stack-clear check-registers-asm check-registers-cross check-cross-build
+.PHONY: check-ct-clang check-analyzer analyze check-sbox check-mirror check-lto check-burn-depth check-burn-depth-cross check-ct-Os check-registers check-rsa-wipes check-stack-clear check-registers-asm check-registers-cross check-cross-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 .PHONY: fuzz fuzz-clean fuzz-replay-aes
@@ -1274,6 +1274,25 @@ ifeq ($(OS_NAME), Linux)
 	printf 'check-static-wipe: gsec_wipe takes in no fiber\n'
 else
 	@printf 'check-static-wipe: skipped (Linux only)\n'
+endif
+
+# The clear below an RSA private call hides a missing wipe from the stack scans,
+# so this asks for the wipes themselves: in a build with GSEC_WIPE_PROBE every
+# wipe shows its buffer to tests/unit/test_rsa_wipes.cpp first.
+check-rsa-wipes: ## Fail if implicit rejection leaves one of its secrets unwiped
+ifeq ($(OS_NAME), Linux)
+	@dir=./build/$(BUILD)-wipe-probe; \
+	$(MAKE) --no-print-directory BUILD_DIR=$$dir \
+		EXTRA_CFLAGS=-DGSEC_WIPE_PROBE TEST_GATES= \
+		$$dir/apps/testRsa_wipes$(EXE_EXTENSION) > /dev/null || exit 1; \
+	GSEC_WIPE_PROBE=1 LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
+		$$dir/apps/testRsa_wipes$(EXE_EXTENSION) \
+		> $$dir/wipes.log 2>&1 || { cat $$dir/wipes.log; exit 1; }; \
+	grep -q '\[  PASSED  \] 1 test' $$dir/wipes.log && ! grep -q SKIPPED $$dir/wipes.log \
+		|| { cat $$dir/wipes.log; printf 'check-rsa-wipes: the wipes were not looked at\n' >&2; exit 1; }; \
+	printf 'check-rsa-wipes: implicit rejection wipes what it derives\n'
+else
+	@printf 'check-rsa-wipes: skipped (Linux only)\n'
 endif
 
 check-stack-clear: ## Fail if the symmetric stack scan passes a library that clears nothing

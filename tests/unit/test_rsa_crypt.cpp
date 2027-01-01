@@ -373,6 +373,18 @@ TEST(RsaCrypt, ImplicitRejectionGivesTheMessageOrTheSubstitute) {
   ASSERT_EQ(gsec_rsa_pkcs1_v15_encrypt(n.data(), n.size(), e, sizeof e,
       secret.data(), secret.size(), ct.data(), ct.size()), GSEC_OK);
   EXPECT_EQ(run(ct, 32), secret);
+  /* A good message decrypted into its own ciphertext, at the start of it and
+   * inside it: nothing may be written before the private operation has read
+   * the whole. */
+  for (size_t at : {0u, 1u, 50u, 96u}) {
+    SCOPED_TRACE(at);
+    auto same = ct;
+    ASSERT_EQ(gsec_rsa_pkcs1_v15_decrypt_implicit(n.data(), n.size(), e,
+        sizeof e, d.data(), d.size(), same.data(), same.size(),
+        same.data() + at, secret.size()), GSEC_OK);
+    EXPECT_EQ(std::vector<unsigned char>(same.begin() + at,
+        same.begin() + at + secret.size()), secret);
+  }
   /* A good padding around another length gets the substitute. */
   const auto am = alternative(d, ct);
   for (size_t len : {1u, 16u, 31u, 33u, 64u, 117u}) {

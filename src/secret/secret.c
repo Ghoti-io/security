@@ -81,6 +81,12 @@ GSEC_Result gsec_equal(const void * a, const void * b, size_t n) {
   return registers_clear_then(equal_body(a, b, n));
 }
 
+#if defined(GSEC_WIPE_PROBE)
+/** Defined by the test, which sees each buffer before it is zeroed. Only
+ * check-rsa-wipes builds this. */
+void gsec_wipe_record(const void * p, size_t n);
+#endif
+
 GSEC_Result gsec_wipe(void * p, size_t n) {
   /* A volatile pointer to memset. The compiler must emit the call because it
    * cannot prove which function it is, and so cannot delete it as a store
@@ -93,6 +99,9 @@ GSEC_Result gsec_wipe(void * p, size_t n) {
   if (p == NULL) {
     return GSEC_ERR_INVALID;
   }
+#if defined(GSEC_WIPE_PROBE)
+  gsec_wipe_record(p, n);
+#endif
   wipe(p, 0, n);
 #if defined(GSEC_CT_TEST)
   /* The secret is gone. A caller that reads the zeros is not branching on a
